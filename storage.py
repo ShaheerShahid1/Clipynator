@@ -96,7 +96,7 @@ def plan(data, action, days=30, now=None):
             if f.suffix in ('.part', '.ytdl') or f.name.endswith('.state.tmp'):
                 if _old(f, now):
                     files.append(f)
-            elif len(rel) == 1 and f.suffix in ('.m4a', '.webm', '.opus', '.wav') and _old(f, now):
+            elif len(rel) == 1 and (f.suffix in ('.m4a', '.webm', '.opus', '.wav') or f.name.endswith('.features.npz')) and _old(f, now):   # .features.npz: cached audio scan (highlights._audio)
                 files.append(f)
             elif rel[0] == 'bundles' and f.suffix == '.zip' and _old(f, now, 3600):
                 files.append(f)

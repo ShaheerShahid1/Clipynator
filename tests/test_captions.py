@@ -76,12 +76,11 @@ class Anims(unittest.TestCase):
             body = l.split(',,')[-1]
             return ''.join(part.split('}')[-1] for part in body.split('{') if part).split()
         counts = [len(plain(l)) for l in ev]
-        self.assertEqual(counts[:4], [1, 2, 3, 4])
-        self.assertEqual(counts[4:], [1, 2, 3, 4])
+        self.assertEqual(counts, [1, 2, 3, 1, 2, 3, 1, 2])          # 8 words in lines of DEFAULT_WORDS (3)
 
     def test_full_line_is_one_event_per_group(self):
         ev, _ = self.render('full_line')
-        self.assertEqual(len(ev), 2)
+        self.assertEqual(len(ev), 3)                                 # 8 words -> 3 + 3 + 2
 
     def test_highlight_is_the_old_behaviour(self):
         ev, _ = self.render('highlight')

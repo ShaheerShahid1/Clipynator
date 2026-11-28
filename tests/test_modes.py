@@ -7,8 +7,8 @@ import modes, llm
 class Modes(unittest.TestCase):
     def test_fast_is_light(self):
         f = modes.resolve('fast')
-        self.assertTrue(f['hinglish'] and f['chat_replay'] and f['rerank'])
-        self.assertFalse(f['caption_fix'] or f['whole_pass'] or f['deep_scan'] or f['fair_order'])
+        self.assertTrue(f['hinglish'] and f['chat_replay'] and f['rerank'] and f['caption_fix'])   # spelling fix is on in Fast too
+        self.assertFalse(f['whole_pass'] or f['deep_scan'] or f['fair_order'])
 
     def test_balanced_and_best(self):
         self.assertTrue(modes.resolve('balanced')['caption_fix'] and not modes.resolve('balanced')['deep_scan'])

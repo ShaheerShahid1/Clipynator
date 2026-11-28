@@ -244,7 +244,7 @@
     cap.style.fontFamily = capFont ? '"' + capFont + '",sans-serif' : '';
     cap.style.fontSize = ((st.caption_size || 58) / 58) * 0.95 + 'em';
     if (idx < 0) { cap.innerHTML = '<span class="ghost">⇕ drag captions</span>'; return; }
-    const per = Number(st.caption_max_words) || (st.caption_style === 'oneword' ? 1 : 4), from = idx - (idx % per);
+    const per = Number(st.caption_max_words) || (st.caption_style === 'oneword' ? 1 : 3), from = idx - (idx % per);
     cap.innerHTML = rw.slice(from, from + per).map((w, i) => '<span style="' + base + ';' + (st.caption_color ? 'color:' + st.caption_color + ';' : '') + (from + i === idx ? hi + ';' + (st.caption_active ? 'color:' + st.caption_active : '') : '') + '">' + esc(w.text) + '</span>').join(' ');
   }
   function wireStage() {

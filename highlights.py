@@ -84,6 +84,30 @@ def game_sounds(x, sr=8000):
     return onsets, booms
 
 def _audio(source):
+    """Per-second audio features, cached next to the source: decoding and FFT-ing an 11 h stream took ~45 s and never changes
+    for the same file (the cache is keyed on its size and modification time)."""
+    cache = f'{source}.features.npz'
+    try:
+        st = os.stat(source); key = f'{st.st_size}:{int(st.st_mtime)}'
+    except OSError:
+        key = None
+    if key and os.path.isfile(cache):
+        try:
+            with np.load(cache) as d:
+                if str(d['key']) == key:
+                    return d['rms'], d['hf'], d['bursts'], d['booms']
+        except (OSError, ValueError, KeyError):
+            pass
+    out = _audio_features(source)
+    if key and len(out[0]):
+        try:
+            np.savez(cache, key=key, rms=out[0], hf=out[1], bursts=out[2], booms=out[3])
+        except OSError:
+            pass
+    return out
+
+
+def _audio_features(source):
     cmd = ['ffmpeg', '-nostdin', '-v', 'error', '-i', str(source), '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1']
     raw = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=4 * 3600).stdout
     x = np.frombuffer(raw[:len(raw) // 2 * 2], np.int16).astype(np.float32) / 32768

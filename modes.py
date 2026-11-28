@@ -19,7 +19,7 @@ CATALOG = [
     ('chat_replay', 'Chat replay', 'Reads a finished stream\'s chat: where it exploded and why (funny, hype, fail).', 'light', MODES),
     ('skip_frozen', 'Skip frozen screens', 'No clips from ads, "be right back" or loading screens.', 'light', MODES),
     ('rerank', 'Compare the best', 'The AI compares the best moments side by side before choosing.', 'light', MODES),
-    ('caption_fix', 'AI spelling fix', 'The AI fixes numbers, names and spellings in captions, word by word.', 'medium', ('balanced', 'deep')),
+    ('caption_fix', 'AI spelling fix', 'The AI fixes numbers, names and spellings in captions, word by word.', 'medium', MODES),   # on in Fast too: ~1 s per clip with Cloud AI
     ('whole_pass', 'AI reads everything', 'The AI reads the whole talk, so quiet funny lines are not missed.', 'medium', ('balanced', 'deep')),
     ('fair_order', 'Fair comparing', 'The comparison is done twice in opposite order, so no clip loses for being last.', 'heavy', ('deep',)),
     ('facecam_check', 'Verify facecam', 'Checks a single facecam crop with a local Gemma vision model, when installed.', 'medium', ()),

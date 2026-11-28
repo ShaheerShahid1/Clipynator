@@ -218,6 +218,7 @@ def start_export(b,job=None):
    if visible_words:
     (DATA/(job+'.vtt')).write_text(subtitles.write_track(subtitles.parse_track((DATA/srt).read_text(encoding='utf-8'),allow_overlap=True),'vtt',allow_overlap=True),encoding='utf-8')
    if plan:styling.append_ass(DATA/ass,plan,dur)
+   if fps and g2.count('[0:v]')==1:g2=g2.replace('[0:v]',f'[0:v]fps={fps},',1)   # drop frames before scaling/blur, not after: a 60 fps source at 30 fps halves the filter work
    fc=g2+f';[base]ass=filename={ass}{captions.fontsdir(DATA)}[v]'
    audio_source='[0:a]'
    has_audio=(plan.has_audio if plan else styling.source_info(src)[1]) if spans or effect_cues else False
@@ -263,6 +264,28 @@ try:LIVE_AUTO_HOURS=max(.25,float(os.environ.get('NEONCLIPPING_LIVE_AUTO_HOURS',
 except ValueError:LIVE_AUTO_HOURS=3.0
 PAD=15.0        # keep editable context around audio-first highlights; export still trims the selected range
 FAST_OVER=600   # seconds: longer videos go audio-first, short ones are downloaded whole
+# Audio-first downloads are remembered per finished video, so clipping the same VOD again skips the download (665 MB / ~90 s for an
+# 11 h stream). Live, upcoming and just-ended streams can still change, so they are never reused.
+AUDIO_CACHE=DATA/'audio-cache.json'
+def _audio_key(info):
+ if not info or info.get('is_live') or info.get('live_status') in ('is_live','is_upcoming','post_live'):return None
+ vid=''.join(c for c in str(info.get('id') or '') if c.isalnum() or c in '-_')
+ return (str(info.get('extractor_key') or info.get('extractor') or '')+':'+vid) if vid else None
+def _audio_cache():
+ try:return json.loads(AUDIO_CACHE.read_text(encoding='utf-8'))
+ except (OSError,ValueError):return {}
+def cached_audio(info):
+ key=_audio_key(info);e=_audio_cache().get(key) if key else None
+ if not e:return None
+ p=DATA/e['file']
+ ok=p.is_file() and p.stat().st_size==e.get('size') and abs(float(e.get('duration') or 0)-float(info.get('duration') or 0))<5
+ return p if ok else None
+def remember_audio(info,p):
+ key=_audio_key(info)
+ if not key:return
+ m=_audio_cache();m[key]={'file':p.name,'size':p.stat().st_size,'duration':float(info.get('duration') or 0)}
+ try:AUDIO_CACHE.write_text(json.dumps(m,indent=1),encoding='utf-8')
+ except OSError:pass
 def _yt(opts):
  return ytdl.YDL({'noplaylist':True,'quiet':True,'no_warnings':True,'socket_timeout':20,'retries':3,'fragment_retries':3,'concurrent_fragment_downloads':6,
                   'external_downloader_args':{'ffmpeg_i':['-rw_timeout','30000000']},**opts})      # FFmpeg gives up after 30 s without data instead of hanging
@@ -491,9 +514,12 @@ def start_make(b, previous=None):
     def hook(d):
      t=d.get('total_bytes') or d.get('total_bytes_estimate')
      if t and d.get('status')=='downloading':save(job,{'stage':f"Downloading audio {d['downloaded_bytes']/1048576:.0f}/{t/1048576:.0f} MB",'progress':.02+.1*d['downloaded_bytes']/t})
-    audio=checkpoint.get('audio')
+    audio=checkpoint.get('audio');reuse=None if audio else cached_audio(info)
     if audio and (DATA/audio).is_file():
      p=DATA/audio
+    elif reuse:
+     p=reuse;checkpoint['audio']=p.name;persist()
+     save(job,{'stage':'Reusing the audio downloaded earlier','progress':.12})
     else:
      last_error=None
      for audio_format in ('ba[ext=m4a]/ba/worst','ba/b','worst'):
@@ -507,7 +533,7 @@ def start_make(b, previous=None):
      if last_error:raise last_error
      p=next(f for f in DATA.glob(job+'.audio.*') if f.suffix not in ('.part','.ytdl'))
      checkpoint['audio']=p.name
-     persist()
+     persist();remember_audio(info,p)
     duration=_dur(p);sid=job
     save(job,{'meta':{'duration':duration},'stage':'Finding moments in audio','phase':'analyze','progress':.12})
     beat={'live':True,'seen':time.monotonic()}

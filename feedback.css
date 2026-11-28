@@ -1,8 +1,8 @@
 /* App-wide feedback (feedback.js). Loaded last, so it wins over the older styles. */
 
 /* the Live Preview bar belongs to Create clips only */
-html body:not([data-view="create"]) .right-bar{display:none!important}
-@media(min-width:1281px){html body.rb-open:not([data-view="create"]){padding-right:0!important}}
+html body:not([data-page="create"]) .right-bar{display:none!important}
+@media(min-width:1281px){html body.rb-open:not([data-page="create"]){padding-right:0!important}}
 
 /* buttons: a quiet border, so the selected one can stand out (every button used to have an orange border) */
 html body button:not(.primary):not(.upload-btn):not(.nav){border-color:#30343d!important}

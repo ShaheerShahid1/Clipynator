@@ -2,7 +2,8 @@
 //  - toast(message, kind): a short note in the corner ("Caption style: Comic ✓").
 //  - Choice buttons (caption styles, layouts, headings, presets, editor chips, right-bar options) announce what they set.
 //  - Any button that sends something to the app (a POST) shows "working…" while it runs, then ✓ or ✗ with the reason.
-//  - body[data-view] says which page is open; the Live Preview bar only belongs to Create clips (feedback.css).
+//  - body[data-page] says which page is open (NOT data-view: the app finds its menu buttons by [data-view], and the Editor
+//    hides itself on clicks of anything carrying it, so a body[data-view] made the Editor close on every click); the Live Preview bar only belongs to Create clips (feedback.css).
 (function () {
   const $ = id => document.getElementById(id);
 
@@ -25,7 +26,7 @@
   function syncView() {
     let v = 'other';
     for (const [id, name] of Object.entries(VIEWS)) { const el = $(id); if (el && !el.hidden) { v = name; break; } }
-    if (document.body.dataset.view !== v) document.body.dataset.view = v;
+    if (document.body.dataset.page !== v) document.body.dataset.page = v;
   }
   new MutationObserver(syncView).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'], childList: true });
   syncView();
@@ -45,11 +46,11 @@
     const b = e.target.closest('button');
     if (!e.isTrusted) return;            // a click the app makes for you (the right bar pressing the page's own button): one toast is enough
     if (!b || b.disabled || b.closest('#people-view, .ed-list, #task-tray, dialog, #studio-view')) return;
-    if (b.dataset.style && STYLE_NAMES[b.dataset.style]) { setTimeout(() => toast('Caption style: ' + STYLE_NAMES[b.dataset.style] + ' ✓' + (document.body.dataset.view === 'create' ? '  ·  used for the clips you make next' : '')), 30); return; }
+    if (b.dataset.style && STYLE_NAMES[b.dataset.style]) { setTimeout(() => toast('Caption style: ' + STYLE_NAMES[b.dataset.style] + ' ✓' + (document.body.dataset.page === 'create' ? '  ·  used for the clips you make next' : '')), 30); return; }
     for (const [sel, what] of KINDS) {
       if (b.matches(sel)) {
         const name = label(b);
-        if (name) setTimeout(() => toast(what + ': ' + name + ' ✓' + (document.body.dataset.view === 'create' ? '  ·  used for the clips you make next' : '')), 30);
+        if (name) setTimeout(() => toast(what + ': ' + name + ' ✓' + (document.body.dataset.page === 'create' ? '  ·  used for the clips you make next' : '')), 30);
         return;
       }
     }

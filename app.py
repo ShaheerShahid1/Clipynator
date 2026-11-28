@@ -110,8 +110,10 @@ def text_file(id:str,kind:str):
 def library():
  records=[]
  groups=app.reedit_groups()
+ from reedit import orphaned_copies
+ hidden=orphaned_copies(DATA)      # the extra copy two Applies on the same clip left behind
  for f in DATA.glob('*.json'):
-  if f.name.endswith(('.state.json','.request.json','.words.json')):continue
+  if f.name.endswith(('.state.json','.request.json','.words.json')) or f.stem in hidden:continue
   try:
    j=json.loads(f.read_text());result=j.get('result',{})
    if result.get('status')=='done' and not j.get('superseded_by') and (DATA/(f.stem+'.mp4')).exists():

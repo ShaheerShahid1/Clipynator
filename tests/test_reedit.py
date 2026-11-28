@@ -3,17 +3,18 @@ import copy
 import json
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from fastapi import FastAPI, HTTPException
-from reedit import attach
+from reedit import attach, orphaned_copies
 from layouts import CATALOG, geometry, text_positions
 
 class SavedClipEdits(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.data=Path(self.temp.name);self.state={};self.submitted=[]
+        self.data=Path(self.temp.name);self.state={};self.submitted=[];self.gate=None
         self.app=FastAPI()
         for i,name in enumerate(('a','b','c')):
             (self.data/(name+'source.mp4')).write_bytes(b'local source placeholder')
@@ -27,6 +28,7 @@ class SavedClipEdits(unittest.TestCase):
             (self.data/(name+'.mp4')).write_bytes(b'previous export')
         def save(job,fields):self.state[job]={**self.state.get(job,{}),**copy.deepcopy(fields)}
         def export(settings):
+            if self.gate:self.gate.wait(3)      # a slow render, so a second Apply can arrive while this one runs
             self.submitted.append(copy.deepcopy(settings));job='new'+str(len(self.submitted))
             result={'status':'done','file':job,'srt':'/text/'+job+'/srt'}
             (self.data/(job+'.json')).write_text(json.dumps({'source':settings['id'],'settings':settings,'result':result}))
@@ -54,6 +56,25 @@ class SavedClipEdits(unittest.TestCase):
         self.assertTrue((self.data/'a.mp4').exists())
         self.assertIn('superseded_by',json.loads((self.data/'a.json').read_text()))
         self.assertNotIn('superseded_by',json.loads((self.data/'c.json').read_text()))
+
+    def test_second_apply_while_the_first_runs_is_refused(self):
+        # an Apply clicked again before the first finished re-edited the same clips twice: every clip got duplicated
+        self.gate=threading.Event()
+        first=self.endpoints['/clips/reedit']({'file':'a','scope':'video','changes':{'layout':'circle'}})
+        with self.assertRaises(HTTPException) as caught:
+            self.endpoints['/clips/reedit']({'file':'b','scope':'video','changes':{'layout':'blur'}})
+        self.assertEqual(caught.exception.status_code,409)
+        self.gate.set();self.wait(first['job'])
+        self.assertEqual(len(self.submitted),2)
+        again=self.endpoints['/clips/reedit']({'file':'a','scope':'video','changes':{'layout':'blur'}})     # free again once done
+        self.wait(again['job'])
+        self.assertEqual(len(self.submitted),4)
+
+    def test_orphaned_copy_from_a_double_apply_is_hidden(self):
+        for name,parent in (('x1','a'),('x2','a')):        # two re-edits of 'a'; 'a' points at the second one
+            (self.data/(name+'.json')).write_text(json.dumps({'source':'asource','settings':{'revision_of':parent},'result':{'status':'done'}}))
+        rec=json.loads((self.data/'a.json').read_text());rec['superseded_by']='x2';(self.data/'a.json').write_text(json.dumps(rec))
+        self.assertEqual(orphaned_copies(self.data),{'x1'})
 
     def test_invalid_batch_fails_before_any_export(self):
         with self.assertRaises(HTTPException) as caught:

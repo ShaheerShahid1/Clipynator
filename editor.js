@@ -53,7 +53,7 @@
   };
 
   // ---------- state: everything editable lives in `st`, so undo/redo is a snapshot
-  let sortBest = false, clips = [], file = '', info = null, st = null, original = null, undo = [], redo = [], tab = 'captions';
+  let pendingOpen = null, exporting = false, sortBest = false, clips = [], file = '', info = null, st = null, original = null, undo = [], redo = [], tab = 'captions';
   let vt = 0, playing = false, curPiece = 0, token = 0, sel = 0;
   let captionProfiles = {}, profilesReady = false;
   const thumbs = new Map();
@@ -576,7 +576,9 @@
 
   function updateButtons() {
     $('ed-undo').disabled = !undo.length; $('ed-redo').disabled = !redo.length;
-    $('ed-reset').disabled = !dirty(); $('ed-export').disabled = !dirty(); $('ed-export').textContent = dirty() ? 'Export changes' : 'No changes yet';
+    // while an Apply runs the button stays locked: clicking it again used to start a second job and duplicate every clip
+    $('ed-reset').disabled = !dirty() || exporting; $('ed-export').disabled = !dirty() || exporting;
+    $('ed-export').textContent = exporting ? 'Applying…' : dirty() ? 'Export changes' : 'No changes yet';
     const tracks = $('ed-export-tracks');
     tracks.hidden = !info || ['blur', 'fill', 'game'].includes(info.settings?.layout || 'blur');
     $('ed-reaction-gif').disabled = !file;
@@ -617,22 +619,27 @@
       body.words = rel(st.pieces).map(w => ({ start: Number(w.start.toFixed(3)), end: Number(w.end.toFixed(3)), text: w.text }));
       if (cut) body.segments = st.pieces;
     }
-    $('ed-export').disabled = true;
+    exporting = true; updateButtons();
     try {
       const { job, clips: n } = await req('/clips/reedit', body);
+      const started = Date.now();
+      note('Starting… ' + n + ' clip(s) to update.');
       for (;;) {
-        note('Exporting ' + n + ' clip(s)…'); await new Promise(r => setTimeout(r, 1500));
+        await new Promise(r => setTimeout(r, 1000));
         const r = await req('/status/' + job);
         if (r.status === 'error') throw new Error(r.error || 'Export failed');
         if (r.status === 'done') {
           try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
           const first = (r.clips || []).find(c => c.previous === file) || (r.clips || [])[0];
-          note('Done. The new version replaced the old one.');
+          const done = '✓ Done: ' + n + ' clip(s) updated in ' + Math.round((Date.now() - started) / 1000) + ' s. The new version replaced the old one.';
           if (typeof refreshLibrary === 'function') refreshLibrary().catch(() => {});
-          original = null; await openClip(first ? first.file || first.id || file : file); return;
+          exporting = false; original = null; await openClip(first ? first.file || first.id || file : file); note(done); return;
         }
+        // the server's own progress: "Updating clip 2 of 4: <title>", plus a percentage and the time so far
+        note('⏳ ' + (r.stage || 'Working') + ' · ' + Math.round(100 * (r.progress || 0)) + '% · ' + Math.round((Date.now() - started) / 1000) + ' s');
       }
-    } catch (e) { note(e.message); updateButtons(); }
+    } catch (e) { note('✗ ' + e.message); }
+    finally { exporting = false; updateButtons(); }
   }
 
   async function loadCaptionProfiles() {
@@ -656,7 +663,9 @@
     if (!$('clip-editor-view')) return;
     if (!profilesReady) loadCaptionProfiles();
     await loadList();
-    if (!file && clips.length) openClip(clips[0].id);
+    // a clip asked for by Edit clip wins; opening the newest one here as well raced it and could show the wrong clip
+    const want = pendingOpen; pendingOpen = null;
+    if (want) await openClip(want); else if (!file && clips.length) openClip(clips[0].id);
   }
   function init() {
     if ($('clip-editor-view')) return; const nav = document.querySelector('[data-view=library]'); if (!nav) return;
@@ -665,7 +674,7 @@
     const views = ['editor-view', 'library-view', 'youtube-view', 'creators-view', 'clip-editor-view'];
     btn.onclick = () => { document.querySelectorAll('.nav').forEach(x => x.classList.toggle('active', x === btn)); views.forEach(v => { const el = $(v); if (el) el.hidden = v !== 'clip-editor-view'; }); show(); };
     document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => { $('clip-editor-view').hidden = true; btn.classList.remove('active'); if (playing) togglePlay(); }));
-    window.openInEditor = id => { btn.click(); setTimeout(() => openClip(id), 50); };
+    window.openInEditor = id => { pendingOpen = id; btn.click(); };
   }
   if (document.readyState === 'complete') setTimeout(init, 500); else window.addEventListener('load', () => setTimeout(init, 500));
 })();

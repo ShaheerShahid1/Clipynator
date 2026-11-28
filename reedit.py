@@ -39,6 +39,23 @@ def latest_file(data, file):
         file=newer
     return file
 
+# Clips being re-rendered by an Apply that has not finished. A second Apply on them used to start a second job from the same
+# originals (their superseded_by is only written when each new version is done), so every clip came out twice.
+_busy=set()
+_busy_lock=threading.Lock()
+
+def orphaned_copies(data):
+    """Re-edits whose original points at a different new version: the extra copy left by two Applies on the same clip."""
+    newer,parent={},{}
+    for path in data.glob('*.json'):
+        if path.name.endswith(('.state.json','.words.json','.request.json')):continue
+        try:record=json.loads(path.read_text(encoding='utf-8'))
+        except (OSError,ValueError):continue
+        if record.get('superseded_by'):newer[path.stem]=record['superseded_by']
+        rev=(record.get('settings') or {}).get('revision_of')
+        if rev:parent[path.stem]=rev
+    return {clip for clip,rev in parent.items() if newer.get(rev) not in (None,clip)}
+
 def ancestors(data, file):
     """Older file names that this clip replaced (result cards on screen may still hold one of them)."""
     out=[];todo=[file]
@@ -104,12 +121,12 @@ def attach(app,data,state,probe,export,save):
 
     def video_files(anchor,base,groups=None):
         """Every finished, not-superseded clip made from the same video as `anchor`."""
-        groups=groups or group_map();meta=metadata(anchor,base,groups);files=[]
+        groups=groups or group_map();meta=metadata(anchor,base,groups);files=[];hidden=orphaned_copies(data)
         for path in data.glob('*.json'):
             if path.name.endswith(('.state.json','.words.json','.request.json')):continue
             try:
                 record=read_record(data,path.stem)
-                if record.get('superseded_by'):continue
+                if record.get('superseded_by') or path.stem in hidden:continue
                 candidate=metadata(path.stem,record,groups)
                 same_url=bool(meta['source_url']) and candidate['source_url']==meta['source_url']
                 same_batch=candidate['batch_id']==meta['batch_id']
@@ -145,7 +162,9 @@ def attach(app,data,state,probe,export,save):
             if body.get('scope')=='video':files=video_files(anchor,base,groups)
         if not isinstance(files,list) or not files or len(files)>100 or any(not isinstance(x,str) for x in files):
             raise HTTPException(400,'Select between 1 and 100 saved clips.')
-        files=list(dict.fromkeys(files));prepared=[]
+        files=list(dict.fromkeys(latest_file(data,f) for f in files));prepared=[]
+        with _busy_lock:busy=_busy.intersection(files)
+        if busy:raise HTTPException(409,'These clips are still being updated by your last Apply. Wait for it to finish.')
         trim=body.get('trim')       # {'start','end'} in seconds of the saved video: cut the clip shorter (or a little longer)
         if trim is not None:
             try:trim_start=float(trim['start']);trim_end=float(trim['end'])
@@ -206,6 +225,9 @@ def attach(app,data,state,probe,export,save):
                     if not isinstance(word['text'],str):raise ValueError()
             except (ValueError,KeyError,TypeError,OverflowError):raise HTTPException(400,'Check layout, caption timings and crop regions.')
             prepared.append((file,record,settings))
+        with _busy_lock:
+            if _busy.intersection(files):raise HTTPException(409,'These clips are still being updated by your last Apply. Wait for it to finish.')
+            _busy.update(files)
         job=uuid.uuid4().hex
         save(job,{'id':job,'kind':'reedit','status':'running','stage':'Applying saved edits','progress':0,'clips':[],
                   'reused':{'download':True,'highlights':True,'transcript':True},'total':len(prepared)})
@@ -213,6 +235,7 @@ def attach(app,data,state,probe,export,save):
             began=time.monotonic();clips=[]
             try:
                 for i,(file,old,settings) in enumerate(prepared):
+                    save(job,{'stage':f"Updating clip {i+1} of {len(prepared)}: {settings.get('title') or 'clip'}",'progress':i/len(prepared)})
                     child=export(settings)['job']
                     while state.get(child,{}).get('status')=='running':time.sleep(.2)
                     result=state[child]
@@ -224,5 +247,7 @@ def attach(app,data,state,probe,export,save):
                     save(job,{'clips':clips,'progress':(i+1)/len(prepared),'stage':f'Updated {i+1}/{len(prepared)}'})
                 save(job,{'status':'done','stage':'Edits applied','elapsed_seconds':round(time.monotonic()-began,2)})
             except Exception as error:save(job,{'status':'error','error':str(error)[-600:]})
+            finally:
+                with _busy_lock:_busy.difference_update(files)
         threading.Thread(target=work,daemon=True).start()
         return {'job':job,'clips':len(prepared)}

@@ -6,6 +6,7 @@ import math
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from urllib.parse import urlparse
 import requests
@@ -120,7 +121,85 @@ def assemble(data, rows, output, probe, update, music=None):
         ff(command+["-movflags","+faststart",str(output)])
 
 
+# ---------- Studio drafts: saved compilations you can reopen (one JSON file each)
+DRAFT_FIELDS = ("title", "rows", "music", "music_name")
+
+
+def drafts_dir(data):
+    folder = Path(data) / "studio_drafts"
+    folder.mkdir(exist_ok=True)
+    return folder
+
+
+def save_draft(data, body):
+    """Create or update a draft. Returns its summary. Raises ValueError for anything that is not a sane draft."""
+    rows = body.get("rows")
+    if not isinstance(rows, list) or len(rows) > 240:
+        raise ValueError("A draft holds up to 240 pieces.")
+    for r in rows:
+        if not isinstance(r, dict) or not isinstance(r.get("id"), str) or not r["id"].isalnum():
+            raise ValueError("A piece in this draft is broken.")
+    did = str(body.get("id") or "") or uuid.uuid4().hex[:12]
+    if not did.isalnum() or len(did) > 32:
+        raise ValueError("Unknown draft.")
+    path = drafts_dir(data) / (did + ".json")
+    old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    draft = {"id": did, "title": (str(body.get("title") or "").strip() or "Untitled video")[:150], "rows": rows,
+             "music": body.get("music") if isinstance(body.get("music"), str) and body["music"].isalnum() else None,
+             "music_name": str(body.get("music_name") or "")[:120], "created": old.get("created") or time.time(), "updated": time.time()}
+    text = json.dumps(draft, ensure_ascii=False)
+    if len(text) > 2_000_000:
+        raise ValueError("This draft is too big to save.")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+    return summary(draft)
+
+
+def summary(d):
+    rows = d.get("rows") or []
+    length = sum((float(r.get("end", 0)) - float(r.get("start", 0))) / float(r.get("speed") or 1) + float(r.get("freeze") or 0) for r in rows)
+    return {"id": d["id"], "title": d["title"], "pieces": len(rows), "seconds": round(length, 1), "updated": d["updated"],
+            "first": rows[0]["id"] if rows else None, "first_at": float(rows[0].get("start", 0)) if rows else 0}
+
+
+def list_drafts(data):
+    out = []
+    for f in drafts_dir(data).glob("*.json"):
+        try:
+            out.append(summary(json.loads(f.read_text(encoding="utf-8"))))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return sorted(out, key=lambda d: -d["updated"])
+
+
 def attach(app, data, state, probe):
+    @app.get("/studio/drafts")
+    def drafts_list():
+        return list_drafts(data)
+
+    @app.get("/studio/drafts/{did}")
+    def drafts_get(did: str):
+        path = drafts_dir(data) / (did + ".json")
+        if not did.isalnum() or not path.exists():
+            raise HTTPException(404, "That draft is gone.")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    @app.post("/studio/drafts")
+    def drafts_save(body: dict):
+        try:
+            return save_draft(data, body)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/studio/drafts/{did}/delete")
+    def drafts_delete(did: str):
+        path = drafts_dir(data) / (did + ".json")
+        if not did.isalnum() or not path.exists():
+            raise HTTPException(404, "That draft is gone.")
+        path.unlink()
+        return {"ok": True}
+
     def stock_api(path,params=None):
         key=os.getenv("NEONCLIPPING_PEXELS_KEY")
         if not key:raise HTTPException(409,"Configure NEONCLIPPING_PEXELS_KEY for stock search, or import your own B-roll.")

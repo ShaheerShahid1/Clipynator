@@ -73,3 +73,16 @@ html body #sd-results{display:flex;flex-direction:column;gap:10px}
 html body .sd-result{display:flex;gap:14px;align-items:center}
 html body .sd-result video{width:120px;aspect-ratio:9/16;border-radius:8px;background:#000}
 html body .sd-result div{display:flex;flex-direction:column;gap:6px}
+
+/* Studio drafts */
+html body .sd-draftbar{display:flex;gap:6px;align-items:center;padding-right:10px;margin-right:4px;border-right:1px solid #2a2e36}
+html body .sd-saved{font-size:12.5px;min-width:92px}
+html body .sd-saved.warn{color:#ffb020!important}
+html body .sd-drafts{width:min(620px,94vw)!important}
+html body .sd-draftlist{display:flex;flex-direction:column;gap:8px;max-height:60vh;overflow:auto}
+html body .sd-draft{display:flex;align-items:center;gap:12px;padding:8px;border:1px solid #2a2e36;border-radius:10px;background:#1b1e24}
+html body .sd-draft.current{border-color:var(--accent,#ff5b2e)}
+html body .sd-draft video,html body .sd-draft-blank{width:48px;height:84px;object-fit:cover;border-radius:6px;background:#000;flex:none;display:grid;place-items:center;font-size:11px;color:#777}
+html body .sd-draft>div:nth-child(2){flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+html body .sd-draft small{color:var(--muted,#9aa2b1);font-size:12px}
+html body .sd-draft-actions{display:flex;gap:6px}

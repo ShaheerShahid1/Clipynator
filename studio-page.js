@@ -1,7 +1,8 @@
 // Studio: make ONE video out of several clips (compilations, top-5s, recaps). The Editor stays the place to fine-tune one clip.
 // Layout: clips & sources (left) · 9:16 preview with a trim bar (middle) · settings of the selected piece (right) · timeline strip (bottom).
 // Server side (unchanged): /studio/render, /studio/plan, /studio/stock, /studio/source, /upload, /upload-asset (timeline.py, studio_plans.py).
-// The draft is kept on this PC (localStorage), so a half-made compilation survives a restart.
+// Drafts: 💾 Save draft stores the timeline in Clipynator (data/studio_drafts); after that every change autosaves to it.
+// The work in progress is also kept in the browser, so even an unsaved timeline survives a reload.
 (function () {
   const $ = id => document.getElementById(id);
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -11,6 +12,8 @@
   const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
   const keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* full or blocked */ } };
 
+  const DRAFT_KEY = 'neon-studio-draft-id';
+  let draftId = localStorage.getItem(DRAFT_KEY) || null, savedAt = 0, dirty = false, saveTimer = null;
   let rows = load(KEY, []), sel = 0, undo = [], redo = [], clips = [], extra = load(SRC_KEY, []), music = null, musicName = '', tab = 'clips', playAll = false, built = false;
   if (!Array.isArray(rows)) rows = [];
 
@@ -18,7 +21,7 @@
   function change(next, index) {
     undo.push(JSON.stringify(rows)); if (undo.length > 80) undo.shift(); redo = [];
     rows = next; sel = Math.max(0, Math.min(index == null ? sel : index, rows.length - 1));
-    keep(KEY, rows); drawAll();
+    keep(KEY, rows); drawAll(); touched();
   }
   const patch = (values, quiet) => { if (!rows[sel]) return; change(rows.map((r, i) => i === sel ? { ...r, ...values } : r)); if (!quiet) say('✓ ' + quietLabel(values)); };
   const quietLabel = v => Object.entries(v).map(([k, x]) => ({ center: 'Framing', zoom: 'Zoom ' + Number(x).toFixed(2) + '×', speed: 'Speed ' + x + '×', freeze: 'Freeze ' + x + ' s', cue: x ? 'Sound cue on' : 'Sound cue off', broll: x ? 'B-roll on' : 'B-roll off', start: 'Start ' + fmt(x), end: 'End ' + fmt(x) }[k] || k)).join(' · ');
@@ -39,7 +42,10 @@
     $('library-view').after(s);
     s.innerHTML =
       '<header class="sd-head"><div><h1>Studio</h1><p class="muted">Join several clips into one video: compilations, top 5s, recaps. To fine-tune a single clip, use the Editor.</p></div>' +
-      '<div class="sd-head-actions"><input id="sd-title" maxlength="150" aria-label="Video title" placeholder="Title of the video">' +
+      '<div class="sd-head-actions"><div class="sd-draftbar"><button type="button" class="mini-btn" data-sd="drafts">📂 Drafts</button>' +
+      '<button type="button" class="mini-btn" data-sd="new">＋ New</button><button type="button" class="mini-btn" data-sd="save" title="Save draft (Ctrl+S)">💾 Save draft</button>' +
+      '<span class="sd-saved muted" id="sd-saved">Not saved yet</span></div>' +
+      '<input id="sd-title" maxlength="150" aria-label="Video title" placeholder="Title of the video">' +
       '<button type="button" class="mini-btn" data-sd="undo" title="Undo (Ctrl+Z)">↶</button><button type="button" class="mini-btn" data-sd="redo" title="Redo (Ctrl+Y)">↷</button>' +
       '<button type="button" class="mini-btn" data-sd="parts" title="One video per piece">Export pieces</button><button type="button" class="primary" data-sd="render">🎬 Render video</button></div></header>' +
       '<div class="sd-grid">' +
@@ -59,7 +65,7 @@
       '<input id="sd-prompt" maxlength="600" placeholder="Instruction or topic (for instruction / topic)"><button type="button" class="mini-btn" data-sd="transcript">Prepare transcript</button><button type="button" class="primary" data-sd="plan">Run on selected piece</button></div></details></div>' +
       '<div id="sd-results"></div>';
     $('sd-title').value = localStorage.getItem(TITLE_KEY) || 'Compilation';
-    $('sd-title').oninput = () => { try { localStorage.setItem(TITLE_KEY, $('sd-title').value); } catch (e) { /* ignore */ } };
+    $('sd-title').oninput = () => { try { localStorage.setItem(TITLE_KEY, $('sd-title').value); } catch (e) { /* ignore */ } touched(); };
     nav.addEventListener('click', show);
     // any other page hides Studio (app.js / editor.js only know their own views)
     document.addEventListener('click', e => { const n = e.target.closest('.nav'); if (n && n !== nav) { s.hidden = true; nav.classList.remove('active'); pause(); } }, true);
@@ -68,7 +74,9 @@
     s.addEventListener('change', onChange);
     wirePlayer(); wireTrim(); wireDrag();
     document.addEventListener('keydown', e => {
+      if (!s.hidden && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveDraft(); return; }
       if (s.hidden || e.target.closest('input,textarea,select')) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveDraft(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); doRedo(); }
       else if (e.key === ' ') { e.preventDefault(); togglePlay(); }
@@ -82,7 +90,7 @@
     ['editor-view', 'library-view', 'youtube-view', 'creators-view', 'people-view', 'clip-editor-view'].forEach(v => { const el = $(v); if (el) el.hidden = true; });
     $('studio-view').hidden = false;
     await loadClips();
-    drawAll();
+    drawAll(); savedText();
   }
 
   async function loadClips() {
@@ -232,7 +240,7 @@
       if (!drag) return; const r = rows[sel];
       undo.push(drag.before); redo = []; drag = null;
       r.start = +r.start.toFixed(2); r.end = +r.end.toFixed(2);
-      keep(KEY, rows); drawStrip(); drawButtons(); say('✓ Trimmed: keeps ' + fmt(r.start) + ' → ' + fmt(r.end));
+      keep(KEY, rows); drawStrip(); drawButtons(); touched(); say('✓ Trimmed: keeps ' + fmt(r.start) + ' → ' + fmt(r.end));
     });
   }
 
@@ -269,8 +277,97 @@
     const r = rows[i]; change(rows.filter((_, n) => n !== i), Math.min(i, rows.length - 2));
     say('🗑 Removed "' + (r.label || 'piece') + '" · Ctrl+Z brings it back');
   }
-  function doUndo() { if (!undo.length) return; redo.push(JSON.stringify(rows)); rows = JSON.parse(undo.pop()); keep(KEY, rows); shownKey = null; drawAll(); say('↶ Undone'); }
-  function doRedo() { if (!redo.length) return; undo.push(JSON.stringify(rows)); rows = JSON.parse(redo.pop()); keep(KEY, rows); shownKey = null; drawAll(); say('↷ Redone'); }
+  function doUndo() { if (!undo.length) return; redo.push(JSON.stringify(rows)); rows = JSON.parse(undo.pop()); keep(KEY, rows); shownKey = null; drawAll(); touched(); say('↶ Undone'); }
+  function doRedo() { if (!redo.length) return; undo.push(JSON.stringify(rows)); rows = JSON.parse(redo.pop()); keep(KEY, rows); shownKey = null; drawAll(); touched(); say('↷ Redone'); }
+
+  // ---------- drafts
+  function savedText() {
+    const el = $('sd-saved'); if (!el) return;
+    if (!draftId) { el.textContent = rows.length ? 'Not saved yet' : ''; el.classList.toggle('warn', !!rows.length); return; }
+    el.classList.toggle('warn', dirty);
+    el.textContent = dirty ? 'Saving…' : '✓ Saved ' + new Date(savedAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  function touched() {
+    dirty = true; savedText();
+    if (!draftId) return;                       // first save is yours (💾 Save draft); after that it saves by itself
+    clearTimeout(saveTimer); saveTimer = setTimeout(() => saveDraft(false), 1200);
+  }
+  async function saveDraft(loud) {
+    clearTimeout(saveTimer);
+    try {
+      const d = await request('/studio/drafts', { id: draftId, title: $('sd-title').value, rows, music, music_name: musicName });
+      const first = !draftId;
+      draftId = d.id; savedAt = d.updated; dirty = false;
+      try { localStorage.setItem(DRAFT_KEY, draftId); } catch (e) { /* ignore */ }
+      savedText();
+      if (loud || first) say('💾 Saved draft "' + d.title + '"' + (first ? ' · changes now save by themselves' : ''));
+    } catch (e) { say('✗ Could not save the draft: ' + e.message, 'err'); }
+  }
+  const unsavedWork = () => rows.length && (!draftId || dirty);
+  async function newVideo() {
+    if (unsavedWork() && !draftId && !confirm('Start a new video? This timeline is not saved as a draft yet.\n\nPress Cancel, then 💾 Save draft, to keep it.')) return;
+    if (dirty && draftId) await saveDraft(false);
+    rows = []; sel = 0; undo = []; redo = []; music = null; musicName = ''; draftId = null; dirty = false; shownKey = null;
+    try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+    keep(KEY, rows); $('sd-title').value = 'Untitled video'; $('sd-music-state').textContent = 'none';
+    drawAll(); savedText(); say('＋ New video: add clips from the left');
+  }
+  async function openDraft(id) {
+    if (id === draftId) return;
+    if (unsavedWork() && !draftId && !confirm('Open this draft? The current timeline is not saved and will be replaced.')) return;
+    if (dirty && draftId) await saveDraft(false);
+    try {
+      const d = await request('/studio/drafts/' + id);
+      rows = d.rows || []; sel = 0; undo = []; redo = []; music = d.music || null; musicName = d.music_name || '';
+      draftId = d.id; savedAt = d.updated; dirty = false; shownKey = null;
+      try { localStorage.setItem(DRAFT_KEY, draftId); } catch (e) { /* ignore */ }
+      keep(KEY, rows); $('sd-title').value = d.title; $('sd-music-state').textContent = musicName ? '♪ ' + musicName : 'none';
+      drawAll(); savedText(); closeDrafts(); say('📂 Opened "' + d.title + '"');
+    } catch (e) { say('✗ ' + e.message, 'err'); }
+  }
+  function closeDrafts() { const d = $('sd-drafts'); if (d && d.open) d.close(); }
+  async function openDrafts() {
+    let dlg = $('sd-drafts');
+    if (!dlg) {
+      dlg = document.createElement('dialog'); dlg.id = 'sd-drafts'; dlg.className = 'key-dialog sd-drafts';
+      document.body.append(dlg);
+      dlg.addEventListener('click', async e => {
+        if (e.target === dlg) return dlg.close();
+        const b = e.target.closest('[data-dr]'); if (!b) return;
+        const id = b.dataset.id;
+        if (b.dataset.dr === 'close') dlg.close();
+        else if (b.dataset.dr === 'open') openDraft(id);
+        else if (b.dataset.dr === 'dup') {
+          try { const d = await request('/studio/drafts/' + id); await request('/studio/drafts', { title: d.title + ' (copy)', rows: d.rows, music: d.music, music_name: d.music_name }); say('⧉ Duplicated "' + d.title + '"'); fillDrafts(); }
+          catch (err) { say('✗ ' + err.message, 'err'); }
+        } else if (b.dataset.dr === 'del') {
+          const name = b.closest('.sd-draft').querySelector('b').textContent;
+          if (!confirm('Delete the draft "' + name + '"? This cannot be undone. Videos you rendered from it stay in My clips.')) return;
+          try {
+            await request('/studio/drafts/' + id + '/delete', {});
+            if (id === draftId) { draftId = null; dirty = true; try { localStorage.removeItem(DRAFT_KEY); } catch (err) { /* ignore */ } savedText(); }
+            say('🗑 Deleted draft "' + name + '"'); fillDrafts();
+          } catch (err) { say('✗ ' + err.message, 'err'); }
+        }
+      });
+    }
+    if (!dlg.open) dlg.showModal();
+    fillDrafts();
+  }
+  async function fillDrafts() {
+    const dlg = $('sd-drafts'); if (!dlg) return;
+    dlg.innerHTML = '<div class="kd-head"><b>📂 Studio drafts</b><button type="button" class="mt-link" data-dr="close">✕</button></div><p class="muted">Loading…</p>';
+    let list = [];
+    try { list = await request('/studio/drafts'); } catch (e) { dlg.querySelector('p').textContent = e.message; return; }
+    const when = t => { const d = new Date(t * 1000), now = new Date(); return d.toDateString() === now.toDateString() ? 'today ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(); };
+    dlg.innerHTML = '<div class="kd-head"><b>📂 Studio drafts</b><button type="button" class="mt-link" data-dr="close">✕</button></div>' +
+      (list.length ? '<div class="sd-draftlist">' + list.map(d => '<div class="sd-draft' + (d.id === draftId ? ' current' : '') + '">' +
+        (d.first ? '<video src="/media/' + esc(d.first) + '#t=' + (d.first_at + .1).toFixed(2) + '" preload="metadata" muted></video>' : '<div class="sd-draft-blank">empty</div>') +
+        '<div><b>' + esc(d.title) + '</b><small>' + d.pieces + ' piece' + (d.pieces === 1 ? '' : 's') + ' · ' + fmt(d.seconds) + ' · saved ' + when(d.updated) + (d.id === draftId ? ' · open now' : '') + '</small></div>' +
+        '<div class="sd-draft-actions">' + (d.id === draftId ? '' : '<button type="button" class="primary" data-dr="open" data-id="' + esc(d.id) + '">Open</button>') +
+        '<button type="button" class="mini-btn" data-dr="dup" data-id="' + esc(d.id) + '" title="Duplicate">⧉</button><button type="button" class="mini-btn sd-danger" data-dr="del" data-id="' + esc(d.id) + '" title="Delete">🗑</button></div></div>').join('') + '</div>'
+        : '<p class="muted">No drafts yet. Build a timeline and press <b>💾 Save draft</b>.</p>');
+  }
 
   async function render(parts) {
     if (!rows.length) return;
@@ -321,7 +418,10 @@
     else if (a === 'right' && sel < rows.length - 1) { const n = rows.slice(); [n[sel + 1], n[sel]] = [n[sel], n[sel + 1]]; change(n, sel + 1); say('Moved later ▶'); }
     else if (a === 'remove' && r) removePiece(sel);
     else if (a === 'tab-clips') { tab = 'clips'; drawLib(); }
-    else if (a === 'nomusic') { music = null; musicName = ''; $('sd-music-state').textContent = 'none'; say('Music removed'); }
+    else if (a === 'nomusic') { music = null; musicName = ''; $('sd-music-state').textContent = 'none'; touched(); say('Music removed'); }
+    else if (a === 'save') saveDraft(true);
+    else if (a === 'drafts') openDrafts();
+    else if (a === 'new') newVideo();
     else if (a === 'stock') stock();
     else if (a === 'transcript') transcript(b);
     else if (a === 'plan') plan(b);
@@ -332,7 +432,7 @@
   }
   async function onChange(e) {
     const t = e.target, r = rows[sel];
-    if (t.matches('[data-slide]') && r) { undo.push(JSON.stringify(rows.map((x, i) => i === sel ? { ...x } : x))); redo = []; keep(KEY, rows); drawStrip(); drawButtons(); say('✓ ' + quietLabel({ [t.dataset.slide]: Number(t.value) })); }
+    if (t.matches('[data-slide]') && r) { undo.push(JSON.stringify(rows.map((x, i) => i === sel ? { ...x } : x))); redo = []; keep(KEY, rows); drawStrip(); drawButtons(); touched(); say('✓ ' + quietLabel({ [t.dataset.slide]: Number(t.value) })); }
     else if (t.matches('[data-tog]') && r) patch({ [t.dataset.tog]: t.checked });
     else if (t.matches('[data-broll]') && r) { patch({ broll: t.value || null }); shownKey = null; preview(); }
     else if (t.id === 'sd-file') fileIn(t);
@@ -356,7 +456,7 @@
       const form = new FormData(); form.append('file', f);
       const res = await fetch('/upload-asset?kind=audio', { method: 'POST', body: form }), a = await res.json();
       if (!res.ok) throw new Error(a.detail || 'Could not import the music');
-      music = a.id; musicName = f.name; $('sd-music-state').textContent = '♪ ' + f.name; say('🎵 Music added: ' + f.name);
+      music = a.id; musicName = f.name; $('sd-music-state').textContent = '♪ ' + f.name; touched(); say('🎵 Music added: ' + f.name);
     } catch (err) { music = null; say('✗ ' + err.message, 'err'); } finally { input.value = ''; }
   }
   async function stock() {

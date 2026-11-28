@@ -25,6 +25,8 @@ __pycache__/
 
 !tests/
 !tests/*.py
+!tests/fixtures/
+!tests/fixtures/*.txt
 
 !docs/*.md
 !install.ps1

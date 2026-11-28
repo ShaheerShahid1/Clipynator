@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 CHECK_EVERY = 60            # seconds between live checks
 OFFLINE_AFTER = 2           # a stream counts as ended after this many offline checks in a row (one failed check is not an end)
@@ -124,8 +124,10 @@ def profile(c):
     """{'name','aliases','links'} for metadata: the display name (else the channel name) and every link, theirs first."""
     links = {c['platform']: c['url'], **(c.get('links') or {})}
     order = [k for k, _, _ in LINKS]
+    camp = c.get('campaign') or {}
     return {'id': c['id'], 'name': c.get('display_name') or c['name'], 'aliases': list(c.get('aliases') or []),
-            'links': {k: links[k] for k in order if links.get(k)}}
+            'links': {k: links[k] for k in order if links.get(k)},
+            'campaign': camp.get('rules') if camp.get('on') and camp.get('rules') else None}
 
 
 def creator_of(rows, settings):
@@ -158,8 +160,10 @@ def clips_of(data, cid):
     return [file for _, file in sorted(out, reverse=True)]
 
 
-def profile_for(data, url='', uploader=''):
-    c = match(read_store(data), url, uploader)
+def profile_for(data, url='', uploader='', creator_id=''):
+    """The creator's profile: by the creator id a live clip carries, else by the video's channel link / name."""
+    rows = read_store(data)
+    c = next((r for r in rows if creator_id and r['id'] == creator_id), None) or match(rows, url, uploader)
     return profile(c) if c else None
 
 
@@ -423,6 +427,48 @@ def attach(app, data, live, start_live):
             c.update(p)
             save(rows)
         return {'ok': True, 'profile': profile(c)}
+
+    # ---------- campaign rules (campaign_rules.py): a guideline document read into tags + DO / DON'T lists
+    @app.post('/creators/{cid}/campaign/read')
+    async def creators_campaign_read(cid: str, request: Request):
+        """Read a guideline document (file, Google Docs link or pasted text) and return the rules found. Saves nothing."""
+        import campaign_rules
+        with lock:
+            find(load(), cid)
+        form = await request.form()
+        try:
+            f = form.get('file')
+            if f is not None and getattr(f, 'filename', ''):
+                text, source = campaign_rules.text_from_file(f.filename, await f.read()), f.filename
+            elif str(form.get('link') or '').strip():
+                text, source = campaign_rules.text_from_link(str(form['link'])), str(form['link']).strip()
+            elif str(form.get('text') or '').strip():
+                text, source = str(form['text']), 'pasted text'
+            else:
+                raise ValueError('Upload the guideline document, paste its Google Docs link, or paste the rules.')
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        rules = campaign_rules.parse(text)
+        if not rules['tags'] and not rules['dos'] and not rules['donts']:
+            raise HTTPException(400, 'No rules found in that document. Check it is the guideline doc, or paste the rules as text.')
+        return {'rules': rules, 'source': source[:200], 'chars': len(text)}
+
+    @app.post('/creators/{cid}/campaign')
+    def creators_campaign(cid: str, b: dict):
+        """Save the campaign (on/off + the rules as checked and edited on the Creators page)."""
+        import campaign_rules
+        try:
+            rules = campaign_rules.clean(b.get('rules') or {}) if b.get('rules') else None
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        with lock:
+            rows = load()
+            c = find(rows, cid)
+            old = c.get('campaign') or {}
+            c['campaign'] = {'on': b.get('on') is True and bool(rules or old.get('rules')), 'rules': rules or old.get('rules'),
+                             'source': str(b.get('source') or old.get('source') or '')[:200], 'updated': time.time()}
+            save(rows)
+        return {'ok': True, 'campaign': c['campaign']}
 
     @app.get('/creators/{cid}/latest-clip')
     def creators_latest(cid: str):

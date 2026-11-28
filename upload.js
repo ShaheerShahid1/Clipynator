@@ -35,6 +35,7 @@
       '<button type="button" data-up="tab-tt">♪ TikTok</button></div>' +
       '<div id="up-yt">' +
       '<p class="muted" id="up-status">Checking YouTube…</p>' +
+      '<div class="up-camp" id="up-camp" hidden></div>' +
       '<label class="up-field">Title<input id="up-title" maxlength="100" placeholder="Writing with AI…"></label>' +
       '<label class="up-field">Description<textarea id="up-desc" rows="8" placeholder="Writing with AI…"></textarea></label>' +
       '<label class="up-field">Tags <small class="muted">(comma separated)</small><input id="up-tags" placeholder="Writing with AI…"></label>' +
@@ -44,6 +45,7 @@
       '<button type="button" class="mini-btn" data-up="review">Send to Discord for review</button></div>' +
       '<p class="muted" id="up-note"></p></div>' +
       '<div id="up-tt" hidden>' +
+      '<div class="up-camp" id="tt-camp" hidden></div>' +
       '<label class="up-field">Caption<textarea id="tt-cap" rows="4" placeholder="Writing with AI…"></textarea></label>' +
       '<div class="kd-row"><button type="button" class="mini-btn" data-up="tt-copy">📋 Copy caption</button>' +
       '<button type="button" class="mt-link" data-up="tt-rewrite">✨ Rewrite</button>' +
@@ -67,7 +69,7 @@
       const s = await api('/autopost/status');
       const y = s.youtube;
       $('up-status').innerHTML = y.connected
-        ? '● Connected to YouTube · ' + s.today + ' of ' + s.settings.daily_cap + ' uploads used today'
+        ? '● Connected to YouTube · ' + s.today + ' uploaded today (daily limit ' + s.settings.daily_cap + ')'
         : '● YouTube is not connected yet. Open <b>Settings → Auto-publish</b> to connect it.';
       $('up-status').style.color = y.connected ? 'var(--ok)' : 'var(--warn)';
       $('up-priv').value = s.settings.privacy;
@@ -83,6 +85,7 @@
     try {
       const m = await api('/autopost/draft', { clip: d.dataset.clip });
       $('up-title').value = m.title; $('up-desc').value = m.description; $('up-tags').value = m.tags.join(', ');
+      campaign($('up-camp'), m.campaign, m.creator, 'youtube');
       note.textContent = 'Check it, change anything you like, then upload.';
     } catch (e) { note.textContent = '✗ ' + e.message; }
     d.dataset.drafting = ''; ready();
@@ -99,6 +102,7 @@
       const k = await api('/autopost/tiktok', { clip, caption: caption || '' });
       if (d.dataset.clip !== clip) return;           // the dialog moved on to another clip meanwhile
       $('tt-cap').value = $('tt-cap').dataset.sent = k.caption;
+      if (k.campaign) { const tb = $('tt-camp'); campaign(tb, k.campaign, k.creator, 'tiktok'); const c = tb.querySelector('.up-camp-confirm'); if (c) c.remove(); }
       if (k.qr) {
         $('tt-qr').innerHTML = k.qr;
         $('tt-link').innerHTML = 'Phone link (home Wi-Fi, 30 minutes): <code>' + esc(k.url) + '</code>';
@@ -165,9 +169,27 @@
     }
   }
 
+  // campaign rules of this clip's creator: what was applied, and the checklist to confirm before posting
+  function campaign(box, r, who, platform) {
+    const d = $('upload-dialog');
+    if (!box) return;
+    if (!r) { box.hidden = true; box.innerHTML = ''; d.dataset.camp = ''; ready(); return; }
+    const tag = (r.tags || {})[platform];
+    box.hidden = false; d.dataset.camp = '1';
+    box.innerHTML = '<b>📋 Campaign: ' + esc(r.title) + '</b>' +
+      (tag && r.tag_first_line !== false ? '<p class="up-camp-ok">✓ ' + esc(tag) + ' is on the first line (an upload without it is refused)</p>' : '') +
+      (r.content ? '<p class="muted">Content allowed: ' + esc(r.content) + '</p>' : '') +
+      '<details' + ((r.donts || []).length ? '' : ' hidden') + '><summary>Check the rules (' + ((r.dos || []).length + (r.donts || []).length) + ')</summary><ul>' +
+      (r.dos || []).map(x => '<li class="do">✅ ' + esc(x) + '</li>').join('') + (r.donts || []).map(x => '<li class="dont">⛔ ' + esc(x) + '</li>').join('') + '</ul></details>' +
+      '<label class="up-camp-confirm"><input type="checkbox" data-camp-ok> I checked this clip against the campaign rules</label>';
+    box.querySelector('[data-camp-ok]').onchange = ready;
+  }
+
   function ready() {
     const d = $('upload-dialog'), b = d && d.querySelector('[data-up="upload"]');
-    if (b) b.disabled = !d.dataset.connected || !!d.dataset.drafting || !!d.dataset.busy;
+    const campOk = !d.dataset.camp || !!(d.querySelector('#up-camp [data-camp-ok]') || {}).checked;
+    if (b) b.disabled = !d.dataset.connected || !!d.dataset.drafting || !!d.dataset.busy || !campOk;
+    const rv = d && d.querySelector('[data-up="review"]'); if (rv) rv.disabled = !campOk;
   }
 
   async function action(a) {

@@ -16,3 +16,4 @@ keyring>=25,<26
 matplotlib>=3.8,<4   # mediapipe vision imports it
 discord.py>=2.4,<3   # auto-publish review bot
 qrcode>=7.4,<9          # TikTok share kit: QR code to get a clip onto your phone
+pypdf>=4,<6             # campaign rules: read a PDF guideline document

@@ -250,3 +250,20 @@ html body .card-menu>a:hover,html body .card-menu>button:hover{background:#262a3
 html body .card-menu>.danger{color:#ff7a7a!important;border-top:1px solid #30343d!important;border-radius:0 0 8px 8px!important;margin-top:4px}
 html body .stats-bar{display:flex;align-items:center;gap:10px;margin-left:auto;margin-right:10px;font-size:12.5px}
 html body .library-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+
+/* campaign rules (people.js, upload.js) */
+html body .pp-camp{display:flex;flex-direction:column;gap:10px;border:1px solid #30343d;border-radius:12px;padding:12px;background:#17191e}
+html body .pp-camp h5{margin:6px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+html body .pp-camp-tags{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+@media(max-width:800px){html body .pp-camp-tags{grid-template-columns:1fr 1fr}}
+html body .pp-camp textarea{width:100%;font-size:12.5px}
+html body .pp-camp-read{display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px dashed #30343d}
+html body .pp-camp-read .kd-row{gap:8px;flex-wrap:wrap;align-items:center}
+html body .pp-camp-read input[data-camp-link]{flex:1;min-width:220px}
+html body .pp-camp-chip{font:600 12.5px var(--font);color:#ffd08a;background:rgba(255,176,32,.1);border:1px solid rgba(255,176,32,.35);border-radius:10px;padding:6px 10px}
+html body .up-camp{border:1px solid rgba(255,176,32,.45);background:rgba(255,176,32,.07);border-radius:12px;padding:10px 12px;margin:6px 0;font-size:13px}
+html body .up-camp p{margin:4px 0}
+html body .up-camp-ok{color:#7fe0a8}
+html body .up-camp ul{margin:6px 0;padding-left:4px;list-style:none;max-height:180px;overflow:auto}
+html body .up-camp li{margin:3px 0}
+html body .up-camp-confirm{display:flex!important;flex-direction:row!important;gap:8px;align-items:center;font-weight:700;margin-top:6px}

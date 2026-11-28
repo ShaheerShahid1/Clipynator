@@ -78,6 +78,8 @@
       '<div class="pp-stats"><span><b>' + (c.clips || 0) + '</b> clips</span>' +
       ((c.aliases || []).length ? '<span>aka ' + esc(c.aliases.join(', ')) + '</span>' : '') + '</div>' +
       '<div class="pp-chips">' + chips(c) + '</div>' +
+      (c.campaign && c.campaign.on && c.campaign.rules ? '<div class="pp-camp-chip" title="Every upload of their clips follows these campaign rules">📋 Campaign: ' + esc(c.campaign.rules.title) +
+        (Object.keys(c.campaign.rules.tags || {}).length ? ' · tags ' + esc(Object.values(c.campaign.rules.tags).join(' ')) : '') + '</div>' : '') +
       '<div class="pp-style"><span class="muted">Style</span><span>' + esc(style || 'Not set') + '</span></div>' +
       '<div class="pp-actions"><button type="button" class="mini-btn" data-pp="' + (isOpen ? 'close' : 'edit') + '">' + (isOpen ? 'Close' : '✎ Edit profile') + '</button>' +
       '<button type="button" class="mini-btn" data-pp="style">🎨 Edit style</button><span class="muted" data-pp-note></span></div>' +
@@ -143,8 +145,47 @@
       LINKS.map(([k, label, ph, colour, icon]) => k === c.platform
         ? '<div class="pp-link own has" style="--c:' + colour + '"><i>' + icon + '</i><span>' + esc(shortUrl(c.url)) + '</span><small class="muted">their channel</small><b class="pp-tick">✓</b></div>'
         : '<label class="pp-link' + (l[k] ? ' has' : '') + '" style="--c:' + colour + '" title="' + label + '"><i>' + icon + '</i><input data-l="' + k + '" value="' + esc(l[k] || '') + '" placeholder="' + label + ' · ' + ph + '" aria-label="' + label + '"><b class="pp-tick" aria-label="added">✓</b></label>').join('') +
-      '</div><div class="pp-actions"><button type="button" class="primary" data-pp="save">Save profile</button><button type="button" class="mini-btn" data-pp="close">Cancel</button>' +
+      '</div><h4>Campaign rules <small class="muted">for clipping campaigns with mandatory guidelines</small></h4>' +
+      '<label class="sd-toggle"><input type="checkbox" data-camp-on' + (c.campaign && c.campaign.on ? ' checked' : '') + '> This creator is in a campaign: follow its guidelines on every upload</label>' +
+      '<div class="pp-camp" data-camp' + (c.campaign && c.campaign.on ? '' : ' hidden') + '>' + campaignBody(c) + '</div>' +
+      '<div class="pp-actions"><button type="button" class="primary" data-pp="save">Save profile</button><button type="button" class="mini-btn" data-pp="close">Cancel</button>' +
       '<button type="button" class="mini-btn pp-remove" data-pp="remove">Remove creator</button></div></div>';
+  }
+
+  // ---------- campaign rules (campaign_rules.py)
+  const camp = {};            // creator id -> {rules, source} being edited in the open form
+  const PLAT = [['youtube', 'YouTube'], ['tiktok', 'TikTok'], ['instagram', 'Instagram'], ['x', 'X']];
+  function campaignBody(c) {
+    const cur = camp[c.id] || (c.campaign && c.campaign.rules ? { rules: c.campaign.rules, source: c.campaign.source } : null);
+    const reader = '<div class="pp-camp-read"><b>' + (cur ? 'Replace the guideline document' : 'Add the campaign\'s guideline document') + '</b>' +
+      '<div class="kd-row"><label class="mini-btn sd-file">📄 Upload .docx / .pdf / .txt<input type="file" data-camp-file accept=".docx,.pdf,.txt,.md" hidden></label>' +
+      '<input data-camp-link placeholder="or paste a Google Docs link"><button type="button" class="mini-btn" data-pp="camp-link">Read link</button></div>' +
+      '<details><summary class="muted">or paste the rules as text</summary><textarea data-camp-text rows="5" placeholder="Paste the guidelines here"></textarea><button type="button" class="mini-btn" data-pp="camp-text">Read text</button></details></div>';
+    if (!cur) return reader;
+    const r = cur.rules;
+    return '<div class="pp-camp-rules"><div class="pp-two"><label class="up-field">Campaign<input data-camp-title value="' + esc(r.title) + '"></label>' +
+      '<label class="up-field">Content allowed<input data-camp-content value="' + esc(r.content || '') + '" placeholder="e.g. new GTA 6 videos only"></label></div>' +
+      '<h5>Tag on every post</h5><div class="pp-camp-tags">' + PLAT.map(([k, n]) => '<label class="up-field">' + n + '<input data-camp-tag="' + k + '" value="' + esc((r.tags || {})[k] || '') + '" placeholder="@handle"></label>').join('') + '</div>' +
+      '<label class="sd-toggle"><input type="checkbox" data-camp-first' + (r.tag_first_line !== false ? ' checked' : '') + '> Put the tag on the first line of every caption and description (uploads that lose it are refused)</label>' +
+      '<div class="pp-two"><label class="up-field">✅ DO <small class="muted">one per line</small><textarea data-camp-dos rows="6">' + esc((r.dos || []).join('\n')) + '</textarea></label>' +
+      '<label class="up-field">⛔ DON\'T <small class="muted">one per line</small><textarea data-camp-donts rows="6">' + esc((r.donts || []).join('\n')) + '</textarea></label></div>' +
+      '<p class="muted small">Read from ' + esc(cur.source || 'the document') + '. The AI follows these when it writes titles and captions; the Upload dialog shows them as a checklist.</p></div>' + reader;
+  }
+  function campaignFromForm(box) {
+    const q = s => box.querySelector(s), tags = {};
+    box.querySelectorAll('[data-camp-tag]').forEach(i => { if (i.value.trim()) tags[i.dataset.campTag] = i.value.trim(); });
+    if (!q('[data-camp-title]')) return null;
+    const lines = s => q(s).value.split('\n').map(x => x.trim()).filter(Boolean);
+    return { title: q('[data-camp-title]').value, content: q('[data-camp-content]').value, tags, tag_first_line: q('[data-camp-first]').checked, dos: lines('[data-camp-dos]'), donts: lines('[data-camp-donts]') };
+  }
+  async function campaignRead(box, c, form) {
+    const area = box.querySelector('[data-camp]'), note = t => { const n = box.querySelector('[data-pp-note]'); if (n) n.textContent = t; };
+    note('Reading the guidelines…');
+    const r = await fetch('/creators/' + c.id + '/campaign/read', { method: 'POST', body: form }), j = await r.json();
+    if (!r.ok) throw new Error(j.detail || 'Could not read that document');
+    camp[c.id] = { rules: j.rules, source: j.source };
+    area.innerHTML = campaignBody(c);
+    note('✓ Read ' + j.source + ': ' + Object.keys(j.rules.tags).length + ' tag(s), ' + j.rules.dos.length + ' DOs, ' + j.rules.donts.length + " DON'Ts. Check them, then Save profile.");
   }
 
   async function action(a, el) {
@@ -190,12 +231,18 @@
         document.dispatchEvent(new Event('creator-watchlist-change'));
         open = null; await render(); return;
       }
-      if (a === 'edit') { open = c.id; await render(); document.querySelector('.pp-card.open input')?.focus(); }
+      if (a === 'camp-link') { const f = new FormData(); f.append('link', box.querySelector('[data-camp-link]').value); await campaignRead(box, c, f); return; }
+      if (a === 'camp-text') { const f = new FormData(); f.append('text', box.querySelector('[data-camp-text]').value); await campaignRead(box, c, f); return; }
+      if (a === 'edit') { open = c.id; delete camp[c.id]; await render(); document.querySelector('.pp-card.open input')?.focus(); }
       else if (a === 'close') { open = null; await render(); }
       else if (a === 'save') {
         const links = {};
         box.querySelectorAll('[data-l]').forEach(i => { links[i.dataset.l] = i.value.trim(); });
         await request('/creators/' + c.id + '/profile', { display_name: box.querySelector('[data-f=display_name]').value, aliases: box.querySelector('[data-f=aliases]').value, links });
+        const on = box.querySelector('[data-camp-on]').checked, rules = campaignFromForm(box);
+        if (on && !rules) throw new Error('Add the campaign guideline document first, or untick the campaign.');
+        await request('/creators/' + c.id + '/campaign', { on, rules, source: (camp[c.id] || {}).source || (c.campaign || {}).source || '' });
+        delete camp[c.id];
         open = null; await render();
         const again = document.querySelector('.pp-card[data-id="' + c.id + '"] [data-pp-note]');
         if (again) again.textContent = '✓ Saved';
@@ -224,6 +271,16 @@
         note('✓ Clip interval saved for their next live session');
       }
     } catch (err) { note('✗ ' + err.message); }
+  });
+  // campaign: show the section when ticked; read an uploaded document straight away
+  document.addEventListener('change', async e => {
+    const box = e.target.closest('#people-view .pp-card'); if (!box) return;
+    if (e.target.matches('[data-camp-on]')) box.querySelector('[data-camp]').hidden = !e.target.checked;
+    if (e.target.matches('[data-camp-file]') && e.target.files[0]) {
+      const c = creators.find(x => x.id === box.dataset.id), f = new FormData(); f.append('file', e.target.files[0]);
+      try { await campaignRead(box, c, f); } catch (err) { const n = box.querySelector('[data-pp-note]'); if (n) n.textContent = '✗ ' + err.message; }
+      e.target.value = '';
+    }
   });
   // ticks show which links are filled in, as you type
   document.addEventListener('input', e => {

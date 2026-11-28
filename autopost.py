@@ -198,6 +198,8 @@ def write_tiktok_caption(clip, context):
                       'Keep it clean: no swear words or slurs, even if the streamer says them (TikTok shows those to fewer people).\n'
                       f'Streamer: {streamer or "unknown"}\nGame: {game or "unknown"}\nTitle: {title}\nHook: {hook}\n'
                       f'Said in the clip: {words}')
+            import campaign_rules
+            prompt += campaign_rules.prompt_rules(context.get('campaign'))
             ai = llm.parse_json(llm.complete(model, {'model': model, 'prompt': prompt, 'stream': False, 'format': 'json',
                                                      'options': {'num_predict': 200, 'temperature': .5}})) or {}
             line, tags = str(ai.get('line') or '').strip(), list(ai.get('hashtags') or [])
@@ -207,7 +209,11 @@ def write_tiktok_caption(clip, context):
     tags = _clean_tags(tags + list(clip.get('hashtags') or []) + [game, 'gaming', 'fyp'])[:5]
     handle = re.search(r'tiktok\.com/@([\w.]+)', (context.get('links') or {}).get('tiktok', ''))
     credit = f'🎮 @{handle.group(1)}' if handle else (f'🎮 {streamer}' if streamer else '')
-    return '\n'.join(x for x in (line[:150], credit, ' '.join('#' + t.replace(' ', '') for t in tags)) if x)
+    import campaign_rules
+    if campaign_rules.tag_line(context.get('campaign'), 'tiktok'):
+        credit = ''                  # the campaign tag on the first line already credits them
+    caption = '\n'.join(x for x in (line[:150], credit, ' '.join('#' + t.replace(' ', '') for t in tags)) if x)
+    return campaign_rules.with_tag(caption, context.get('campaign'), 'tiktok')
 
 
 def mark_posted(data, clip_id, platform='tiktok', url=''):
@@ -463,6 +469,8 @@ def write_metadata(clip, context):
                   f'Creator: {streamer or "unknown"}' + (f' (also known as {", ".join(context.get("aliases") or [])})' if context.get('aliases') else '') +
                   f'\nGame: {game or "unknown"}\nCurrent title: {title}\nHook: {hook}\n'
                   f'What is said in the clip: {words}')
+        import campaign_rules
+        prompt += campaign_rules.prompt_rules(context.get('campaign'))
         model = smart._model()
         if model:
             raw = llm.complete(model, {'model': model, 'prompt': prompt, 'stream': False, 'format': 'json', 'options': {'num_predict': 400, 'temperature': .4}})
@@ -487,7 +495,8 @@ def write_metadata(clip, context):
     if follow:
         lines.append(follow)
     lines.append(' '.join(_hashtags(tags)))
-    return {'title': t, 'description': '\n\n'.join(lines)[:4900], 'tags': tags}
+    import campaign_rules        # campaign: the creator's tag is the first line of every post
+    return {'title': t, 'description': campaign_rules.with_tag('\n\n'.join(lines), context.get('campaign'), 'youtube')[:4900], 'tags': tags}
 
 
 # ---------- offering a finished clip for review
@@ -548,11 +557,11 @@ def with_profile(data, context):
     ctx = dict(context or {})
     try:
         import creators
-        p = creators.profile_for(data, ctx.get('source_url') or '', ctx.get('streamer') or '')
+        p = creators.profile_for(data, ctx.get('source_url') or '', ctx.get('streamer') or '', ctx.get('creator_id') or ctx.get('streamer') or '')
     except Exception:      # noqa: BLE001
         p = None
     if p:
-        ctx.update(streamer=p['name'], links=p['links'], aliases=p['aliases'])
+        ctx.update(streamer=p['name'], links=p['links'], aliases=p['aliases'], campaign=p.get('campaign'))
     return ctx
 
 
@@ -574,7 +583,16 @@ def clip_record(data, clip_id):
     clip = {'file': clip_id, 'title': s.get('title'), 'hook': s.get('hook'), 'viral': s.get('viral_score') or 0,
             'hashtags': s.get('hashtags'), 'description': s.get('description')}
     return clip, with_profile(data, {'streamer': s.get('uploader') or '', 'source_url': s.get('source_url') or '',
-                                     'game': s.get('game_name') or '', 'words': s.get('words')})
+                                     'game': s.get('game_name') or '', 'words': s.get('words'),
+                                     'creator_id': s.get('creator') or ''})      # live clips: the creator they were recorded from
+
+
+def campaign_for(data, clip_id):
+    """The campaign rules of the creator this clip belongs to, or None."""
+    try:
+        return clip_record(data, clip_id)[1].get('campaign')
+    except ValueError:
+        return None
 
 
 def upload_now(data, clip_id, title, description, tags, privacy, progress=None):
@@ -606,6 +624,10 @@ def publish(data, rid, privacy=None, progress=None):
             raise ValueError(f"This clip is already on YouTube: {done[0]['url']}")
         if published_today(data) >= cfg['daily_cap']:
             raise ValueError(f"Today's limit of {cfg['daily_cap']} uploads is reached. Publish again tomorrow, or raise the limit in Settings.")
+        import campaign_rules
+        why = campaign_rules.check(r['description'], campaign_for(data, r['clip']), 'youtube')
+        if why:
+            raise ValueError(why)
         update(data, rid, status='uploading', error=None)
     try:
         vid = upload_youtube(Path(data) / (r['clip'] + '.mp4'), r['title'], r['description'], r['tags'], privacy or cfg['privacy'], progress)
@@ -848,7 +870,7 @@ def attach(app, data):
         except ValueError as e:
             raise HTTPException(404, str(e))
         return {**write_metadata(clip, ctx), 'today': published_today(data), 'daily_cap': settings(data)['daily_cap'],
-                'privacy': settings(data)['privacy']}
+                'privacy': settings(data)['privacy'], 'campaign': ctx.get('campaign'), 'creator': ctx.get('streamer')}
 
     @app.post('/autopost/upload')
     def ap_upload(request: Request, body: dict):
@@ -898,7 +920,8 @@ def attach(app, data):
             raise HTTPException(404, str(e))
         caption = str(body.get('caption') or '').strip() or write_tiktok_caption(clip, ctx)
         mine = [u for u in _uploads_of(clip_id) if u['platform'] == 'tiktok']
-        out = {'caption': caption, 'posted': any(u['state'] == 'posted' for u in mine), 'draft': any(u['state'] == 'draft' for u in mine),
+        out = {'caption': caption, 'campaign': ctx.get('campaign'), 'creator': ctx.get('streamer'),
+               'posted': any(u['state'] == 'posted' for u in mine), 'draft': any(u['state'] == 'draft' for u in mine),
                'connected': tiktok_state(False)['connected']}
         if body.get('link', True):
             import share

@@ -139,14 +139,73 @@ html body .creator-style{color:var(--muted);font-size:12.5px;margin:2px 0 8px}
 html body .creator-banner{display:flex;flex-direction:column;gap:4px;background:var(--accent-soft);border:1px solid var(--accent);border-radius:12px;padding:10px 14px;margin:0 0 14px}
 html body .creator-banner span{color:var(--muted);font-size:13px}
 html body .creator-banner .kd-row{margin-top:4px}
-/* Creators section (people.js) */
-html body #people-view .people h1{margin:0 0 4px}
-html body .people-add input{flex:1;min-width:240px}
-html body .pp-card{border:1px solid var(--line-2);background:var(--panel-2);border-radius:14px;padding:14px 16px;margin:12px 0}
-html body .pp-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
-html body .pp-head b{font-size:17px}
-html body .pp-head .plat{text-transform:uppercase;font-size:11px;letter-spacing:.08em;color:var(--muted)}
-html body .pp-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-html body .pp-links{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px 10px;margin-top:6px}
-@media (max-width:700px){html body .pp-grid{grid-template-columns:1fr}}
+/* Creators section (people.js): header + add, then a grid of compact cards; the edit form opens inside one card */
+html body .pp-page{max-width:1240px}
+html body .pp-top{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin:6px 0 4px}
+html body .pp-top h1{margin:0 0 4px;font-size:34px}
+html body .pp-top p{margin:0;max-width:560px;font-size:14px;line-height:1.5}
+html body .pp-add{display:flex;gap:8px;flex:0 1 520px;min-width:300px}
+html body .pp-add input{flex:1;min-width:0}
+html body .pp-note{min-height:18px;margin:8px 0}
+html body .pp-grid-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px;align-items:start}
+html body .pp-card{background:var(--panel);border:1px solid var(--line-2);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:14px;transition:border-color .15s}
+html body .pp-card:hover{border-color:color-mix(in srgb,var(--accent) 40%,var(--line-2))}
+html body .pp-card.open{grid-column:1/-1;border-color:var(--accent)}
+html body .pp-head{display:flex;align-items:center;gap:12px}
+html body .pp-avatar{width:46px;height:46px;border-radius:50%;flex:none;display:grid;place-items:center;font:800 20px var(--font);color:#fff;
+  background:linear-gradient(135deg,var(--c),color-mix(in srgb,var(--c) 45%,#000))}
+html body .pp-who{display:flex;flex-direction:column;min-width:0;flex:1}
+html body .pp-who b{font-size:18px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html body .pp-who span{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html body .pp-plat{font:700 11px var(--font);letter-spacing:.06em;text-transform:uppercase;color:var(--c);border:1px solid color-mix(in srgb,var(--c) 45%,transparent);
+  background:color-mix(in srgb,var(--c) 12%,transparent);border-radius:999px;padding:3px 10px}
+html body .pp-stats{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--muted)}
+html body .pp-stats b{color:var(--white,#fff)}
+html body .pp-stats .on{color:var(--ok)}
+html body .pp-chips{display:flex;flex-wrap:wrap;gap:6px}
+html body .pp-chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 11px 4px 5px;font:600 12.5px var(--font);text-decoration:none!important;
+  color:var(--white,#fff)!important;background:var(--panel-2);border:1px solid var(--line-2)}
+html body .pp-chip i{font-style:normal;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:10.5px;font-weight:800;color:#0c0d10;background:var(--c)}
+html body .pp-chip:hover{border-color:var(--c)}
+html body .pp-chip-add{padding:4px 12px;color:var(--muted)!important;border-style:dashed;cursor:pointer}
+html body .pp-style{display:flex;gap:10px;font-size:13px;padding:10px 12px;border-radius:10px;background:var(--panel-2)}
+html body .pp-style .muted{flex:none;text-transform:uppercase;font-size:11px;letter-spacing:.06em;padding-top:1px}
+html body .pp-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+html body .pp-form{border-top:1px solid var(--line-2);padding-top:14px;display:flex;flex-direction:column;gap:10px}
+html body .pp-form h4{margin:4px 0 0;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+html body .pp-form h4 small{text-transform:none;letter-spacing:0;font-weight:500;margin-left:6px}
+html body .pp-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+html body .pp-links{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:8px 12px}
+html body .pp-link{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;background:var(--panel-2);border:1px solid var(--line-2);border-radius:10px;padding:0 0 0 8px;margin:0}
+html body .pp-link:focus-within{border-color:var(--c)}
+html body .pp-link i{font-style:normal;flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:800;color:#0c0d10;background:var(--c)}
+html body .pp-link input{flex:1;min-width:0;border:0!important;background:transparent!important;box-shadow:none!important;padding:10px 10px 10px 0}
+html body .pp-link.own{padding:9px 12px 9px 8px;font-size:13px}
+html body .pp-link.own span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html body .pp-empty{display:flex;flex-direction:column;gap:6px;align-items:center;text-align:center;padding:50px 20px;border:1px dashed var(--line-2);border-radius:16px}
+@media (max-width:700px){html body .pp-two{grid-template-columns:1fr}html body .pp-grid-cards{grid-template-columns:1fr}html body .pp-add{min-width:0;flex-basis:100%}}
 html body .ed-creator{display:flex;flex-direction:column;gap:4px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line-2)}
+
+/* Creators cards: live status, auto-clip, link ticks */
+html body .pp-live{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:24px}
+html body .pp-badge{display:inline-flex;align-items:center;gap:7px;border-radius:999px;padding:4px 11px;font:800 11.5px var(--font);letter-spacing:.05em}
+html body .pp-badge i{width:8px;height:8px;border-radius:50%;background:currentColor}
+html body .pp-badge.rec,html body .pp-badge.live{color:#fff;background:#e5263b}
+html body .pp-badge.rec i,html body .pp-badge.live i{background:#fff;animation:pp-pulse 1.2s ease-in-out infinite}
+html body .pp-badge.off{color:var(--muted);background:var(--panel-2);border:1px solid var(--line-2);font-weight:700}
+@keyframes pp-pulse{50%{opacity:.25}}
+html body .pp-auto{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--panel-2)}
+html body .pp-auto select{width:auto;padding:6px 10px;font-size:13px}
+html body .pp-auto select:disabled{opacity:.45}
+html body .pp-switch{display:inline-flex!important;flex-direction:row!important;align-items:center;gap:9px;font:600 13px var(--font);cursor:pointer;margin:0;flex:1;min-width:170px}
+html body .pp-switch input{position:absolute;opacity:0;width:0;height:0}
+html body .pp-switch span{width:36px;height:20px;border-radius:999px;background:var(--line-2);position:relative;flex:none;transition:background .15s}
+html body .pp-switch span::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
+html body .pp-switch input:checked+span{background:var(--ok)}
+html body .pp-switch input:checked+span::after{left:19px}
+html body .pp-switch input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+html body .pp-tick{flex:none;margin-right:10px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;color:#0c0d10;background:var(--ok);opacity:0;transform:scale(.6);transition:all .15s}
+html body .pp-link.has{border-color:color-mix(in srgb,var(--ok) 45%,var(--line-2))}
+html body .pp-link.has .pp-tick{opacity:1;transform:none}
+html body .pp-link.own .pp-tick{margin-right:0}
+html body .pp-remove{margin-left:auto;color:#ff6b6b!important}

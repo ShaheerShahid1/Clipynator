@@ -75,7 +75,7 @@
         note('✓ Saved. ' + editing.name + "'s live clips and pasted videos use this style from now on.");
       } else if (a === 'done') {
         editing = null; banner('');
-        document.querySelector('[data-view=creators]')?.click();
+        document.querySelector('[data-view=people]')?.click();
       } else if (a === 'undo' && before) {
         apply(before); matched = null; before = null; banner('');
       } else if (a === 'save-matched' && matched) {

@@ -1,13 +1,18 @@
 // Creators section (sidebar): one profile per creator: the name to use in titles and descriptions, other names they go by,
 // their social links (added under every YouTube description, their TikTok @handle in TikTok captions) and their saved style.
-// Live auto-clipping of the same creators stays on the Auto-clip page; both use the same list (creators.py).
+// Auto-clipping lives here too (the old Auto-clip page is folded in): live status, the auto-clip switch, clip interval,
+// Check now and the live clips view. Status refreshes every 15 s while this page is open.
+// Layout: a grid of compact cards; "Edit profile" opens the form inside that one card.
 (function () {
   const $ = id => document.getElementById(id);
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const LINKS = [['youtube', 'YouTube', 'youtube.com/@name'], ['twitch', 'Twitch', 'twitch.tv/name'], ['kick', 'Kick', 'kick.com/name'],
-    ['tiktok', 'TikTok', '@handle'], ['instagram', 'Instagram', '@handle'], ['x', 'X', '@handle'], ['discord', 'Discord', 'discord.gg/…'],
-    ['website', 'Website', 'https://…']];
-  let creators = [];
+  // key, label, placeholder, brand colour, short icon text
+  const LINKS = [['youtube', 'YouTube', 'youtube.com/@name', '#ff3b3b', '▶'], ['twitch', 'Twitch', 'twitch.tv/name', '#9b5cff', 'TV'],
+    ['kick', 'Kick', 'kick.com/name', '#53fc18', 'K'], ['tiktok', 'TikTok', '@handle', '#25f4ee', '♪'],
+    ['instagram', 'Instagram', '@handle', '#e1306c', '◎'], ['x', 'X', '@handle', '#e7e9ea', '𝕏'],
+    ['discord', 'Discord', 'discord.gg/invite', '#5865f2', '💬'], ['website', 'Website', 'https://…', '#9aa2b1', '🌐']];
+  const PLATFORM = { twitch: ['Twitch', '#9b5cff'], youtube: ['YouTube', '#ff3b3b'] };
+  let creators = [], open = null;
 
   function nav() {
     if (document.querySelector('[data-view=people]')) return;
@@ -16,6 +21,7 @@
     b.type = 'button'; b.className = 'nav'; b.dataset.view = 'people';
     b.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c.8-3.3 3.2-5 6-5s5.2 1.7 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2c2.4.1 4.3 1.6 5 4.8"/></svg>Creators';
     auto.before(b);
+    auto.hidden = true; auto.style.setProperty("display", "none", "important");            // Auto-clip is part of this page now (its code keeps running: it attaches live sessions)
     const s = document.createElement('section');
     s.id = 'people-view'; s.hidden = true;
     $('creators-view').before(s);
@@ -29,31 +35,76 @@
     document.addEventListener('click', e => { const n = e.target.closest('.nav'); if (n && n !== b) { s.hidden = true; b.classList.remove('active'); } }, true);      // any other page, the Editor too (Edit style opens it)
   }
 
+  const linksOf = c => ({ [c.platform]: c.url, ...(c.links || {}) });
+  const shortUrl = u => String(u || '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+
   async function render() {
     const s = $('people-view');
     try { creators = (await request('/creators')).creators; } catch (e) { s.textContent = e.message; return; }
-    s.innerHTML = '<div class="panel people"><h1>Creators</h1>' +
-      '<p class="muted">Each creator\'s profile is used when you upload their clips: titles and descriptions call them by name, their links go under every YouTube description, and TikTok captions tag their @handle. Clips are matched to a creator by the video\'s channel.</p>' +
-      '<div class="kd-row people-add"><input id="pp-url" placeholder="Add a creator: twitch.tv/name, youtube.com/@name or a Twitch name"><button type="button" class="primary" data-pp="add">Add creator</button></div>' +
-      '<p class="muted" id="pp-note"></p>' +
-      (creators.length ? creators.map(card).join('') : '<p class="muted">No creators yet. Add the streamers you clip most.</p>') + '</div>';
+    s.innerHTML = '<div class="pp-page">' +
+      '<header class="pp-top"><div><h1>Creators</h1><p class="muted">Their name goes in titles and descriptions, their links under every YouTube description, ' +
+      'their @handle in TikTok captions, and their style on every clip of theirs.</p></div>' +
+      '<form class="pp-add" id="pp-add"><input id="pp-url" placeholder="twitch.tv/name, youtube.com/@name or a Twitch name" aria-label="Creator channel">' +
+      '<button type="submit" class="primary">+ Add creator</button></form></header>' +
+      '<p class="muted pp-note" id="pp-note"></p>' +
+      (creators.length ? '<div class="pp-grid-cards">' + creators.map(card).join('') + '</div>'
+        : '<div class="pp-empty"><b>No creators yet</b><span class="muted">Add the streamers you clip most. Clips of their videos get their name, links and style automatically.</span></div>') +
+      '</div>';
+    $('pp-add').onsubmit = e => { e.preventDefault(); action('add', e.target); };
+  }
+
+  function chips(c) {
+    const l = linksOf(c);
+    const have = LINKS.filter(([k]) => l[k]);
+    return have.map(([k, label, , colour, icon]) => '<a class="pp-chip" href="' + esc(l[k]) + '" target="_blank" rel="noopener" title="' + esc(label + ': ' + shortUrl(l[k])) + '" style="--c:' + colour + '">' +
+      '<i>' + icon + '</i>' + label + '</a>').join('') +
+      (have.length <= 1 ? '<button type="button" class="pp-chip pp-chip-add" data-pp="edit">+ Add links</button>' : '');
   }
 
   function card(c) {
-    const links = c.links || {};
-    return '<div class="pp-card" data-id="' + esc(c.id) + '">' +
-      '<div class="pp-head"><b>' + esc(c.display_name || c.name) + '</b><span class="plat">' + esc(c.platform) + '</span>' +
-      '<a class="mt-link" href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(c.url.replace(/^https?:\/\/(www\.)?/, '')) + ' ↗</a>' +
-      '<span class="muted small">' + (c.auto ? '● Auto-clips when live' : 'Not auto-clipped') + ' · ' + (c.clips || 0) + ' clips</span></div>' +
-      '<div class="pp-grid">' +
-      '<label class="up-field">Name in titles and descriptions<input data-f="display_name" maxlength="60" value="' + esc(c.display_name || '') + '" placeholder="' + esc(c.name) + '  (e.g. Speed, Kai Cenat)"></label>' +
-      '<label class="up-field">Also known as <small class="muted">(comma separated, helps match their videos)</small><input data-f="aliases" value="' + esc((c.aliases || []).join(', ')) + '" placeholder="Other names or nicknames"></label>' +
-      '</div><div class="pp-links">' +
-      LINKS.map(([k, label, ph]) => '<label class="up-field">' + label + '<input data-l="' + k + '" value="' + esc(links[k] || '') + '" placeholder="' +
-        (k === c.platform ? esc(c.url) + ' (already added)' : ph) + '"></label>').join('') +
-      '</div><div class="creator-style">' + esc(window.creatorStyleText ? creatorStyleText(c.opts) : '') + '</div>' +
-      '<div class="kd-row"><button type="button" class="primary" data-pp="save">Save profile</button>' +
-      '<button type="button" class="mini-btn" data-pp="style">Edit style</button><span class="muted" data-pp-note></span></div></div>';
+    const name = c.display_name || c.name, [plat, pc] = PLATFORM[c.platform] || [c.platform, '#9aa2b1'];
+    const style = window.creatorStyleText ? creatorStyleText(c.opts).replace(/^Style: /, '') : '';
+    const isOpen = open === c.id;
+    return '<article class="pp-card' + (isOpen ? ' open' : '') + '" data-id="' + esc(c.id) + '">' +
+      '<div class="pp-head"><span class="pp-avatar" style="--c:' + pc + '">' + esc(name.slice(0, 1).toUpperCase()) + '</span>' +
+      '<div class="pp-who"><b>' + esc(name) + '</b><span class="muted">' + esc(shortUrl(c.url)) + (c.display_name && c.display_name !== c.name ? ' · ' + esc(c.name) : '') + '</span></div>' +
+      '<span class="pp-plat" style="--c:' + pc + '">' + esc(plat) + '</span></div>' +
+      '<div class="pp-live">' + liveBadge(c) + '</div>' +
+      '<div class="pp-auto"><label class="pp-switch"><input type="checkbox" data-pp-auto' + (c.auto ? ' checked' : '') + '><span></span>Auto-clip when live</label>' +
+      '<select data-pp-every aria-label="Clip interval"' + (c.auto ? '' : ' disabled') + '>' + EVERY.map(([v, t]) => '<option value="' + v + '"' + (Number((c.opts || {}).clip_every || 0) === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+      (c.session ? '<button type="button" class="mini-btn primary" data-pp="watch">▶ Watch live clips</button>' : '<button type="button" class="mini-btn" data-pp="check">↻ Check now</button>') + '</div>' +
+      '<div class="pp-stats"><span><b>' + (c.clips || 0) + '</b> clips</span>' +
+      ((c.aliases || []).length ? '<span>aka ' + esc(c.aliases.join(', ')) + '</span>' : '') + '</div>' +
+      '<div class="pp-chips">' + chips(c) + '</div>' +
+      '<div class="pp-style"><span class="muted">Style</span><span>' + esc(style || 'Not set') + '</span></div>' +
+      '<div class="pp-actions"><button type="button" class="mini-btn" data-pp="' + (isOpen ? 'close' : 'edit') + '">' + (isOpen ? 'Close' : '✎ Edit profile') + '</button>' +
+      '<button type="button" class="mini-btn" data-pp="style">🎨 Edit style</button><span class="muted" data-pp-note></span></div>' +
+      (isOpen ? form(c) : '') + '</article>';
+  }
+
+  const EVERY = [[0, 'Clip on chat spikes'], [2, '+ every 2 min'], [5, '+ every 5 min'], [10, '+ every 10 min'], [15, '+ every 15 min']];
+  const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
+  function liveBadge(c) {
+    if (c.status === 'recording') return '<span class="pp-badge rec"><i></i>LIVE · recording &amp; clipping</span>';
+    if (c.status === 'live') return '<span class="pp-badge live"><i></i>LIVE now</span><span class="muted small">' +
+      (c.paused_until ? 'paused until ' + new Date(c.paused_until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' (you stopped it)'
+        : c.waiting ? 'waiting: another stream is being recorded' : c.auto ? 'starting…' : 'auto-clip is off') + '</span>';
+    if (c.status === 'offline') return '<span class="pp-badge off">Offline</span><span class="muted small">checked ' + ago(c.checked) + (c.last_live ? ' · last live ' + ago(c.last_live) : '') + '</span>';
+    return '<span class="pp-badge off">Not checked yet</span>';
+  }
+
+  function form(c) {
+    const l = c.links || {};
+    return '<div class="pp-form">' +
+      '<h4>Name</h4><div class="pp-two">' +
+      '<label class="up-field">Name in titles and descriptions<input data-f="display_name" maxlength="60" value="' + esc(c.display_name || '') + '" placeholder="' + esc(c.name) + '"></label>' +
+      '<label class="up-field">Also known as <small class="muted">comma separated</small><input data-f="aliases" value="' + esc((c.aliases || []).join(', ')) + '" placeholder="Nicknames, other channel names"></label></div>' +
+      '<h4>Social links <small class="muted">full link or @handle</small></h4><div class="pp-links">' +
+      LINKS.map(([k, label, ph, colour, icon]) => k === c.platform
+        ? '<div class="pp-link own has" style="--c:' + colour + '"><i>' + icon + '</i><span>' + esc(shortUrl(c.url)) + '</span><small class="muted">their channel</small><b class="pp-tick">✓</b></div>'
+        : '<label class="pp-link' + (l[k] ? ' has' : '') + '" style="--c:' + colour + '" title="' + label + '"><i>' + icon + '</i><input data-l="' + k + '" value="' + esc(l[k] || '') + '" placeholder="' + label + ' · ' + ph + '" aria-label="' + label + '"><b class="pp-tick" aria-label="added">✓</b></label>').join('') +
+      '</div><div class="pp-actions"><button type="button" class="primary" data-pp="save">Save profile</button><button type="button" class="mini-btn" data-pp="close">Cancel</button>' +
+      '<button type="button" class="mini-btn pp-remove" data-pp="remove">Remove creator</button></div></div>';
   }
 
   async function action(a, el) {
@@ -62,19 +113,40 @@
       if (a === 'add') {
         const url = $('pp-url').value.trim();
         if (!url) return note('Paste their channel link or Twitch name first.');
-        await request('/creators', { url, auto: false });
+        const r = await request('/creators', { url, auto: false });
+        open = r.id;
         await render();
-        $('pp-note').textContent = '✓ Added. Fill in their name and links below. Switch on auto-clipping on the Auto-clip page if you want it.';
+        $('pp-note').textContent = '✓ Added. Fill in their name and links. Switch on auto-clipping on the Auto-clip page if you want it.';
         return;
       }
       const c = creators.find(x => x.id === box.dataset.id);
-      if (a === 'save') {
+      if (a === 'check') {
+        el.disabled = true; note('Checking…');
+        const x = await request('/creators/' + c.id + '/check', {});
+        await render(); return;
+      }
+      if (a === 'watch') {          // the live clips view sits on Create clips
+        document.querySelector('[data-view=editor]').click();
+        if (typeof showLiveControls === 'function') showLiveControls();
+        if (typeof attachLive === 'function') attachLive(c.session);
+        setTimeout(() => $('live-box') && $('live-box').scrollIntoView({ behavior: 'smooth' }), 200);
+        return;
+      }
+      if (a === 'remove') {
+        if (!confirm('Remove ' + (c.display_name || c.name) + '? Their clips stay in My clips.')) return;
+        await request('/creators/' + c.id + '/remove', {});
+        document.dispatchEvent(new Event('creator-watchlist-change'));
+        open = null; await render(); return;
+      }
+      if (a === 'edit') { open = c.id; await render(); document.querySelector('.pp-card.open input')?.focus(); }
+      else if (a === 'close') { open = null; await render(); }
+      else if (a === 'save') {
         const links = {};
         box.querySelectorAll('[data-l]').forEach(i => { links[i.dataset.l] = i.value.trim(); });
-        const r = await request('/creators/' + c.id + '/profile', { display_name: box.querySelector('[data-f=display_name]').value, aliases: box.querySelector('[data-f=aliases]').value, links });
-        Object.assign(c, { display_name: box.querySelector('[data-f=display_name]').value.trim() });
-        box.querySelector('.pp-head b').textContent = r.profile.name;
-        note('✓ Saved. Next uploads of ' + r.profile.name + '\'s clips use this.');
+        await request('/creators/' + c.id + '/profile', { display_name: box.querySelector('[data-f=display_name]').value, aliases: box.querySelector('[data-f=aliases]').value, links });
+        open = null; await render();
+        const again = document.querySelector('.pp-card[data-id="' + c.id + '"] [data-pp-note]');
+        if (again) again.textContent = '✓ Saved';
       } else if (a === 'style') {
         window.editCreatorStyle && window.editCreatorStyle(c);
       }
@@ -85,5 +157,30 @@
     const b = e.target.closest('[data-pp]');
     if (b && b.closest('#people-view')) action(b.dataset.pp, b);
   });
+  // auto-clip switch and interval
+  document.addEventListener('change', async e => {
+    const box = e.target.closest('#people-view .pp-card');
+    if (!box) return;
+    const c = creators.find(x => x.id === box.dataset.id), note = t => { const n = box.querySelector('[data-pp-note]'); if (n) n.textContent = t; };
+    try {
+      if (e.target.matches('[data-pp-auto]')) {
+        await request('/creators/' + c.id + '/auto', { auto: e.target.checked });
+        note(e.target.checked ? '✓ Auto-clip on: checking if they are live…' : 'Auto-clip off');
+        setTimeout(render, 1500);
+      } else if (e.target.matches('[data-pp-every]')) {
+        await request('/creators/' + c.id + '/layout?only=1', { clip_every: Number(e.target.value) });      // ?only=1: just the interval
+        note('✓ Clip interval saved for their next live session');
+      }
+    } catch (err) { note('✗ ' + err.message); }
+  });
+  // ticks show which links are filled in, as you type
+  document.addEventListener('input', e => {
+    if (e.target.matches('#people-view [data-l]')) e.target.closest('.pp-link').classList.toggle('has', !!e.target.value.trim());
+  });
+  // keep live status fresh while the page is open (not while a profile is being edited)
+  setInterval(() => {
+    const s = $('people-view');
+    if (s && !s.hidden && !document.hidden && !open && !s.contains(document.activeElement)) render().catch(() => {});
+  }, 15000);
   nav();
 })();

@@ -18,6 +18,9 @@ from pathlib import Path
 from fastapi import HTTPException
 
 CHECK_EVERY = 60            # seconds between live checks
+OFFLINE_AFTER = 2           # a stream counts as ended after this many offline checks in a row (one failed check is not an end)
+META = {}                   # creator id -> {'title', 'game'} of their current stream (for the Discord live alert)
+API = {}                    # filled by attach(): enable_auto(cid) for the Discord "Start auto-clipping" button
 MANUAL_STOP_COOLDOWN = 1800  # after you press Stop, do not restart this creator for 30 minutes
 ERROR_COOLDOWN = 300         # after a failed start, wait 5 minutes
 from styling import KEYS as STYLE_KEYS
@@ -54,6 +57,9 @@ def live_target(creator):
             streams = json.loads(r.stdout or '{}').get('streams') or {}
         except (subprocess.TimeoutExpired, ValueError, OSError):
             return None
+        if streams:
+            meta = json.loads(r.stdout or '{}').get('metadata') or {}
+            META[creator['id']] = {'title': str(meta.get('title') or '')[:200], 'game': str(meta.get('category') or '')[:80]}
         return ('twitch', creator['ref'], creator['url']) if streams else None
     try:
         import ytdl
@@ -63,6 +69,7 @@ def live_target(creator):
     except Exception:
         return None
     if info and info.get('is_live') and re.fullmatch(r'[A-Za-z0-9_-]{11}', str(info.get('id', ''))):
+        META[creator['id']] = {'title': str(info.get('title') or '')[:200], 'game': ''}
         return ('youtube', info['id'], 'https://www.youtube.com/watch?v=' + info['id'])
     return None
 
@@ -154,6 +161,14 @@ def clips_of(data, cid):
 def profile_for(data, url='', uploader=''):
     c = match(read_store(data), url, uploader)
     return profile(c) if c else None
+
+
+def live_alerts_on(data):
+    try:
+        import autopost
+        return autopost.settings(data).get('live_alerts', True) is not False
+    except Exception:      # noqa: BLE001
+        return False
 
 
 def read_store(data):
@@ -253,18 +268,59 @@ def attach(app, data, live, start_live):
             if current is None:
                 return False
             rt = runtime.setdefault(cid, {})
+            was = rt.get('live')
             rt['checked'] = time.time()
-            rt['live'] = bool(target)
             if target:
+                rt['off_count'] = 0
+                rt['live'] = True
                 rt['last_live'] = time.time()
+            else:          # a single failed check is not the end of a stream
+                rt['off_count'] = rt.get('off_count', 0) + 1
+                if not was or rt['off_count'] >= OFFLINE_AFTER:
+                    rt['live'] = False
+            events = []
+            if rt['live'] and not was:
+                events.append('live')
+            if was and not rt['live']:
+                events.append('ended')
             if target and start and current.get('auto') and not session_of(cid) \
                     and time.time() >= rt.get('wait_until', 0) and not anything_running():
                 try:
                     rt['session'] = start_live(target, current.get('opts') or {}, cid)
+                    events.append('recording')
                 except Exception as e:
                     rt['error'] = str(e)[:160]
                     rt['wait_until'] = time.time() + 60
+            has = bool(session_of(cid))
+            if rt.get('had_session') and not has and rt['live'] and 'recording' not in events:
+                events.append('stopped')         # recording stopped by hand while they are still live
+            rt['had_session'] = has or 'recording' in events
+            if 'live' in events and 'recording' in events:
+                events.remove('recording')       # one update: the live alert already says "recording"
+            snapshot = dict(current, auto=bool(current.get('auto')))
+        for event in events:          # Discord #live-alerts: one message per stream, updated in place
+            try:
+                import discord_bot
+                discord_bot.live_event(data, event, snapshot, META.get(cid, {}))
+            except Exception:      # noqa: BLE001 - alerts never stop clipping
+                pass
         return bool(target)
+
+    def enable_auto(cid):
+        """The Discord button: switch auto-clip on and check now. Returns 'recording', 'waiting' (another stream is being
+        recorded) or 'offline'."""
+        with lock:
+            rows = load()
+            c = find(rows, cid)
+            c['auto'] = True
+            save(rows)
+            runtime.setdefault(cid, {}).pop('wait_until', None)
+        live_now = check(c)
+        if session_of(cid):
+            return 'recording'
+        return 'waiting' if live_now else 'offline'
+    API['enable_auto'] = enable_auto
+    API['session_of'] = lambda cid: session_of(cid)
 
     def watcher():
         time.sleep(20)       # let the app finish starting
@@ -273,8 +329,9 @@ def attach(app, data, live, start_live):
                 with lock:
                     rows = load()
                 remember_stop_reasons()
+                alerts = live_alerts_on(data)
                 for c in rows:
-                    if c.get('auto'):
+                    if c.get('auto') or alerts:          # with live alerts on, everyone is checked (alert + Start button)
                         check(c)
                     time.sleep(1)
             except Exception:

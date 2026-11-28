@@ -86,6 +86,7 @@
       '<small>Clips go to your TikTok inbox; you tap the notification on your phone and post. Redirect URI to register in the TikTok app: <code>' + esc(y.redirect) + '</code></small>' +
       '<input id="ap-tkey" placeholder="Client key"><input id="ap-tsecret" type="password" autocomplete="off" placeholder="Client secret">' +
       '<div class="kd-row"><button type="button" class="mini-btn" data-ap="ttapp">Save app</button><button type="button" class="primary" data-ap="ttconnect"' + (tk.app_saved ? '' : ' disabled') + '>' + (tk.connected ? 'Reconnect' : 'Connect TikTok') + '</button><button type="button" class="mt-link" data-ap="check">Check connection</button></div></div>' +
+      '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-live"' + (c.live_alerts !== false ? ' checked' : '') + '><b>Live alerts in Discord</b></label><small>Checks every creator on the Creators page every minute. When one goes live, #' + esc(c.live_channel || 'live-alerts') + ' gets one message with a <b>Start auto-clipping</b> button; it updates itself while they are recording and when the stream ends.</small></div>' +
       '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-on"' + (c.enabled ? ' checked' : '') + '><b>3 · Send new clips for review</b></label>' +
       '<div class="kd-row"><label>Minimum score <input id="ap-min" type="number" min="0" max="99" value="' + c.min_score + '" style="width:70px"></label>' +
       '<label>Uploads per day <input id="ap-cap" type="number" min="1" max="6" value="' + c.daily_cap + '" style="width:60px"></label>' +
@@ -102,7 +103,7 @@
       if (a === 'ttapp') { await request('/autopost/tiktok-app', { client_key: $('ap-tkey').value.trim(), client_secret: $('ap-tsecret').value.trim() }); publishPane(); return; }
       if (a === 'ttconnect') { const r = await request('/social/connect/tiktok', {}); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab, then press Check connection.'); return; }
       if (a === 'check') { publishPane(true); return; }
-      if (a === 'save') { await request('/autopost/settings', { enabled: $('ap-on').checked, min_score: Number($('ap-min').value), daily_cap: Number($('ap-cap').value), privacy: $('ap-priv').value }); note('✓ Saved'); return; }
+      if (a === 'save') { await request('/autopost/settings', { live_alerts: $('ap-live').checked, enabled: $('ap-on').checked, min_score: Number($('ap-min').value), daily_cap: Number($('ap-cap').value), privacy: $('ap-priv').value }); note('✓ Saved'); return; }
       if (a === 'test') { note('Writing the title and description…'); const r = await request('/autopost/test', {}); note('✓ Sent. Check #clip-review in a few seconds (review ' + r.review + ').'); }
     } catch (e) { note('✗ ' + e.message); }
   }

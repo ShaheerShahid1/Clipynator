@@ -18,7 +18,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-DEFAULTS = {'enabled': False, 'min_score': 60, 'daily_cap': 5, 'privacy': 'public', 'channel': 'clip-review', 'log_channel': 'uploaded'}
+DEFAULTS = {'enabled': False, 'min_score': 60, 'daily_cap': 5, 'privacy': 'public', 'channel': 'clip-review', 'log_channel': 'uploaded',
+            'live_alerts': True, 'live_channel': 'live-alerts'}
 CATEGORY_GAMING = '20'
 PREVIEW_BYTES = 9_500_000          # Discord's free upload limit is 10 MB
 TOKEN_SERVICE = 'Clipynator Discord'
@@ -52,6 +53,8 @@ def save_settings(data, body):
         if body['privacy'] not in ('public', 'unlisted', 'private'):
             raise ValueError('Choose public, unlisted or private.')
         cur['privacy'] = body['privacy']
+    if 'live_alerts' in body:
+        cur['live_alerts'] = body['live_alerts'] is True
     (Path(data) / 'autopost.json').write_text(json.dumps(cur, indent=1), encoding='utf-8')
     return cur
 

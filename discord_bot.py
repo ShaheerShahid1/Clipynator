@@ -22,6 +22,7 @@ _loop = None
 _data = None
 _channel_id = None
 _log_id = None          # #uploaded
+_live_id = None         # #live-alerts
 
 
 def invite_url():
@@ -162,6 +163,120 @@ async def _dm_caption(clip_id, caption):
         pass
 
 
+# ---------- #live-alerts: one message per stream, kept up to date (live -> recording & clipping -> ended)
+def _alerts_file():
+    return Path(_data) / 'live_alerts.json'
+
+
+def _alerts():
+    import json
+    try:
+        return json.loads(_alerts_file().read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_alerts(a):
+    import json
+    _alerts_file().write_text(json.dumps(a, indent=1), encoding='utf-8')
+
+
+def live_event(data, event, creator, meta):
+    """From the creator watcher: 'live', 'recording' or 'ended'. Called from any thread; nothing happens while the bot is offline."""
+    if _client and _loop and status['state'] == 'ready' and autopost.settings(data).get('live_alerts', True) is not False:
+        asyncio.run_coroutine_threadsafe(_live_event(event, creator, meta or {}), _loop)
+
+
+def _live_view(creator, state):
+    import discord
+    view = discord.ui.View(timeout=None)
+    if state in ('live', 'stopped') and not creator.get('auto'):
+        view.add_item(discord.ui.Button(label='Start auto-clipping', emoji='✂️', style=discord.ButtonStyle.success, custom_id=f"live:start:{creator['id']}"))
+    if state != 'ended':
+        view.add_item(discord.ui.Button(label='Watch stream', url=creator['url']))
+    return view
+
+
+def _live_embed(creator, state, meta, rec):
+    import discord
+    import creators
+    name = creator.get('display_name') or creator['name']
+    if state == 'ended':
+        mins = max(1, round((time.time() - rec.get('started', time.time())) / 60))
+        long = f'{mins // 60} h {mins % 60} min' if mins >= 60 else f'{mins} min'
+        clips = sum(1 for f in creators.clips_of(_data, creator['id']) if (Path(_data) / (f + '.mp4')).stat().st_mtime >= rec.get('started', 0))
+        e = discord.Embed(title=f'⚫ {name} ended the stream', colour=0x4b5563,
+                          description=f"Live for about {long}" + (f" · {clips} clip{'s' if clips != 1 else ''} made" if clips else ' · no clips'))
+        return e
+    e = discord.Embed(title=f'🔴 {name} is live', url=creator['url'], colour=0xe5263b, description=(meta.get('title') or '')[:300] or None)
+    if meta.get('game'):
+        e.add_field(name='Playing', value=meta['game'][:100])
+    e.add_field(name='Auto-clip', value={'recording': '● Recording & clipping', 'starting': '⏳ Starting…',
+                                         'waiting': '⏳ Waiting: another stream is being recorded',
+                                         'stopped': '■ Stopped (you stopped the recording)'}.get(state, 'Off: tap Start auto-clipping'))
+    e.set_footer(text='Clipynator · this message updates by itself')
+    return e
+
+
+_live_lock = None
+
+
+async def _live_event(event, creator, meta):
+    global _live_lock
+    if not _live_id:
+        return
+    _live_lock = _live_lock or asyncio.Lock()
+    async with _live_lock:          # one creator's updates in order: never two messages for one stream
+        await _live_update(event, creator, meta)
+
+
+async def _live_update(event, creator, meta):
+    alerts = _alerts()
+    rec = alerts.get(creator['id']) or {}
+    active = rec.get('msg') and rec.get('state') not in (None, 'ended') and time.time() - rec.get('started', 0) < 12 * 3600
+    if event == 'live':
+        state = 'recording' if API_session(creator['id']) else 'live'
+        # already announced (e.g. the app restarted mid-stream): update that message, never post a second one
+        rec = {**rec, 'state': state, 'meta': meta or rec.get('meta', {})} if active else {'state': state, 'started': time.time(), 'meta': meta}
+    elif event in ('recording', 'starting', 'waiting', 'stopped'):
+        state = event
+        rec = {**rec, 'state': state, 'started': rec.get('started', time.time()), 'meta': meta or rec.get('meta', {})}
+    elif event == 'ended':
+        if not rec.get('msg'):
+            return
+        state = 'ended'
+        rec = {**rec, 'state': 'ended'}
+    else:
+        state = rec.get('state', 'live')
+    meta = meta or rec.get('meta', {})
+    channel = _client.get_channel(_live_id)
+    try:
+        msg = await channel.fetch_message(int(rec['msg'])) if rec.get('msg') else None
+    except Exception:      # noqa: BLE001 - deleted by hand
+        msg = None
+    embed, view = _live_embed(creator, state, meta, rec), _live_view(creator, state)
+    try:
+        if msg is None:
+            if state == 'ended':
+                return
+            msg = await channel.send(embed=embed, view=view)
+        else:
+            await msg.edit(embed=embed, view=view)
+        rec['msg'] = str(msg.id)
+    except Exception:      # noqa: BLE001
+        return
+    alerts[creator['id']] = rec
+    _save_alerts(alerts)
+
+
+def API_session(cid):
+    import creators
+    try:
+        return bool(creators.API['session_of'](cid))
+    except Exception:      # noqa: BLE001
+        return False
+
+
 def _tiktok_kit(clip_id):
     """(caption, phone url or '') for the Discord TikTok kit button."""
     import share
@@ -255,6 +370,28 @@ try:
                             tags=autopost._clean_tags(str(self.g.value).split(',')))
             await interaction.response.edit_message(embed=_embed(autopost.row(_data, self.rid), 'Edited. Tap Publish when it looks right.'))
 
+    async def _live_button(interaction, custom_id):
+        _, action, cid = custom_id.split(':', 2)
+        if not _allowed(interaction):
+            await interaction.response.send_message('Only the server owner or an admin can do that.', ephemeral=True)
+            return
+        import creators
+        if action != 'start' or 'enable_auto' not in creators.API:
+            await interaction.response.send_message('Open Clipynator to do that.', ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            result = await asyncio.get_running_loop().run_in_executor(None, creators.API['enable_auto'], cid)
+        except Exception as e:      # noqa: BLE001
+            await interaction.followup.send(f'❗ {e}', ephemeral=True)
+            return
+        row = next((c for c in creators.read_store(_data) if c['id'] == cid), None)
+        if row:
+            await _live_event({'recording': 'recording', 'waiting': 'waiting'}.get(result, 'ended'), dict(row, auto=True), creators.META.get(cid, {}))
+        await interaction.followup.send({'recording': '✅ Auto-clip is on: recording and clipping now.',
+                                         'waiting': '✅ Auto-clip is on. Another stream is being recorded, so this one starts when that ends.',
+                                         'offline': '✅ Auto-clip is on, but they seem to have just gone offline.'}[result], ephemeral=True)
+
     class Bot(_discord.Client):
         async def on_ready(self):
             global _channel_id
@@ -267,7 +404,8 @@ try:
             cfg = autopost.settings(_data)
             found = {}
             for name, topic in ((cfg['channel'], 'Clipynator: clips waiting for your OK before YouTube.'),
-                                (cfg['log_channel'], 'Clipynator: everything uploaded to YouTube, one line each.')):
+                                (cfg['log_channel'], 'Clipynator: everything uploaded to YouTube, one line each.'),
+                                (cfg['live_channel'], 'Clipynator: who is live right now. Tap Start auto-clipping to clip them.')):
                 channel = next((c for c in guild.text_channels if c.name == name), None)
                 if channel is None:
                     try:
@@ -276,7 +414,8 @@ try:
                         status.update(state='error', guild=guild.name, error=f'Create a #{name} channel, or give the bot Manage Channels.')
                         return
                 found[name] = channel
-            _channel_id, _log_id = found[cfg['channel']].id, found[cfg['log_channel']].id
+            global _live_id
+            _channel_id, _log_id, _live_id = found[cfg['channel']].id, found[cfg['log_channel']].id, found[cfg['live_channel']].id
             status.update(state='ready', guild=guild.name, channel='#' + cfg['channel'], error='')
             uploaded = autopost.youtube_uploads(_data)
             import learn
@@ -302,6 +441,9 @@ try:
 
         async def on_interaction(self, interaction):
             cid = (interaction.data or {}).get('custom_id', '') if interaction.type == _discord.InteractionType.component else ''
+            if cid.startswith('live:'):
+                await _live_button(interaction, cid)
+                return
             if not cid.startswith('clip:'):
                 return
             _, action, rid = cid.split(':', 2)

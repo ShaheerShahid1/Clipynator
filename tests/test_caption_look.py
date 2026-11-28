@@ -1,0 +1,57 @@
+import unittest
+
+import brands
+import caption_look as cl
+import captions
+
+
+class CaptionLookTests(unittest.TestCase):
+    def test_validate_ranges(self):
+        bad=[{'caption_lines':3},{'caption_case':'title'},{'caption_width':59},{'caption_width':93},{'caption_outline_w':11},{'caption_outline_w':-1},
+             {'caption_shadow':'big'},{'caption_shadow_d':11},{'caption_bg':'box'},{'caption_bg_c':'red'},{'caption_bg_c':'#12345'},{'caption_bg_a':19},
+             {'caption_bg_a':101},{'caption_hl':'glow'},{'caption_in':'zoom'},{'caption_reveal':'all'},{'caption_width':'abc'},{'caption_width':80.5},
+             {'caption_width':float('nan')}]
+        for body in bad:
+            with self.subTest(body=body):
+                with self.assertRaises(ValueError):cl.validate(body)
+        good=cl.validate({'caption_bg_c':'#ff00aa','caption_width':'80','caption_lines':'2','caption_outline_w':0,'caption_shadow':'soft','caption_bg_a':20,
+                          'caption_in':'none','caption_hl':'under','caption_reveal':'spoken','caption_case':'lower','caption_bg':'word','caption_shadow_d':10,'other':1})
+        self.assertEqual(good['caption_bg_c'],'#FF00AA')
+        self.assertEqual(good['caption_width'],80)
+        self.assertEqual(good['caption_lines'],2)
+        self.assertNotIn('other',good)
+        self.assertEqual(cl.validate({'caption_width':None,'caption_bg':''}),{})
+        self.assertEqual(len(cl.KEYS),12)
+
+    def test_presets_are_valid(self):
+        self.assertEqual(set(cl.PRESETS),{'karaoke','tiktok','pill','bold','boxed','clean','softneon','comic'})
+        for name,preset in cl.PRESETS.items():
+            with self.subTest(preset=name):
+                self.assertIn(preset['caption_style'],captions.STYLE_NAMES)
+                new=cl.validate(preset);old=brands.appearance(preset)
+                for key,value in new.items():self.assertEqual(preset[key],value)
+                for key,value in old.items():self.assertEqual(preset[key],value)
+        self.assertEqual(cl.PRESETS['bold']['caption_style'],'hormozi')
+        self.assertEqual(cl.PRESETS['softneon']['caption_style'],'softneon')
+        self.assertEqual(cl.PRESETS['karaoke']['caption_max_words'],3)
+
+    def test_width_measures_and_scales(self):
+        self.assertGreater(cl.text_width('HELLO','Poppins Black',100),cl.text_width('HI','Poppins Black',100))
+        self.assertLess(cl.fit_scale('A'*60,'Poppins Black',84,500),100)
+        self.assertGreaterEqual(cl.fit_scale('A'*60,'Poppins Black',84,5),50)
+        self.assertEqual(cl.fit_scale('HI','Poppins Black',84,500),100)
+        self.assertIsNotNone(cl.text_width('x','No Such Font',84))
+        self.assertEqual(cl.text_width('Hello','No Such Font',84),cl.text_width('Hello','Arial',84))
+        cl.fit_scale('x','No Such Font',84,10)
+        self.assertLess(cl.fit_scale('A'*20,'Poppins Black',84,500,grow=3.0),cl.fit_scale('A'*20,'Poppins Black',84,500))
+        self.assertAlmostEqual(cl.pillow_size('Poppins Black',100),100*100/sum(cl._font('Poppins Black',100).getmetrics()),places=6)
+
+    def test_unmeasurable_falls_back(self):
+        self.assertIsNone(cl.text_width('🎮🎮🎮','Poppins Black',84))
+        self.assertIsNone(cl.text_width('你好','Poppins Black',84))
+        self.assertEqual(cl.fit_scale('🎮🎮🎮','Poppins Black',84,5),100)
+        self.assertEqual(cl.fit_scale('你好','Poppins Black',84,5),100)
+        self.assertEqual(cl.fit_scale('','Poppins Black',84,5),100)
+
+
+if __name__=='__main__':unittest.main()

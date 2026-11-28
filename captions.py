@@ -166,6 +166,7 @@ STYLES.update({
  'boxed':('&H00FFFFFF&','&H0000E5FF&',r'\3c&H00181018&\3a&H30&\shad0',64,0),                        # dark box behind the line
  'outlined':('&H00FFFFFF&','&H00FFFFFF&',r'\bord8\3c&H00000000&\shad0',76,108),                     # white with a thick black outline
  'comic':('&H0000E5FF&','&H00FFFFFF&',r'\bord10\3c&H00000000&\shad6\4c&H00A54BFF&\i1',88,112),      # yellow comic with a pink shadow
+ 'softneon':('&H00FFFBE9&','&H00FFF339&',r'\bord2\3c&H00442A0A&\shad0',76,0),                      # light cyan glow
 })
 STYLE_FLAGS={
  'tiktok':{'mixed':True},
@@ -182,7 +183,7 @@ STYLE_NAMES=tuple(STYLES)+('clean',)
 # Bundled Shorts fonts (fonts/, SIL OFL / Apache, licences in fonts/licenses). Every style used to fall back to Arial.
 STYLE_FONTS={'gta':'Bangers','bold':'Montserrat Black','hormozi':'Montserrat Black','mrbeast':'Luckiest Guy','karaoke':'Poppins Black',
  'tiktok':'Poppins ExtraBold','pill':'Poppins ExtraBold','oneword':'Anton','cine':'Poppins SemiBold','boxed':'Poppins ExtraBold',
- 'outlined':'Archivo Black','comic':'Bangers','clean':'Poppins SemiBold'}
+ 'outlined':'Archivo Black','comic':'Bangers','clean':'Poppins SemiBold','softneon':'Poppins ExtraBold'}
 # libass sizes a font by its ascent+descent, and these faces have tall metrics, so at the same size they render much smaller than
 # the Arial the style sizes were tuned on. Measured "WAIT GRASS" at size 100: scale = min(Arial cap height / font's, Arial width / font's),
 # i.e. as big as Arial but never wider, so the line-wrap estimate (tuned on Arial) still keeps lines on screen.

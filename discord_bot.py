@@ -127,6 +127,12 @@ def _buttons(rid, disabled=False):
     view.add_item(discord.ui.Button(label='Publish', emoji='✅', style=discord.ButtonStyle.success, custom_id=f'clip:pub:{rid}', disabled=disabled))
     view.add_item(discord.ui.Button(label='Edit', emoji='✏️', style=discord.ButtonStyle.secondary, custom_id=f'clip:edit:{rid}', disabled=disabled))
     view.add_item(discord.ui.Button(label='Skip', emoji='❌', style=discord.ButtonStyle.danger, custom_id=f'clip:skip:{rid}', disabled=disabled))
+    if not disabled:          # second row: rate it here, the same rating My clips shows (tap the same star again to clear)
+        r = autopost.row(_data, rid)
+        stars = autopost.rating(_data, r['clip']) if r else 0
+        for n in range(1, 6):
+            view.add_item(discord.ui.Button(label=f'{n}★', row=1, custom_id=f'clip:r{n}:{rid}',
+                                            style=discord.ButtonStyle.primary if n <= stars else discord.ButtonStyle.secondary))
     return view
 
 
@@ -140,6 +146,8 @@ def _embed(r, note=''):
         e.add_field(name='Streamer', value=r['streamer'][:100])
     tags = ', '.join(r['tags'])
     e.add_field(name=f"Tags ({len(r['tags'])})", value=(tags[:200] + ('…' if len(tags) > 200 else '')) or '—', inline=False)
+    stars = autopost.rating(_data, r['clip'])
+    e.add_field(name='Your rating', value=('★' * stars + '☆' * (5 - stars)) if stars else 'Not rated yet')
     if note:
         e.add_field(name='Status', value=note[:1000], inline=False)
     e.set_footer(text=f"Clipynator · review {r['id']}")
@@ -237,6 +245,13 @@ try:
             r = autopost.row(_data, rid)
             if not r:
                 await interaction.response.send_message('This clip is no longer in the queue.', ephemeral=True)
+                return
+            if action[:1] == 'r' and action[1:].isdigit():      # star buttons: same rating as the app's My clips
+                n = int(action[1:])
+                n = 0 if autopost.rating(_data, r['clip']) == n else n
+                await asyncio.get_running_loop().run_in_executor(None, autopost.rate, _data, r['clip'], n)
+                await interaction.response.edit_message(embed=_embed(r, f'Rated {n}★ (shows in My clips).' if n else 'Rating cleared.'),
+                                                        view=_buttons(rid))
                 return
             if action == 'edit':
                 await interaction.response.send_modal(EditModal(r))

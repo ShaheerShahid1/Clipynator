@@ -116,6 +116,23 @@ def queue(data, limit=50):
         return [_plain(r) for r in con.execute('select * from reviews order by created desc limit ?', (limit,))]
 
 
+def rating(data, clip_id):
+    """The clip's star rating (shared by every version of the moment), or 0."""
+    import learn
+    return learn.current(data).get(learn.moment_id(data, clip_id), 0)
+
+
+def rate(data, clip_id, stars):
+    """Rate a clip from Discord exactly like My clips does (0 clears). Returns the new rating."""
+    import learn
+    try:
+        s = json.loads((Path(data) / (clip_id + '.json')).read_text(encoding='utf-8')).get('settings', {})
+    except (OSError, ValueError):
+        s = {}
+    learn.record(data, clip_id, int(stars), s.get('features'), {'layout': s.get('layout'), 'style': s.get('caption_style'), 'via': 'discord'})
+    return int(stars)
+
+
 def uploads_by_moment(data):
     """{moment id: [{'platform','id','url','at','title'}]} for My clips' "Uploaded to" badges. Keyed by moment (learn.moment_id)
     so a clip that was uploaded and then re-edited still shows where it went."""

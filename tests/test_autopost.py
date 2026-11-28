@@ -172,6 +172,17 @@ class Upload(unittest.TestCase):
         self.assertEqual(autopost.uploads_by_moment(d)[clip][0]['id'], 'v7')     # My clips badge
 
 
+class DiscordRating(unittest.TestCase):
+    def test_rating_from_discord_is_the_one_my_clips_shows(self):
+        import learn
+        d = tempfile.mkdtemp(); clip = 'e' * 32
+        (Path(d) / (clip + '.json')).write_text('{"settings": {"features": {"words": 0.4}}}', encoding='utf-8')
+        autopost.rate(d, clip, 4)
+        self.assertEqual((autopost.rating(d, clip), learn.current(d)[learn.moment_id(d, clip)]), (4, 4))
+        autopost.rate(d, clip, 0)
+        self.assertEqual(autopost.rating(d, clip), 0)
+
+
 class Ratings(unittest.TestCase):
     def test_change_clear_and_rate_clips_without_scoring_data(self):
         import learn

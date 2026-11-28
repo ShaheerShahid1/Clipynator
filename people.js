@@ -51,6 +51,7 @@
         : '<div class="pp-empty"><b>No creators yet</b><span class="muted">Add the streamers you clip most. Clips of their videos get their name, links and style automatically.</span></div>') +
       '</div>';
     $('pp-add').onsubmit = e => { e.preventDefault(); action('add', e.target); };
+    pollLive();
   }
 
   function chips(c) {
@@ -73,6 +74,7 @@
       '<div class="pp-auto"><label class="pp-switch"><input type="checkbox" data-pp-auto' + (c.auto ? ' checked' : '') + '><span></span>Auto-clip when live</label>' +
       '<select data-pp-every aria-label="Clip interval"' + (c.auto ? '' : ' disabled') + '>' + EVERY.map(([v, t]) => '<option value="' + v + '"' + (Number((c.opts || {}).clip_every || 0) === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
       (c.session ? '<button type="button" class="mini-btn primary" data-pp="watch">▶ Watch live clips</button>' : '<button type="button" class="mini-btn" data-pp="check">↻ Check now</button>') + '</div>' +
+      (c.session ? '<div class="pp-livebox" data-live="' + esc(c.session) + '">' + (liveCache[c.session] || '<span class="muted small">Loading live stats…</span>') + '</div>' : '') +
       '<div class="pp-stats"><span><b>' + (c.clips || 0) + '</b> clips</span>' +
       ((c.aliases || []).length ? '<span>aka ' + esc(c.aliases.join(', ')) + '</span>' : '') + '</div>' +
       '<div class="pp-chips">' + chips(c) + '</div>' +
@@ -81,6 +83,44 @@
       '<button type="button" class="mini-btn" data-pp="style">🎨 Edit style</button><span class="muted" data-pp-note></span></div>' +
       (isOpen ? form(c) : '') + '</article>';
   }
+
+  // ---- live stats (GET /live/<session>): the same numbers the old Auto-clip page showed, refreshed every 2.5 s
+  const liveCache = {};
+  const mmss = s => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+  function liveHtml(s) {
+    if (s.status === 'error') return '<p class="pp-live-msg warn">⚠ ' + esc(s.error || 'The recorder stopped') + '</p>';
+    if (s.status === 'starting') return '<p class="pp-live-msg">' + esc(s.stage || 'Starting the recorder…') + '</p>';
+    const hot = s.baseline ? s.chat_now / Math.max(1, s.baseline) : 0;
+    const tile = (label, value, sub, cls) => '<div class="pp-tile' + (cls ? ' ' + cls : '') + '"><b>' + value + '</b><span>' + label + '</span>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>';
+    const clips = (s.clips || []).filter(c => c.file).slice(-4).reverse();
+    return '<div class="pp-tiles">' +
+      tile('recording', mmss(s.elapsed), s.status === 'recording' ? '' : esc(s.status)) +
+      tile('chat / 10 s', s.chat_now || 0, 'normal ' + (s.baseline || 0), hot >= 2 ? 'hot' : '') +
+      tile('chatters / 30 s', s.chat_unique || 0, esc(s.chat || '')) +
+      tile('hype', (s.hype || 0) + '%', esc(s.hype_label || ''), (s.hype || 0) >= 60 ? 'hot' : '') +
+      tile('spikes', s.spikes || 0) +
+      tile('clips', (s.clips || []).filter(c => c.file).length, s.pending ? 'cutting ' + s.pending + '…' : '') +
+      '</div>' +
+      (s.title ? '<p class="pp-live-msg muted">🎬 ' + esc(s.title) + '</p>' : '') +
+      (clips.length ? '<div class="pp-live-clips">' + clips.map(c => '<button type="button" class="pp-live-clip" data-pp="open-clip" data-file="' + esc(c.file) + '" title="' + esc(c.title || '') + '">' +
+        '<video src="/media/' + esc(c.file) + '#t=1" preload="metadata" muted></video><span>' + esc(c.title || 'Clip') + '</span>' +
+        (c.viral != null ? '<i>🔥 ' + c.viral + '</i>' : '') + '</button>').join('') + '</div>' : '') +
+      '<div class="pp-actions"><button type="button" class="mini-btn primary" data-pp="clip-now">✂ Clip the last 30 s</button>' +
+      '<button type="button" class="mini-btn" data-pp="watch">Open live view</button>' +
+      '<button type="button" class="mini-btn pp-remove" data-pp="stop">■ Stop recording</button></div>';
+  }
+  async function pollLive() {
+    const s = $('people-view');
+    if (!s || s.hidden || document.hidden) return;
+    for (const box of s.querySelectorAll('[data-live]')) {
+      try {
+        const st = await request('/live/' + box.dataset.live);
+        const html = liveHtml(st);
+        if (liveCache[box.dataset.live] !== html) { liveCache[box.dataset.live] = html; box.innerHTML = html; }
+      } catch (e) { box.innerHTML = '<p class="pp-live-msg muted">Live stats unavailable: ' + esc(e.message) + '</p>'; }
+    }
+  }
+  setInterval(pollLive, 2500);
 
   const EVERY = [[0, 'Clip on chat spikes'], [2, '+ every 2 min'], [5, '+ every 5 min'], [10, '+ every 10 min'], [15, '+ every 15 min']];
   const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
@@ -132,6 +172,18 @@
         setTimeout(() => $('live-box') && $('live-box').scrollIntoView({ behavior: 'smooth' }), 200);
         return;
       }
+      if (a === 'clip-now') {
+        el.disabled = true; note('Cutting the last 30 s…');
+        await request('/live/' + c.session + '/clip-now', { seconds: 30 });
+        setTimeout(() => { el.disabled = false; }, 4000); return;
+      }
+      if (a === 'stop') {
+        if (!confirm('Stop recording ' + (c.display_name || c.name) + '? Auto-clip will not restart them for 30 minutes.')) return;
+        await request('/live/' + c.session + '/stop', {});
+        note('Stopping… clips being cut still finish.');
+        setTimeout(render, 2000); return;
+      }
+      if (a === 'open-clip') { window.openInEditor && window.openInEditor(el.dataset.file); return; }
       if (a === 'remove') {
         if (!confirm('Remove ' + (c.display_name || c.name) + '? Their clips stay in My clips.')) return;
         await request('/creators/' + c.id + '/remove', {});

@@ -102,6 +102,16 @@ def _load_audio(path):
     return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
 
+def audio_cut(start,end):
+    """FFmpeg arguments that put the audio of start..end on a timeline starting at 0, without losing the beginning.
+    A plain `-ss start` before the input jumps to a video keyframe: in a live clip the picture starts ~0.7 s after the sound,
+    so `-ss 0` silently dropped that first 0.7 s of audio and every caption came that much too early. Seek near the
+    point first (fast), then trim exactly while decoding; from the very start, do not seek at all.
+    Returns (arguments before -i, arguments after -i)."""
+    start=max(0.0,float(start));length=f'{max(0.0,float(end)-start):.3f}'
+    if start<15:return [],(['-ss',f'{start:.3f}'] if start else [])+['-t',length]      # near the start: decode from 0, trim exactly
+    coarse=start-10
+    return ['-ss',f'{coarse:.3f}'],['-ss',f'{start-coarse:.3f}','-t',length]
 def transcribe(source,start,end,data,report=lambda message:None,language=None,model=None):
     report('Loading local speech model (first use may download it)')
     from faster_whisper import WhisperModel
@@ -109,7 +119,7 @@ def transcribe(source,start,end,data,report=lambda message:None,language=None,mo
     if not spec:
         spec=_turbo_spec()
     model_tag=Path(spec).name[:14]
-    key=f'{source.stem}-{start:.2f}-{end:.2f}-{language or "auto"}-{model_tag}-v3'
+    key=f'{source.stem}-{start:.2f}-{end:.2f}-{language or "auto"}-{model_tag}-v4'      # v4: audio no longer cut short at the start (see audio_cut)
     cached=data/(key+'.words.json')
     if cached.exists():return json.loads(cached.read_text(encoding='utf-8'))
     with LOCK:
@@ -117,7 +127,8 @@ def transcribe(source,start,end,data,report=lambda message:None,language=None,mo
         if MODEL is None:
             MODEL=MODELS[spec]=_load(WhisperModel,spec,data)
         audio=data/(key+'.wav')
-        subprocess.run(['ffmpeg','-y','-v','error','-ss',str(start),'-t',str(end-start),'-i',str(source),'-vn','-ac','1','-ar','16000',str(audio)],capture_output=True,check=True,timeout=300)
+        before,after=audio_cut(start,end)
+        subprocess.run(['ffmpeg','-y','-v','error',*before,'-i',str(source),*after,'-vn','-ac','1','-ar','16000',str(audio)],capture_output=True,check=True,timeout=300)
         try:
             report('Transcribing selected clip locally')
             # 'hinglish' = Hindi speech written in Roman letters (a Roman-script prompt steers Whisper to it)

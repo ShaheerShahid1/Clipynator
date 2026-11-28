@@ -151,10 +151,17 @@ def uploads_by_moment(data):
     out = {}
     try:
         with db(data) as con:
-            rows = con.execute("select clip, youtube_id, decided, title from reviews where status='published' and youtube_id is not null").fetchall()
+            rows = con.execute("select clip, youtube_id, decided, title from reviews where status='published' and youtube_id is not null"
+                               " order by (log_id = 'dup'), decided").fetchall()
     except sqlite3.Error:
         return out
+    seen = set()
     for r in rows:
+        # one entry per YouTube video: a Discord review closed because the clip was uploaded another way carries the same
+        # video id (log_id 'dup'); counting it made one upload show as "×2" with its views counted twice
+        if r['youtube_id'] in seen:
+            continue
+        seen.add(r['youtube_id'])
         out.setdefault(learn.moment_id(data, r['clip']), []).append(
             {'platform': 'youtube', 'id': r['youtube_id'], 'url': f"https://youtube.com/shorts/{r['youtube_id']}", 'at': r['decided'], 'title': r['title']})
     try:

@@ -11,6 +11,11 @@
 !app.js
 !style.css
 !docs/
+!docs/superpowers/
+!docs/superpowers/specs/
+!docs/superpowers/specs/*.md
+!docs/superpowers/plans/
+!docs/superpowers/plans/*.md
 !docs/*.jpg
 !docs/*.pdf
 !docs/*.gif

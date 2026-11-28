@@ -126,6 +126,15 @@ class UploadButton(unittest.TestCase):
         self.assertEqual((r['status'], r['youtube_id'], r['log_id']), ('published', 'v5', 'dup'))   # removed from #clip-review, not logged twice
         self.assertEqual(tell.call_args[0][2], [waiting])
 
+    def test_a_closed_discord_review_does_not_count_as_a_second_upload(self):
+        with mock.patch.object(autopost.threading, 'Thread'):
+            waiting = autopost.offer(self.d, {'file': self.clip, 'title': 'T', 'viral': 80}, {}, force=True)
+        autopost.update(self.d, waiting, status='pending', message_id='123')
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v9'), mock.patch('discord_bot.announce_upload'):
+            autopost.upload_now(self.d, self.clip, 'Title', '', [], 'public')
+        ups = autopost.uploads_by_moment(self.d)[self.clip]
+        self.assertEqual([u['id'] for u in ups], ['v9'])          # one video, one badge entry (was two: "YouTube x2")
+
     def test_same_clip_is_not_uploaded_twice(self):
         with mock.patch.object(autopost, 'upload_youtube', return_value='v6') as up, mock.patch('discord_bot.announce_upload'):
             autopost.upload_now(self.d, self.clip, 'one', '', [], 'public')

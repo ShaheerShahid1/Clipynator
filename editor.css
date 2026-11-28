@@ -11,7 +11,8 @@
 @font-face{font-family:'Archivo Black';src:url('/fonts/ArchivoBlack-Regular.ttf') format('truetype');font-display:swap}
 body:has(#clip-editor-view:not([hidden])){padding-right:0}
 body:has(#clip-editor-view:not([hidden])) :is(main > header,main > footer,#readiness,#update-bar,.right-bar){display:none}
-#clip-editor-view{display:grid;grid-template-columns:minmax(120px,160px) minmax(0,1fr) minmax(240px,320px);grid-template-areas:"title title title" "list timeline preview" "list tools preview" "list words preview";gap:14px;align-items:start}
+/* the preview column is sized from the screen height, so the 9:16 picture is as tall as the window allows */
+#clip-editor-view{display:grid;grid-template-columns:minmax(110px,150px) minmax(0,1fr) clamp(300px,calc(min(78vh, 100vh - 200px) * 9 / 16 + 26px),520px);grid-template-areas:"title title title" "list timeline preview" "list tools preview" "list words preview";gap:14px;align-items:start}
 .ed-grid{display:contents}
 #clip-editor-view>.library-heading{grid-area:title;margin:0 0 6px}
 #clip-editor-view .panel{margin:0;min-width:0}
@@ -27,7 +28,7 @@ body:has(#clip-editor-view:not([hidden])) :is(main > header,main > footer,#readi
 .ed-clip img{width:34px;height:60px;object-fit:cover;border-radius:6px;background:#000000}
 .ed-clip span{font-size:11px;line-height:1.3}
 .ed-center,.ed-side{padding:12px;display:flex;flex-direction:column;gap:10px}
-.ed-stage{position:relative;aspect-ratio:9/16;max-height:64vh;margin:0 auto;background:#000000;border-radius:14px;overflow:hidden;touch-action:none}
+.ed-stage{position:relative;aspect-ratio:9/16;max-height:min(78vh, 100vh - 200px);width:100%;margin:0 auto;background:#000000;border-radius:14px;overflow:hidden;touch-action:none}
 .ed-stage canvas{width:100%;height:100%;display:block}
 .ed-cap{position:absolute;left:4%;right:4%;transform:translateY(-50%);text-align:center;color:#ffffff;font-size:.95em;line-height:1.25;cursor:ns-resize;padding:4px;border:1px dashed transparent;border-radius:8px;user-select:none}
 .ed-cap:hover{border-color:#ffffff66}
@@ -106,3 +107,4 @@ html body .ed-fixask .mini-btn.hot,html body .ed-gloss-add .mini-btn{background:
   .ed-center{position:static}
   .ed-stage{max-height:50vh}
 }
+

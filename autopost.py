@@ -18,7 +18,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-DEFAULTS = {'enabled': False, 'min_score': 60, 'daily_cap': 5, 'privacy': 'public', 'channel': 'clip-review'}
+DEFAULTS = {'enabled': False, 'min_score': 60, 'daily_cap': 5, 'privacy': 'public', 'channel': 'clip-review', 'log_channel': 'uploaded'}
 CATEGORY_GAMING = '20'
 PREVIEW_BYTES = 9_500_000          # Discord's free upload limit is 10 MB
 TOKEN_SERVICE = 'Clipynator Discord'
@@ -82,6 +82,10 @@ def db(data):
         con.execute('create table if not exists reviews(id text primary key, clip text, status text, title text, description text,'
                     ' tags text, score integer, streamer text, source_url text, game text, created real, decided real,'
                     ' message_id text, youtube_id text, error text)')
+        try:      # log_id: the clip's one-line entry in #uploaded (added later; older databases get the column here)
+            con.execute('alter table reviews add column log_id text')
+        except sqlite3.OperationalError:
+            pass
         yield con
         con.commit()
     finally:
@@ -314,7 +318,7 @@ def sync_uploaded(data, rid):
         others = [x['id'] for x in queue(data, 1000) if x['id'] != rid and x['status'] in ('pending', 'writing', 'failed')
                   and learn.moment_id(data, x['clip']) == moment]
         for oid in others:
-            update(data, oid, status='published', youtube_id=r['youtube_id'], decided=time.time(), error=None)
+            update(data, oid, status='published', youtube_id=r['youtube_id'], decided=time.time(), error=None, log_id='dup')
         import discord_bot
         discord_bot.announce_upload(data, rid, others)
     except Exception:      # noqa: BLE001 - Discord being offline must never fail an upload

@@ -121,7 +121,7 @@ class UploadButton(unittest.TestCase):
         with mock.patch.object(autopost, 'upload_youtube', return_value='v5'), mock.patch('discord_bot.announce_upload') as tell:
             autopost.upload_now(self.d, self.clip, 'Title', '', [], 'public')
         r = autopost.row(self.d, waiting)
-        self.assertEqual((r['status'], r['youtube_id']), ('published', 'v5'))          # its Publish button gets switched off
+        self.assertEqual((r['status'], r['youtube_id'], r['log_id']), ('published', 'v5', 'dup'))   # removed from #clip-review, not logged twice
         self.assertEqual(tell.call_args[0][2], [waiting])
 
     def test_same_clip_is_not_uploaded_twice(self):

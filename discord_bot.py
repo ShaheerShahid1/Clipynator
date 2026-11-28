@@ -3,6 +3,10 @@
 Runs inside Clipynator on its own thread and connects out to Discord (nothing on this PC is exposed). It posts each clip for review
 in #clip-review with a small preview video and Publish / Edit / Skip buttons. Only the server owner or an administrator can press
 them. Buttons are matched by their custom id ('clip:pub:<review id>'), so they keep working after Clipynator restarts.
+
+Kept tidy: #clip-review only holds clips still waiting for a decision. A published clip's post is removed after a few seconds and
+gets one compact line in #uploaded (title, link, streamer); a skipped clip's post is simply removed. The bot only ever deletes its
+own posts.
 """
 import asyncio
 import time
@@ -17,6 +21,7 @@ _client = None
 _loop = None
 _data = None
 _channel_id = None
+_log_id = None          # #uploaded
 
 
 def invite_url():
@@ -68,44 +73,52 @@ def post_review(data, rid):
 
 
 def announce_upload(data, rid, others=()):
-    """A clip went up to YouTube (Upload button or Publish): post it in #clip-review and mark any review posts of the same clip
-    as uploaded, with their buttons switched off. Called from any thread; does nothing while the bot is offline (on_ready
-    catches up)."""
+    """A clip went up to YouTube (Upload button or Publish): log it in #uploaded and remove any review posts of the same clip from
+    #clip-review. Called from any thread; does nothing while the bot is offline (on_ready catches up)."""
     if _client and _loop and status['state'] == 'ready':
         asyncio.run_coroutine_threadsafe(_announce(rid, list(others)), _loop)
 
 
 async def _announce(rid, others):
+    await _log_upload(rid)
+    for oid in others:                          # the same clip was also waiting for review: it is done now
+        await _remove_post(oid)
+
+
+async def _log_upload(rid):
+    """The clip's one compact line in #uploaded, written once."""
+    import discord
     r = autopost.row(_data, rid)
-    if not r or not r['youtube_id'] or not _channel_id:
+    if not r or not r['youtube_id'] or r.get('log_id') or not _log_id:
+        return
+    if any(x['youtube_id'] == r['youtube_id'] and x.get('log_id') for x in autopost.queue(_data, 1000) if x['id'] != rid):
+        autopost.update(_data, rid, log_id='dup')       # a second review of the same upload: one line per video
         return
     link = f"https://youtube.com/shorts/{r['youtube_id']}"
-    for oid in others:
-        await _mark_uploaded(oid, link)
-    if not r['message_id']:                     # uploaded from Clipynator, not with this channel's Publish button: say so here
-        import discord
-        e = discord.Embed(title=r['title'][:256], url=link, description=link, colour=0x3ddc84)
-        if r['streamer']:
-            e.add_field(name='Streamer', value=r['streamer'][:100])
-        e.set_footer(text='Uploaded from Clipynator')
-        try:
-            msg = await _client.get_channel(_channel_id).send(content='✅ **Uploaded to YouTube**', embed=e)
-            autopost.update(_data, rid, message_id=str(msg.id))
-        except Exception:      # noqa: BLE001
-            pass
+    when = time.strftime('%d %b %H:%M', time.localtime(r['decided'] or time.time()))
+    e = discord.Embed(title=r['title'][:256], url=link, colour=0x3ddc84,
+                      description=f"▶ {link}" + (f" · 🎮 {r['streamer'][:60]}" if r['streamer'] else '') + f" · {when}")
+    try:
+        msg = await _client.get_channel(_log_id).send(embed=e)
+        autopost.update(_data, rid, log_id=str(msg.id))
+    except Exception:      # noqa: BLE001
+        pass
 
 
-async def _mark_uploaded(rid, link):
-    """Edit a review post: uploaded, link, buttons off."""
+async def _remove_post(rid, delay=0):
+    """Delete the bot's review post for this clip from #clip-review (after `delay` seconds, so the result can be seen)."""
     r = autopost.row(_data, rid)
     if not r or not r['message_id'] or not _channel_id:
         return
+    if delay:
+        await asyncio.sleep(delay)
     try:
         msg = await _client.get_channel(_channel_id).fetch_message(int(r['message_id']))
-        await msg.edit(content=f'✅ Already uploaded: {link}', embed=_embed(r, 'Uploaded to YouTube (from Clipynator). Nothing to do here.'),
-                       view=_buttons(rid, True), attachments=[])
-    except Exception:      # noqa: BLE001 - the post was deleted or is too old: nothing to update
+        if msg.author.id == _client.user.id:     # never a message somebody else wrote
+            await msg.delete()
+    except Exception:      # noqa: BLE001 - already gone
         pass
+    autopost.update(_data, rid, message_id=None)
 
 
 def _buttons(rid, disabled=False):
@@ -120,11 +133,13 @@ def _buttons(rid, disabled=False):
 def _embed(r, note=''):
     import discord
     colour = {'published': 0x3ddc84, 'skipped': 0x6b7280, 'uploading': 0xffb020}.get(r['status'], 0xff5b2e)
-    e = discord.Embed(title=r['title'][:256], description=r['description'][:3500], colour=colour)
+    desc = r['description']                    # the card shows the start; the full text is in Edit and is what gets uploaded
+    e = discord.Embed(title=r['title'][:256], description=desc[:420] + ('…' if len(desc) > 420 else ''), colour=colour)
     e.add_field(name='Score', value=str(r['score']))
     if r['streamer']:
         e.add_field(name='Streamer', value=r['streamer'][:100])
-    e.add_field(name='Tags', value=(', '.join(r['tags']) or '—')[:1000], inline=False)
+    tags = ', '.join(r['tags'])
+    e.add_field(name=f"Tags ({len(r['tags'])})", value=(tags[:200] + ('…' if len(tags) > 200 else '')) or '—', inline=False)
     if note:
         e.add_field(name='Status', value=note[:1000], inline=False)
     e.set_footer(text=f"Clipynator · review {r['id']}")
@@ -177,26 +192,34 @@ try:
             if not self.guilds:
                 status.update(state='ready', guild='', channel='', error='The bot is not in a server yet. Use the invite link in Settings.')
                 return
+            global _log_id
             guild = self.guilds[0]
-            name = autopost.settings(_data)['channel']
-            channel = next((c for c in guild.text_channels if c.name == name), None)
-            if channel is None:
-                try:
-                    channel = await guild.create_text_channel(name, topic='Clipynator: clips waiting for your OK before YouTube.')
-                except _discord.Forbidden:
-                    status.update(state='error', guild=guild.name, error=f'Create a #{name} channel, or give the bot Manage Channels.')
-                    return
-            _channel_id = channel.id
-            status.update(state='ready', guild=guild.name, channel='#' + channel.name, error='')
+            cfg = autopost.settings(_data)
+            found = {}
+            for name, topic in ((cfg['channel'], 'Clipynator: clips waiting for your OK before YouTube.'),
+                                (cfg['log_channel'], 'Clipynator: everything uploaded to YouTube, one line each.')):
+                channel = next((c for c in guild.text_channels if c.name == name), None)
+                if channel is None:
+                    try:
+                        channel = await guild.create_text_channel(name, topic=topic)
+                    except _discord.Forbidden:
+                        status.update(state='error', guild=guild.name, error=f'Create a #{name} channel, or give the bot Manage Channels.')
+                        return
+                found[name] = channel
+            _channel_id, _log_id = found[cfg['channel']].id, found[cfg['log_channel']].id
+            status.update(state='ready', guild=guild.name, channel='#' + cfg['channel'], error='')
             uploaded = autopost.uploads_by_moment(_data)
             import learn
-            for r in autopost.queue(_data, 1000):      # catch up on what happened while the bot was offline
+            for r in sorted(autopost.queue(_data, 1000), key=lambda x: x['decided'] or x['created']):   # catch up and tidy
                 done = uploaded.get(learn.moment_id(_data, r['clip']))
-                if r['status'] == 'pending' and done:                       # uploaded elsewhere: mark its post, don't offer it
-                    autopost.update(_data, r['id'], status='published', youtube_id=done[0]['id'], decided=done[0]['at'])
-                    await _mark_uploaded(r['id'], done[0]['url'])
-                elif r['status'] == 'published' and r['youtube_id'] and not r['message_id'] and (time.time() - (r['decided'] or 0)) < 86400:
-                    await _announce(r['id'], [])                             # uploaded in the last day but never announced
+                if r['status'] == 'pending' and done:                       # uploaded elsewhere: not waiting any more
+                    autopost.update(_data, r['id'], status='published', youtube_id=done[0]['id'], decided=done[0]['at'], log_id='dup')
+                    await _remove_post(r['id'])
+                elif r['status'] == 'published' and r['youtube_id']:
+                    await _log_upload(r['id'])
+                    await _remove_post(r['id'])
+                elif r['status'] == 'skipped':
+                    await _remove_post(r['id'])
                 elif r['status'] == 'pending' and not r['message_id']:
                     await _post(r['id'])
 
@@ -219,8 +242,9 @@ try:
                 await interaction.response.send_modal(EditModal(r))
             elif action == 'skip':
                 autopost.skip(_data, rid)
-                await interaction.response.edit_message(content='Skipped.', embed=_embed(autopost.row(_data, rid), 'Skipped: not uploaded.'),
+                await interaction.response.edit_message(content='❌ Skipped. This post disappears in a few seconds.', embed=None,
                                                         view=_buttons(rid, True), attachments=[])
+                await _remove_post(rid, 5)
             elif action == 'pub':
                 autopost.update(_data, rid, status='uploading')
                 await interaction.response.edit_message(embed=_embed(autopost.row(_data, rid), 'Uploading to YouTube…'), view=_buttons(rid, True))
@@ -231,7 +255,9 @@ try:
                         autopost.update(_data, rid, status='pending')      # failed before the upload started: back to waiting
                     await interaction.message.edit(embed=_embed(autopost.row(_data, rid), f'❗ Not uploaded: {e}'), view=_buttons(rid))
                     return
-                await interaction.message.edit(content=f'✅ Published: https://youtube.com/shorts/{vid}',
-                                               embed=_embed(autopost.row(_data, rid), 'Live on YouTube.'), view=_buttons(rid, True), attachments=[])
+                await interaction.message.edit(content=f'✅ Published: https://youtube.com/shorts/{vid} · logged in #uploaded',
+                                               embed=None, view=_buttons(rid, True), attachments=[])
+                await _log_upload(rid)
+                await _remove_post(rid, 8)
 except ImportError:      # discord.py not installed: auto-publish stays off
     Bot = None

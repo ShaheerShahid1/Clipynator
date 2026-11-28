@@ -37,7 +37,7 @@ def h264(cq=20, x264_preset='fast', nv_preset='p5', vt_bitrate='14M'):
     """Encoder argument lists to try in order. The last one (libx264) always exists."""
     pick = os.environ.get('NEONCLIPPING_ENCODER', 'auto').strip().lower()
     options = {
-        'nvenc': ['-c:v', 'h264_nvenc', '-preset', nv_preset, '-cq', str(cq)],
+        'nvenc': ['-c:v', 'h264_nvenc', '-preset', nv_preset, '-cq', str(cq), '-profile:v', 'high'],      # High: more detail per bit than the default Main
         'amf': ['-c:v', 'h264_amf', '-quality', 'quality', '-rc', 'cqp', '-qp_i', str(cq), '-qp_p', str(cq)],
         'qsv': ['-c:v', 'h264_qsv', '-global_quality', str(cq), '-preset', 'medium'],
         'videotoolbox': ['-c:v', 'h264_videotoolbox', '-b:v', vt_bitrate, '-allow_sw', '1'],

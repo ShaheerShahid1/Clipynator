@@ -10,7 +10,7 @@ import report    # local error log + "Report a problem"
 import encoders  # picks NVENC / VideoToolbox / x264 by what works on this computer
 import languages
 import yt_dlp
-from standalone import attach, source_height, source_format, quality_label, LONG_SECONDS
+from standalone import attach, source_height, source_format, source_sort, quality_label, LONG_SECONDS
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse, FileResponse
 import uvicorn
@@ -627,7 +627,7 @@ def start_make(b, previous=None):
      name=uuid.uuid4().hex
      for attempt in range(3):     # an FFmpeg crash on one section (seen on some FFmpeg 9.1 builds) must not lose the whole video
       try:
-       with _yt({'format':(source_format(src_h) if attempt<2 else 'b[height<=720][ext=mp4]/b[height<=720]/b'),'merge_output_format':'mp4','outtmpl':str(DATA/(name+'.%(ext)s')),
+       with _yt({'format':(source_format(src_h) if attempt<2 else 'b[height<=720][ext=mp4]/b[height<=720]/b'),**({'format_sort':source_sort(src_h)} if attempt<2 else {}),'merge_output_format':'mp4','outtmpl':str(DATA/(name+'.%(ext)s')),
                  'download_ranges':download_range_func(None,[(max(0,c['start']-PAD),c['end']+PAD)])}) as y:y.download([url])
        return name
       except Exception:
@@ -779,7 +779,7 @@ def live_render(sess,start,dur,why,chat_feature):
  o=sess.opts;name=uuid.uuid4().hex;out=DATA/(name+'.mp4');T={};_t=time.time()
  def lap(k):
   nonlocal _t;T[k]=round(time.time()-_t,1);_t=time.time()
- for enc in encoders.h264(cq=21,x264_preset='veryfast',nv_preset='p4'):
+ for enc in encoders.h264(cq=16,x264_preset='veryfast',nv_preset='p5'):      # an in-between copy that gets encoded again: keep it near lossless (q21 lost ~1 dB)
   r=subprocess.run(['ffmpeg','-y','-v','error','-ss',f'{start:.2f}','-i',str(sess.rec),'-t',f'{dur:.2f}',*enc,'-c:a','aac','-b:a','160k',str(out)],capture_output=True,text=True)
   if r.returncode==0 and out.exists() and out.stat().st_size>10000:break
  else:raise RuntimeError('Could not cut the clip from the recording: '+r.stderr[-150:])

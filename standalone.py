@@ -22,7 +22,12 @@ def source_format(h):
     h=source_height(h)
     # Never fall back to a progressive mp4 early: YouTube's ready-made mp4 stops at 720p, which is how "1080p" silently became 720p.
     if h>1080:return f'bv*[height<={h}]+ba/b[height<={h}]/b'
-    return f'bv*[height<={h}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/b'
+    # source_sort() decides among what is offered: H.264 first (measured: YouTube's VP9/AV1 at 1080p show no visible gain),
+    # and the highest bitrate when there are two H.264 versions.
+    return f'bv*[height<={h}]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/b'
+def source_sort(h):
+    """yt-dlp format_sort: the tallest picture up to h, then the higher frame rate, then H.264, then the highest bitrate."""
+    return [f'res:{source_height(h)}','fps','vcodec:h264','tbr']
 def quality_label(h):return '4K' if h>=2160 else f'{h}p'
 LONG_SECONDS=int(__import__('os').environ.get('NEONCLIPPING_LONG_SECONDS','7200'))   # a source longer than 2 h is never downloaded whole: the user picks the part (a 24 h stream is ~46 GB at 1080p)
 MAX_RANGE=7200      # longest part that can be imported at once
@@ -111,7 +116,7 @@ def attach(app,DATA,state,probe):
                 msg=f'Downloading {shown} {kind}: {got/1048576:.0f}'+(f' / {total/1048576:.0f}' if total else '')+' MB'+(f' · {speed/1048576:.1f} MB/s' if speed else '')+(f' · {int(eta)//60}m {int(eta)%60:02d}s left' if eta else '')
                 state[job].update(message=msg,stage=msg,progress=min(.3,got/total*.3) if total else .1)
             elif event.get('status')=='finished':state[job].update(message='Merging source video',stage='Merging source video')
-        options={'noplaylist':True,'format':source_format(height),
+        options={'noplaylist':True,'format':source_format(height),'format_sort':source_sort(height),
                  'outtmpl':str(directory/'source.%(ext)s'),'merge_output_format':'mp4','socket_timeout':15,'retries':2,'fragment_retries':2,
                  'extractor_retries':1,'progress_hooks':[progress],'quiet':True,'no_warnings':True}
         options['external_downloader_args']={'ffmpeg_i':['-rw_timeout','30000000']}      # no endless wait on a dead connection

@@ -60,7 +60,7 @@ def build(data, origin, pieces):
     audio = has_audio(src)
     tmp = data / (sid + '.part.mp4')
     cmd = ['ffmpeg', '-y', '-v', 'error', '-i', str(src), '-filter_complex', graph(pieces, audio), '-map', '[v]'] + (['-map', '[a]', '-c:a', 'aac', '-b:a', '192k'] if audio else ['-an']) + \
-          ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-movflags', '+faststart', str(tmp)]
+          ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', '-movflags', '+faststart', str(tmp)]      # re-encoded again on export: near lossless
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0 or not tmp.exists():
         tmp.unlink(missing_ok=True)

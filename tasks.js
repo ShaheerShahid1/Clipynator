@@ -27,7 +27,7 @@
       const pct = Math.round(100 * (k.progress || 0)), secs = Math.round(((k.end || Date.now()) - k.started) / 1000);
       const state = k.status === 'done' ? '✓' : k.status === 'error' ? '✗' : '⏳';
       const line = k.status === 'error' ? esc(k.error || 'Failed')
-        : k.status === 'done' ? (k.link ? '<a href="' + esc(k.link) + '" target="_blank" rel="noopener">' + esc(k.link) + '</a>' : 'Done') + ' · ' + secs + ' s'
+        : k.status === 'done' ? (k.link ? '<a href="' + esc(k.link) + '" target="_blank" rel="noopener">' + esc(k.link) + '</a>' : esc(k.doneText || 'Done')) + ' · ' + secs + ' s'
         : esc(k.stage || 'Working') + ' · ' + pct + '% · ' + secs + ' s';
       return '<div class="task ' + k.status + '"><div class="task-head"><b>' + state + ' ' + esc(k.label) + '</b>' +
         (k.status === 'running' ? '' : '<button type="button" class="mt-link" data-task-close="' + esc(id) + '" aria-label="Dismiss">✕</button>') + '</div>' +
@@ -42,10 +42,10 @@
       const r = await (await fetch(k.poll)).json();
       Object.assign(k, { stage: r.stage, progress: r.progress });
       if (r.status === 'done' || r.status === 'error') {
-        k.status = r.status; k.error = r.error; k.end = Date.now(); k.link = r.url || '';
+        k.status = r.status; k.error = r.error; k.end = Date.now(); k.link = r.url || ''; k.doneText = r.stage;
         draw();
         try { k.onDone && k.onDone(r); } catch (e) { /* a caller's refresh must not break the tray */ }
-        if (r.status === 'done') setTimeout(() => { if (tasks.get(id) === k) { tasks.delete(id); draw(); } }, r.url ? 60000 : 12000);
+        if (r.status === 'done') setTimeout(() => { if (tasks.get(id) === k) { tasks.delete(id); draw(); } }, r.url || r.caption ? 60000 : 12000);
         return;
       }
     } catch (e) { /* the app restarting: keep trying */ }

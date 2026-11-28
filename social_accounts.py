@@ -19,7 +19,7 @@ PROVIDERS={
     "instagram":("https://www.instagram.com/oauth/authorize","https://api.instagram.com/oauth/access_token",
                  "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights"),
     "tiktok":("https://www.tiktok.com/v2/auth/authorize/","https://open.tiktokapis.com/v2/oauth/token/",
-              "user.info.basic,video.publish,video.list"),
+              "user.info.basic,video.upload"),          # video.upload: send to the TikTok inbox (drafts)
 }
 pending={}
 lock=threading.RLock()
@@ -72,8 +72,9 @@ def begin(platform):
     args={"client_key" if platform=="tiktok" else "client_id":client,"redirect_uri":redirect,"scope":PROVIDERS[platform][2],
           "response_type":"code","state":state}
     if platform!="instagram":
-        digest=hashlib.sha256(verifier.encode()).digest()
-        args.update(code_challenge=base64.urlsafe_b64encode(digest).decode().rstrip("="),code_challenge_method="S256")
+        digest=hashlib.sha256(verifier.encode())
+        challenge=digest.hexdigest() if platform=="tiktok" else base64.urlsafe_b64encode(digest.digest()).decode().rstrip("=")
+        args.update(code_challenge=challenge,code_challenge_method="S256")      # TikTok desktop login wants the hex SHA256
     if platform=="youtube":args.update(access_type="offline",prompt="consent")
     return {"url":PROVIDERS[platform][0]+"?"+urlencode(args)}
 

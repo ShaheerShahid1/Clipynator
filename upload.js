@@ -44,14 +44,14 @@
       '<button type="button" class="mini-btn" data-up="review">Send to Discord for review</button></div>' +
       '<p class="muted" id="up-note"></p></div>' +
       '<div id="up-tt" hidden>' +
-      '<p class="muted">TikTok only lets approved apps post, so you post it yourself in about 30 seconds: scan the code with your phone ' +
-      '(same Wi-Fi), download, copy the caption, post in the TikTok app.</p>' +
-      '<div class="tt-kit"><div class="tt-qr" id="tt-qr"><span class="muted">Making a phone link…</span></div>' +
-      '<div class="tt-side"><label class="up-field">Caption<textarea id="tt-cap" rows="6" placeholder="Writing with AI…"></textarea></label>' +
+      '<label class="up-field">Caption<textarea id="tt-cap" rows="4" placeholder="Writing with AI…"></textarea></label>' +
       '<div class="kd-row"><button type="button" class="mini-btn" data-up="tt-copy">📋 Copy caption</button>' +
       '<button type="button" class="mt-link" data-up="tt-rewrite">✨ Rewrite</button>' +
-      '<a class="mt-link" id="tt-save" download>↓ Save MP4 here</a></div></div></div>' +
-      '<p class="muted small" id="tt-link"></p>' +
+      '<a class="mt-link" id="tt-save" download>↓ Save MP4 here</a></div>' +
+      '<div class="tt-send" id="tt-send"><p class="muted">Checking TikTok…</p></div>' +
+      '<details class="tt-more" id="tt-more"><summary>Or get it on your phone with a QR code (home Wi-Fi)</summary>' +
+      '<div class="tt-kit"><div class="tt-qr" id="tt-qr"><span class="muted">Making a phone link…</span></div></div>' +
+      '<p class="muted small" id="tt-link"></p></details>' +
       '<label class="up-field">TikTok link <small class="muted">(optional, makes the badge clickable)</small>' +
       '<input id="tt-url" placeholder="https://www.tiktok.com/@you/video/…"></label>' +
       '<div class="kd-row"><button type="button" class="primary" data-up="tt-posted">✓ I posted it on TikTok</button></div>' +
@@ -106,6 +106,15 @@
         $('tt-qr').innerHTML = '<span class="muted">No phone link: ' + esc(k.link_error || 'not on a network') + '. Use “Save MP4 here” instead.</span>';
       }
       note.textContent = k.posted ? 'Already marked as posted on TikTok. You can mark it again if you posted it twice.' : '';
+      $('tt-more').open = !k.connected;
+      $('tt-send').innerHTML = '<div class="kd-row"><button type="button" class="primary" data-up="tt-pc">🖥 Post from this PC</button></div>' +
+        '<p class="muted">Copies the caption, opens TikTok\'s upload page and shows the clip in a folder: drag it in, paste the caption (Ctrl+V), Post.</p>' +
+        (k.connected
+        ? '<div class="kd-row"><button type="button" class="primary" data-up="tt-draft"' + (k.draft ? ' disabled' : '') + '>📲 Send to TikTok drafts</button></div>' +
+          '<p class="muted">' + (k.draft ? 'Already waiting in your TikTok inbox: tap the TikTok notification on your phone.'
+            : 'One tap: the clip lands in your TikTok inbox. On your phone tap the notification, paste the caption (also sent to your Discord DMs), post. It is marked posted by itself.') + '</p>'
+        : '<p class="muted small">Want it on your phone instead? Connect TikTok in <b>Settings → Auto-publish</b> for one-tap drafts, or use the QR code below.</p>');
+      $('tt-more').open = false;
     } catch (e) { note.textContent = '✗ ' + e.message; }
   }
 
@@ -126,6 +135,26 @@
       if (cap.value !== cap.dataset.sent) { cap.dataset.sent = cap.value; tiktok(cap.value); }      // phone page gets your edits too
     } else if (a === 'tt-rewrite') {
       tiktok();
+    } else if (a === 'tt-pc') {
+      // clipboard and the new tab first, while the click still counts as yours (browsers block both after a wait)
+      const cap = $('tt-cap').value;
+      let copied = true;
+      try { await navigator.clipboard.writeText(cap); } catch (_) { $('tt-cap').select(); copied = document.execCommand('copy'); }
+      window.open('https://www.tiktok.com/tiktokstudio/upload', '_blank', 'noopener');
+      note.textContent = 'Saving the clip…';
+      try {
+        const r = await api('/autopost/tiktok-pc', { clip: d.dataset.clip });
+        note.innerHTML = (copied ? '✓ Caption copied. ' : '') + '✓ TikTok opened. ✓ Clip saved: <code>' + esc(r.path) + '</code><br>' +
+          'Drag the clip from the folder into TikTok, click the description, Ctrl+V, Post. Then press “I posted it on TikTok”.';
+      } catch (e) { note.textContent = '✗ ' + e.message; }
+    } else if (a === 'tt-draft') {
+      const b = d.querySelector('[data-up="tt-draft"]'); if (b) b.disabled = true;
+      try {
+        const { job } = await api('/autopost/tiktok-draft', { clip: d.dataset.clip });
+        window.trackTask({ url: '/autopost/job/' + job, label: 'TikTok draft · ' + ($('tt-cap').value.split('\n')[0] || '').slice(0, 40), files: [d.dataset.clip],
+          onDone: () => { if (typeof refreshLibrary === 'function') refreshLibrary().catch(() => {}); } });
+        note.textContent = '⏳ Sending to your TikTok inbox in the background. You can close this.';
+      } catch (e) { note.textContent = '✗ ' + e.message; if (b) b.disabled = false; }
     } else if (a === 'tt-posted') {
       note.textContent = 'Saving…';
       try {

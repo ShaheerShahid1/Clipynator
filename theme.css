@@ -131,3 +131,6 @@ html body .tt-side{flex:1;min-width:220px}
 html body #tt-link code{user-select:all;word-break:break-all}
 html body .up-badge.tt{background:rgba(37,244,238,.12);color:#25f4ee!important;border-color:rgba(37,244,238,.35)}
 html body .up-badge.tt:hover{background:rgba(37,244,238,.22)}
+html body .tt-send{margin:6px 0 10px}
+html body .tt-more summary{cursor:pointer;color:var(--muted);font:600 13px var(--font);margin:6px 0}
+html body .up-badge.tt[title^="In your"]{opacity:.8;border-style:dashed}

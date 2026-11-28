@@ -25,8 +25,8 @@
       const s = c.settings || {};
       return (!q || (c.title || '').toLowerCase().includes(q) || (s.hook || '').toLowerCase().includes(q)) &&
         RATING[f.rating](c.rating || 0) && SCORE[f.score](c.score) && WHEN[f.when](c.created * 1000) &&
-        (f.uploaded === 'any' || (['youtube', 'tiktok'].includes(f.uploaded) ? (c.uploads || []).some(u => u.platform === f.uploaded)
-          : (f.uploaded === 'yes') === !!(c.uploads && c.uploads.length))) &&
+        (f.uploaded === 'any' || (['youtube', 'tiktok'].includes(f.uploaded) ? (c.uploads || []).some(u => u.platform === f.uploaded && u.state !== 'draft')
+          : (f.uploaded === 'yes') === (c.uploads || []).some(u => u.state !== 'draft'))) &&
         (f.game === 'any' || (s.game_name || 'Unknown game') === f.game) &&
         (f.layout === 'any' || (s.layout || 'stack') === f.layout);
     }).sort(SORT[f.sort] || SORT.new);

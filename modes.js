@@ -71,7 +71,7 @@
   async function publishPane(check) {
     const b = $('st-body'); if (!b) return; b.innerHTML = 'Loading…'; let s;
     try { s = await request('/autopost/status' + (check ? '?check=1' : '')); } catch (e) { b.textContent = e.message; return; }
-    const d = s.discord, y = s.youtube, c = s.settings;
+    const d = s.discord, y = s.youtube, c = s.settings, tk = s.tiktok || {};
     const dot = ok => ok ? '<b style="color:var(--ok)">●</b>' : '<b style="color:var(--warn)">●</b>';
     const dState = d.state === 'ready' && d.channel ? 'Online in ' + esc(d.guild) + ' ' + esc(d.channel) : d.state === 'connecting' ? 'Connecting…' : d.token_saved ? 'Not connected' : 'No bot token yet';
     b.innerHTML = '<p class="muted">Good new clips are posted in your Discord with <b>Publish / Edit / Skip</b>. Nothing reaches YouTube until you tap Publish.</p>' +
@@ -82,6 +82,10 @@
       '<small>Redirect URI to register in Google Cloud: <code>' + esc(y.redirect) + '</code></small>' +
       '<input id="ap-cid" placeholder="Client ID (…apps.googleusercontent.com)"><input id="ap-secret" type="password" autocomplete="off" placeholder="Client secret">' +
       '<div class="kd-row"><button type="button" class="mini-btn" data-ap="ytapp">Save client</button><button type="button" class="primary" data-ap="connect"' + (y.app_saved ? '' : ' disabled') + '>' + (y.connected ? 'Reconnect' : 'Connect YouTube') + '</button><button type="button" class="mt-link" data-ap="check">Check connection</button></div></div>' +
+      '<div class="au-card"><b>TikTok · send to drafts</b><small>' + dot(tk.connected) + ' ' + (tk.connected ? 'Connected' + (tk.name ? ' as <b>' + esc(tk.name) + '</b>' : '') : tk.app_saved ? 'App saved, not connected yet' : 'Needs your TikTok developer app (Login Kit + Content Posting API)') + (tk.error ? ' · ' + esc(tk.error) : '') + '</small>' +
+      '<small>Clips go to your TikTok inbox; you tap the notification on your phone and post. Redirect URI to register in the TikTok app: <code>' + esc(y.redirect) + '</code></small>' +
+      '<input id="ap-tkey" placeholder="Client key"><input id="ap-tsecret" type="password" autocomplete="off" placeholder="Client secret">' +
+      '<div class="kd-row"><button type="button" class="mini-btn" data-ap="ttapp">Save app</button><button type="button" class="primary" data-ap="ttconnect"' + (tk.app_saved ? '' : ' disabled') + '>' + (tk.connected ? 'Reconnect' : 'Connect TikTok') + '</button><button type="button" class="mt-link" data-ap="check">Check connection</button></div></div>' +
       '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-on"' + (c.enabled ? ' checked' : '') + '><b>3 · Send new clips for review</b></label>' +
       '<div class="kd-row"><label>Minimum score <input id="ap-min" type="number" min="0" max="99" value="' + c.min_score + '" style="width:70px"></label>' +
       '<label>Uploads per day <input id="ap-cap" type="number" min="1" max="6" value="' + c.daily_cap + '" style="width:60px"></label>' +
@@ -95,6 +99,8 @@
       if (a === 'token') { const v = $('ap-token').value.trim(); if (!v) return note('Paste the token first.'); await request('/autopost/discord-token', { token: v }); note('Saved. Connecting…'); setTimeout(() => publishPane(), 4000); return; }
       if (a === 'ytapp') { await request('/autopost/youtube-app', { client_id: $('ap-cid').value.trim(), client_secret: $('ap-secret').value.trim() }); publishPane(); return; }
       if (a === 'connect') { const r = await request('/social/connect/youtube', {}); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab, then press Check connection.'); return; }
+      if (a === 'ttapp') { await request('/autopost/tiktok-app', { client_key: $('ap-tkey').value.trim(), client_secret: $('ap-tsecret').value.trim() }); publishPane(); return; }
+      if (a === 'ttconnect') { const r = await request('/social/connect/tiktok', {}); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab, then press Check connection.'); return; }
       if (a === 'check') { publishPane(true); return; }
       if (a === 'save') { await request('/autopost/settings', { enabled: $('ap-on').checked, min_score: Number($('ap-min').value), daily_cap: Number($('ap-cap').value), privacy: $('ap-priv').value }); note('✓ Saved'); return; }
       if (a === 'test') { note('Writing the title and description…'); const r = await request('/autopost/test', {}); note('✓ Sent. Check #clip-review in a few seconds (review ' + r.review + ').'); }

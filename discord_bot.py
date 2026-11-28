@@ -145,6 +145,23 @@ async def _remove_post(rid, delay=0):
     autopost.update(_data, rid, message_id=None)
 
 
+def send_caption(data, clip_id, caption):
+    """After a TikTok draft is sent from the app: DM the server owner the caption, so it is one copy away on the phone."""
+    if _client and _loop and status['state'] == 'ready':
+        asyncio.run_coroutine_threadsafe(_dm_caption(clip_id, caption), _loop)
+
+
+async def _dm_caption(clip_id, caption):
+    try:
+        guild = _client.guilds[0]
+        owner = guild.owner or await _client.fetch_user(guild.owner_id)
+        title = (autopost.clip_record(_data, clip_id)[0].get('title') or 'Clip')[:200]
+        await owner.send(f'🎵 **{title}** is in your TikTok inbox. Tap the TikTok notification, paste this caption, post:')
+        await owner.send(caption)          # its own message: long-press > Copy Text copies just the caption
+    except Exception:      # noqa: BLE001 - DMs closed or bot offline: the caption is still in the app
+        pass
+
+
 def _tiktok_kit(clip_id):
     """(caption, phone url or '') for the Discord TikTok kit button."""
     import share
@@ -155,6 +172,14 @@ def _tiktok_kit(clip_id):
     except Exception:      # noqa: BLE001
         url = ''
     return caption, url
+
+
+def _tiktok_connected():
+    try:
+        import social_accounts
+        return bool(social_accounts.vault('tiktok').get('access_token'))
+    except Exception:      # noqa: BLE001
+        return False
 
 
 def _buttons(rid, disabled=False):
@@ -293,6 +318,17 @@ try:
                 await asyncio.get_running_loop().run_in_executor(None, autopost.rate, _data, r['clip'], n)
                 await interaction.response.edit_message(embed=_embed(r, f'Rated {n}★ (shows in My clips).' if n else 'Rating cleared.'),
                                                         view=_buttons(rid))
+                return
+            if action == 'tt' and _tiktok_connected():      # straight to the TikTok inbox
+                await interaction.response.defer(ephemeral=True, thinking=True)
+                try:
+                    _, caption = await asyncio.get_running_loop().run_in_executor(None, autopost.send_tiktok_draft, _data, r['clip'])
+                except Exception as e:      # noqa: BLE001
+                    await interaction.followup.send(f'❗ {e}', ephemeral=True)
+                    return
+                await interaction.followup.send('📲 Sent to your TikTok inbox. Tap the TikTok notification, paste the caption below, post. '
+                                                'It is marked posted by itself once TikTok sees it.', ephemeral=True)
+                await interaction.followup.send(caption, ephemeral=True)
                 return
             if action == 'tt':            # TikTok share kit, only you see it: caption + phone link (home Wi-Fi)
                 await interaction.response.defer(ephemeral=True, thinking=True)

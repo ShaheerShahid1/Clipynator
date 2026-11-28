@@ -89,6 +89,11 @@ def db(data):
         # posts made by hand (TikTok share kit): "I posted it" records them so My clips, filters and #uploaded know
         con.execute('create table if not exists manual_posts(id text primary key, clip text, platform text, url text, title text,'
                     ' at real, log_id text)')
+        for col in ('state', 'publish_id'):     # state: 'draft' (sent to the TikTok inbox, not posted yet) or 'posted'
+            try:
+                con.execute(f'alter table manual_posts add column {col} text')
+            except sqlite3.OperationalError:
+                pass
         yield con
         con.commit()
     finally:
@@ -151,12 +156,13 @@ def uploads_by_moment(data):
             {'platform': 'youtube', 'id': r['youtube_id'], 'url': f"https://youtube.com/shorts/{r['youtube_id']}", 'at': r['decided'], 'title': r['title']})
     try:
         with db(data) as con:
-            manual = con.execute('select clip, platform, url, at, title, id from manual_posts').fetchall()
+            manual = con.execute('select clip, platform, url, at, title, id, state from manual_posts').fetchall()
     except sqlite3.Error:
         manual = []
     for r in manual:
         out.setdefault(learn.moment_id(data, r['clip']), []).append(
-            {'platform': r['platform'], 'id': r['id'], 'url': r['url'] or '', 'at': r['at'], 'title': r['title']})
+            {'platform': r['platform'], 'id': r['id'], 'url': r['url'] or '', 'at': r['at'], 'title': r['title'],
+             'state': r['state'] or 'posted'})
     return out
 
 
@@ -185,6 +191,7 @@ def write_tiktok_caption(clip, context):
                       'line: max 100 characters, casual and punchy, makes people watch to the end, at most one emoji, no hashtags.\n'
                       'hashtags: 4 or 5, no # sign: the game, the streamer, what happens, plus one broad tag like fyp or gaming.\n'
                       'If the streamer or game is unknown, leave it out; never write "unknown".\n'
+                      'Keep it clean: no swear words or slurs, even if the streamer says them (TikTok shows those to fewer people).\n'
                       f'Streamer: {streamer or "unknown"}\nGame: {game or "unknown"}\nTitle: {title}\nHook: {hook}\n'
                       f'Said in the clip: {words}')
             ai = llm.parse_json(llm.complete(model, {'model': model, 'prompt': prompt, 'stream': False, 'format': 'json',
@@ -204,16 +211,169 @@ def mark_posted(data, clip_id, platform='tiktok', url=''):
     url = str(url or '').strip()
     if url and not re.match(r'https://(www\.|vm\.|vt\.)?tiktok\.com/', url):
         raise ValueError('Paste the TikTok link (https://www.tiktok.com/...), or leave it empty.')
-    pid = uuid.uuid4().hex[:12]
     with db(data) as con:
-        con.execute('insert into manual_posts(id,clip,platform,url,title,at) values(?,?,?,?,?,?)',
-                    (pid, clip_id, platform, url, str(clip.get('title') or '')[:100], time.time()))
+        draft = con.execute("select id from manual_posts where clip=? and platform=? and state='draft' order by at desc",
+                            (clip_id, platform)).fetchone()
+        if draft:                        # the draft we sent to the TikTok inbox got posted
+            pid = draft['id']
+            con.execute("update manual_posts set state='posted', url=?, at=? where id=?", (url, time.time(), pid))
+        else:
+            pid = uuid.uuid4().hex[:12]
+            con.execute("insert into manual_posts(id,clip,platform,url,title,at,state) values(?,?,?,?,?,?,'posted')",
+                        (pid, clip_id, platform, url, str(clip.get('title') or '')[:100], time.time()))
     try:
         import discord_bot
         discord_bot.announce_manual(data, pid)
     except Exception:      # noqa: BLE001
         pass
     return pid
+
+
+# ---------- TikTok drafts: the clip goes to your TikTok inbox; you tap the notification, paste the caption and post
+TT_PIECE = 10 * 1024 * 1024        # TikTok: pieces of 5-64 MB, the last one may hold the rest (up to 128 MB)
+TT_ERRORS = {
+    'spam_risk_too_many_pending_share': 'TikTok allows 5 drafts waiting at a time per day. Post or delete the ones in your TikTok inbox first.',
+    'scope_not_authorized': 'TikTok did not give the drafts permission. Reconnect TikTok in Settings > Auto-publish.',
+    'access_token_invalid': 'The TikTok login expired. Reconnect TikTok in Settings > Auto-publish.',
+    'rate_limit_exceeded': 'TikTok says too many requests. Wait a minute and try again.',
+    'spam_risk_user_banned_from_posting': 'TikTok is not letting this account post right now.',
+}
+
+
+def tiktok_pieces(size):
+    """(piece size, piece count) under TikTok's rules: small clips go in one piece, bigger ones in 10 MB pieces."""
+    if size < 2 * TT_PIECE:
+        return size, 1
+    return TT_PIECE, size // TT_PIECE
+
+
+def _tiktok_api(path, body):
+    import requests
+    import social
+    try:
+        r = requests.post(social.TT + path, json=body, timeout=(10, 60),
+                          headers={'Authorization': 'Bearer ' + social.token('tiktok'), 'Content-Type': 'application/json; charset=UTF-8'})
+        j = r.json()
+    except (requests.RequestException, ValueError):
+        raise ValueError('TikTok could not be reached. Check the internet connection and try again.') from None
+    err = j.get('error') or {}
+    if err.get('code', 'ok') != 'ok' or not r.ok:
+        code = err.get('code') or f'HTTP {r.status_code}'
+        raise ValueError(TT_ERRORS.get(code, f"TikTok said: {code} {err.get('message', '')}".strip()))
+    return j.get('data') or {}
+
+
+def upload_tiktok_draft(path, progress=None):
+    """Send one video to the connected account's TikTok inbox. Returns TikTok's publish id."""
+    import requests
+    from urllib.parse import urlparse
+    size = path.stat().st_size
+    piece, count = tiktok_pieces(size)
+    init = _tiktok_api('/post/publish/inbox/video/init/', {'source_info': {
+        'source': 'FILE_UPLOAD', 'video_size': size, 'chunk_size': piece, 'total_chunk_count': count}})
+    dest = urlparse(init.get('upload_url') or '')
+    if dest.scheme != 'https' or dest.username or not (dest.hostname or '').endswith('.tiktokapis.com'):
+        raise ValueError('TikTok returned an unexpected upload address.')
+    with path.open('rb') as f:
+        for i in range(count):
+            start = f.tell()
+            body = f.read(size - start if i == count - 1 else piece)       # the last piece takes the rest
+            end = start + len(body) - 1
+            for attempt in range(3):
+                try:
+                    r = requests.put(init['upload_url'], data=body, timeout=(10, 300),
+                                     headers={'Content-Type': 'video/mp4', 'Content-Range': f'bytes {start}-{end}/{size}'})
+                except requests.RequestException:
+                    r = None
+                if r is not None and r.status_code < 500:
+                    break
+                time.sleep(2 * (attempt + 1))
+            if r is None or r.status_code not in (200, 201, 206):
+                raise ValueError(f'TikTok stopped the upload (HTTP {r.status_code if r is not None else "no answer"}). Try again.')
+            if progress:
+                progress((end + 1) / size)
+    return init['publish_id']
+
+
+def send_tiktok_draft(data, clip_id, progress=None):
+    """Upload a saved clip to the TikTok inbox and remember it as a draft (My clips badge). Returns (record id, caption)."""
+    clip, ctx = clip_record(data, clip_id)
+    with db(data) as con:
+        if con.execute("select 1 from manual_posts where clip=? and platform='tiktok' and state='draft' and at>?",
+                       (clip_id, time.time() - 86400)).fetchone():
+            raise ValueError('This clip is already waiting in your TikTok inbox. Open TikTok and tap the notification.')
+    publish_id = upload_tiktok_draft(Path(data) / (clip_id + '.mp4'), progress)
+    pid = uuid.uuid4().hex[:12]
+    with db(data) as con:
+        con.execute("insert into manual_posts(id,clip,platform,url,title,at,state,publish_id) values(?,?,'tiktok','',?,?,'draft',?)",
+                    (pid, clip_id, str(clip.get('title') or '')[:100], time.time(), publish_id))
+    watch_tiktok_draft(data, pid)
+    return pid, write_tiktok_caption(clip, ctx)
+
+
+def watch_tiktok_draft(data, pid, every=60, hours=12):
+    """Ask TikTok now and then whether the draft was posted; when it is, mark it posted (badge, #uploaded line)."""
+    def work():
+        until = time.time() + hours * 3600
+        while time.time() < until:
+            time.sleep(every)
+            with db(data) as con:
+                r = con.execute('select * from manual_posts where id=?', (pid,)).fetchone()
+            if not r or r['state'] != 'draft':
+                return
+            try:
+                s = _tiktok_api('/post/publish/status/fetch/', {'publish_id': r['publish_id']})
+            except ValueError:
+                continue
+            if s.get('status') == 'PUBLISH_COMPLETE':
+                mark_posted(data, r['clip'], 'tiktok', '')
+                return
+            if s.get('status') == 'FAILED':
+                with db(data) as con:
+                    con.execute('delete from manual_posts where id=?', (pid,))
+                return
+    threading.Thread(target=work, daemon=True, name='tiktok-draft').start()
+
+
+def start_tiktok_draft(data, clip_id):
+    """Background job for the Upload dialog (tasks.js tray). JOBS[job] gets 'caption' when done."""
+    clip_record(data, clip_id)
+    jid = uuid.uuid4().hex[:12]
+    JOBS[jid] = {'status': 'running', 'stage': 'Sending to TikTok', 'progress': 0, 'clip': clip_id}
+
+    def work():
+        try:
+            pid, caption = send_tiktok_draft(data, clip_id, lambda p: JOBS[jid].update(progress=round(p, 3)))
+            JOBS[jid].update(status='done', progress=1, stage='In your TikTok inbox: tap the notification on your phone', caption=caption)
+            try:
+                import discord_bot
+                discord_bot.send_caption(data, clip_id, caption)
+            except Exception:      # noqa: BLE001
+                pass
+        except Exception as e:      # noqa: BLE001
+            JOBS[jid].update(status='error', error=str(e)[-300:])
+    threading.Thread(target=work, daemon=True).start()
+    return jid
+
+
+def save_for_upload(data, clip_id, folder=None):
+    """Copy a clip to Downloads/Clipynator under a readable name (for dragging into TikTok on the PC). Returns the path."""
+    import shutil
+    clip, _ = clip_record(data, clip_id)
+    folder = Path(folder or Path.home() / 'Downloads' / 'Clipynator')
+    folder.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r'[^A-Za-z0-9 _-]+', '', str(clip.get('title') or '')).strip()[:60] or 'clip'
+    dest = folder / f'{name} - {clip_id[:6]}.mp4'
+    src = Path(data) / (clip_id + '.mp4')
+    if not dest.is_file() or dest.stat().st_size != src.stat().st_size:
+        shutil.copy2(src, dest)
+    return dest
+
+
+def reveal(path):
+    """Open the folder with the file selected (Windows Explorer), so it can be dragged into the browser."""
+    if os.name == 'nt':
+        subprocess.Popen(['explorer', '/select,', str(path)])
 
 
 def published_today(data):
@@ -503,10 +663,25 @@ def attach(app, data):
                 out['error'] = str(e)
         return out
 
+    def tiktok_state(check):
+        out = {'app_saved': bool(social_accounts.app_credentials('tiktok').get('client_id')), 'connected': False, 'name': None, 'error': ''}
+        try:
+            out['connected'] = bool(social_accounts.vault('tiktok').get('access_token'))
+        except ValueError:
+            pass
+        if check and out['connected']:
+            try:
+                import social
+                user = social.call('GET', social.TT + '/user/info/', 'tiktok', params={'fields': 'display_name'}).json()
+                out['name'] = ((user.get('data') or {}).get('user') or {}).get('display_name')
+            except ValueError as e:
+                out['error'] = str(e)
+        return out
+
     @app.get('/autopost/status')
     def ap_status(request: Request, check: int = 0):
         local(request)
-        return {'settings': settings(data), 'today': published_today(data),
+        return {'tiktok': tiktok_state(check),'settings': settings(data), 'today': published_today(data),
                 'discord': {**{k: discord_bot.status[k] for k in ('state', 'error', 'guild', 'channel')},
                             'token_saved': bool(discord_token()), 'invite_url': discord_bot.invite_url()},
                 'youtube': {**youtube_state(check), 'redirect': 'http://127.0.0.1:' + os.getenv('NEONCLIPPING_PORT', '8770') + '/social-callback'}}
@@ -539,6 +714,25 @@ def attach(app, data):
             raise HTTPException(400, 'Paste the client secret too.')
         social_accounts.app_credentials('youtube', {'client_id': cid, 'client_secret': secret})
         return {'ok': True}
+
+    @app.post('/autopost/tiktok-app')
+    def ap_tiktok_app(request: Request, body: dict):
+        local(request)
+        key, secret = str(body.get('client_key') or '').strip(), str(body.get('client_secret') or '').strip()
+        if not re.fullmatch(r'[A-Za-z0-9]{8,64}', key):
+            raise HTTPException(400, 'Paste the Client key from your TikTok app (developers.tiktok.com > your app > App details).')
+        if not secret:
+            raise HTTPException(400, 'Paste the Client secret too.')
+        social_accounts.app_credentials('tiktok', {'client_id': key, 'client_secret': secret})
+        return {'ok': True}
+
+    @app.post('/autopost/tiktok-draft')
+    def ap_tiktok_draft(request: Request, body: dict):
+        local(request)
+        try:
+            return {'job': start_tiktok_draft(data, str(body.get('clip') or ''))}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     @app.post('/autopost/test')
     def ap_test(request: Request):
@@ -623,7 +817,9 @@ def attach(app, data):
         except ValueError as e:
             raise HTTPException(404, str(e))
         caption = str(body.get('caption') or '').strip() or write_tiktok_caption(clip, ctx)
-        out = {'caption': caption, 'posted': any(u['platform'] == 'tiktok' for u in _uploads_of(clip_id))}
+        mine = [u for u in _uploads_of(clip_id) if u['platform'] == 'tiktok']
+        out = {'caption': caption, 'posted': any(u['state'] == 'posted' for u in mine), 'draft': any(u['state'] == 'draft' for u in mine),
+               'connected': tiktok_state(False)['connected']}
         if body.get('link', True):
             import share
             try:
@@ -631,6 +827,18 @@ def attach(app, data):
             except Exception as e:      # noqa: BLE001 - no network / port taken: the caption still works
                 out['link_error'] = str(e)
         return out
+
+    @app.post('/autopost/tiktok-pc')
+    def ap_tiktok_pc(request: Request, body: dict):
+        """Post from this PC: save the clip to Downloads/Clipynator and show it in Explorer (the page copies the caption
+        and opens TikTok's upload page itself)."""
+        local(request)
+        try:
+            path = save_for_upload(data, str(body.get('clip') or ''))
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        reveal(path)
+        return {'path': str(path)}
 
     @app.post('/autopost/tiktok-posted')
     def ap_tiktok_posted(request: Request, body: dict):
@@ -649,4 +857,10 @@ def attach(app, data):
         local(request)
         return queue(data)
 
-    threading.Timer(3, discord_bot.start, args=(data,)).start()      # bring the bot online shortly after the app starts
+    threading.Timer(3, discord_bot.start, args=(data,)).start()
+    try:          # keep watching TikTok drafts sent in the last 12 hours (the watcher stops when the app closes)
+        with db(data) as con:
+            for r in con.execute("select id from manual_posts where state='draft' and at>?", (time.time() - 12 * 3600,)):
+                watch_tiktok_draft(data, r['id'])
+    except sqlite3.Error:
+        pass      # bring the bot online shortly after the app starts

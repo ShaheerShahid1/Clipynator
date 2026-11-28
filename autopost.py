@@ -190,7 +190,8 @@ def write_tiktok_caption(clip, context):
             prompt = ('Write a TikTok caption for a gaming stream clip. Reply ONLY with JSON: {"line": "...", "hashtags": ["...", ...]}.\n'
                       'line: max 100 characters, casual and punchy, makes people watch to the end, at most one emoji, no hashtags.\n'
                       'hashtags: 4 or 5, no # sign: the game, the streamer, what happens, plus one broad tag like fyp or gaming.\n'
-                      'If the streamer or game is unknown, leave it out; never write "unknown".\n'
+                      'Call the creator by their name (e.g. "Speed"), never "the streamer" or "this guy". '
+                      'If the creator or game is unknown, leave it out; never write "unknown".\n'
                       'Keep it clean: no swear words or slurs, even if the streamer says them (TikTok shows those to fewer people).\n'
                       f'Streamer: {streamer or "unknown"}\nGame: {game or "unknown"}\nTitle: {title}\nHook: {hook}\n'
                       f'Said in the clip: {words}')
@@ -201,7 +202,8 @@ def write_tiktok_caption(clip, context):
         pass
     line = line or hook or title
     tags = _clean_tags(tags + list(clip.get('hashtags') or []) + [game, 'gaming', 'fyp'])[:5]
-    credit = f'🎮 {streamer}' if streamer else ''
+    handle = re.search(r'tiktok\.com/@([\w.]+)', (context.get('links') or {}).get('tiktok', ''))
+    credit = f'🎮 @{handle.group(1)}' if handle else (f'🎮 {streamer}' if streamer else '')
     return '\n'.join(x for x in (line[:150], credit, ' '.join('#' + t.replace(' ', '') for t in tags)) if x)
 
 
@@ -418,9 +420,11 @@ def write_metadata(clip, context):
                   '{"title": "...", "summary": "...", "tags": ["...", ...]}.\n'
                   'title: max 70 characters, punchy and specific to what happens, no false claims, at most one emoji, no hashtags.\n'
                   'summary: 1-2 short sentences saying what happens in the clip, in plain English.\n'
-                  'tags: 10-15 search tags (streamer name, game, what happens, "funny moments", "stream highlights"), no #.\n'
-                  'If the streamer or game is unknown, leave it out; never write "unknown".\n'
-                  f'Streamer: {streamer or "unknown"}\nGame: {game or "unknown"}\nCurrent title: {title}\nHook: {hook}\n'
+                  'tags: 10-15 search tags (the creator\'s name, game, what happens, "funny moments", "stream highlights"), no #.\n'
+                  'Call the creator by their name in the title and summary (e.g. "Speed"), never "the streamer", "this streamer" or "this guy".\n'
+                  'If the creator or game is unknown, leave it out; never write "unknown".\n'
+                  f'Creator: {streamer or "unknown"}' + (f' (also known as {", ".join(context.get("aliases") or [])})' if context.get('aliases') else '') +
+                  f'\nGame: {game or "unknown"}\nCurrent title: {title}\nHook: {hook}\n'
                   f'What is said in the clip: {words}')
         model = smart._model()
         if model:
@@ -429,18 +433,22 @@ def write_metadata(clip, context):
     except Exception:      # noqa: BLE001 - no AI is not a failure: fall back to what the clip already has
         ai = {}
     t = str(ai.get('title') or title).strip().replace('\n', ' ')[:100]
-    tags = _clean_tags(list(ai.get('tags') or []) + list(clip.get('hashtags') or []) + ([streamer] if streamer else []) + ([game] if game else []))
+    tags = _clean_tags(list(ai.get('tags') or []) + list(clip.get('hashtags') or []) + ([streamer] if streamer else [])
+                       + list(context.get('aliases') or [])[:2] + ([game] if game else []))
     lines = [hook] if hook else []
     summary = str(ai.get('summary') or clip.get('description') or '').strip()
     if summary:
         lines.append(summary)
     credit = []
     if streamer:
-        credit.append(f'🎮 Streamer: {streamer}')
+        credit.append(f'🎮 {streamer}')
     if url:
         credit.append(f'📺 Full stream: {url}')
     if credit:
-        lines.append('\n'.join(credit) + '\nAll credit to the streamer. Go support them!')
+        lines.append('\n'.join(credit) + (f'\nAll credit to {streamer}. Go support them!' if streamer else '\nAll credit to the original creator.'))
+    follow = _follow(streamer, context.get('links') or {})
+    if follow:
+        lines.append(follow)
     lines.append(' '.join(_hashtags(tags)))
     return {'title': t, 'description': '\n\n'.join(lines)[:4900], 'tags': tags}
 
@@ -456,7 +464,7 @@ def offer(data, clip, context=None, force=False, meta=None):
             return None
         if not (Path(data) / (clip['file'] + '.mp4')).is_file():
             return None
-        context = context or {}
+        context = with_profile(data, context)
         rid = uuid.uuid4().hex[:12]
         with db(data) as con:
             con.execute('insert into reviews(id,clip,status,title,description,tags,score,streamer,source_url,game,created)'
@@ -498,6 +506,26 @@ def make_preview(data, clip_id):
 
 
 # ---------- publishing
+def with_profile(data, context):
+    """Fill in the creator's profile (Creators page): their name, other names and social links, when the clip is from a saved creator."""
+    ctx = dict(context or {})
+    try:
+        import creators
+        p = creators.profile_for(data, ctx.get('source_url') or '', ctx.get('streamer') or '')
+    except Exception:      # noqa: BLE001
+        p = None
+    if p:
+        ctx.update(streamer=p['name'], links=p['links'], aliases=p['aliases'])
+    return ctx
+
+
+def _follow(name, links):
+    """'Follow <name>' block with one line per social link."""
+    import creators
+    rows = [f'{icon} {label}: {links[k]}' for k, label, icon in creators.LINKS if links.get(k)]
+    return (f'Follow {name}:\n' if name else 'Follow:\n') + '\n'.join(rows) if rows else ''
+
+
 def clip_record(data, clip_id):
     """(clip, context) for offer()/write_metadata() from a saved clip's record. Raises ValueError when the clip is missing."""
     if not re.fullmatch(r'[0-9a-f]{32}', str(clip_id)) or not (Path(data) / (clip_id + '.mp4')).is_file():
@@ -508,8 +536,8 @@ def clip_record(data, clip_id):
         s = {}
     clip = {'file': clip_id, 'title': s.get('title'), 'hook': s.get('hook'), 'viral': s.get('viral_score') or 0,
             'hashtags': s.get('hashtags'), 'description': s.get('description')}
-    return clip, {'streamer': s.get('uploader') or '', 'source_url': s.get('source_url') or '', 'game': s.get('game_name') or '',
-                  'words': s.get('words')}
+    return clip, with_profile(data, {'streamer': s.get('uploader') or '', 'source_url': s.get('source_url') or '',
+                                     'game': s.get('game_name') or '', 'words': s.get('words')})
 
 
 def upload_now(data, clip_id, title, description, tags, privacy, progress=None):

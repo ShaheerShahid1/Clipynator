@@ -99,10 +99,16 @@ def _both(text):
     from translit import roman_text
     return text+' '+roman_text(text)
 
-def _judge(model,text,brief='',game=None):
+def who_rules(who):
+    """Prompt line: call the person on stream by name (Creators page profile, else the channel name)."""
+    if not who:return ''
+    return ('\nCREATOR: the person streaming is '+str(who)[:60]+'. In the title and hook call them by this name (or their well-known short name) '
+            'when the moment is about them, never "the streamer", "this streamer" or "this guy".')
+
+def _judge(model,text,brief='',game=None,who=None):
     focus=('\nTRANSCRIPT FOCUS: '+brief+'\nAlso return focus_match from 0 to 1 for relevance to this focus. Judge what is actually stated, not visual events you cannot see.') if brief else ''
     import games
-    payload=_payload(model,PROMPT.format(t=text[:3500])+games.rules(game)+focus,420)
+    payload=_payload(model,PROMPT.format(t=text[:3500])+games.rules(game)+who_rules(who)+focus,420)
     out=llm.parse_json(llm.complete(model,payload))
     score=float(out.get('score',5));score=max(1,min(10,score)) if np.isfinite(score) else 5
     hook=str(out.get('hook','')).strip()[:80];evidence=str(out.get('evidence','')).strip()
@@ -110,7 +116,7 @@ def _judge(model,text,brief='',game=None):
     normalize=lambda value:' '.join(value.casefold().split())
     supported=bool(evidence) and normalize(evidence) in normalize(_both(clip_text))
     numbers=set(__import__('re').findall(r'\d+(?:[.,]\d+)?',hook))
-    if not supported or not curation.hook_supported(hook,_both(clip_text)) or not numbers.issubset(set(__import__('re').findall(r'\d+(?:[.,]\d+)?',clip_text))):
+    if not supported or not curation.hook_supported(hook,_both(clip_text)+' '+str(who or '')) or not numbers.issubset(set(__import__('re').findall(r'\d+(?:[.,]\d+)?',clip_text))):
         # Use a real line instead of publishing an unsupported generated claim.
         hook=curation.extract_hook(clip_text)
     if curation.filler(clip_text):score=min(score,2)
@@ -219,7 +225,7 @@ def snap(c,words,min_len,max_len,ext=None,source_end=None):
     duration=c['end']-c['start']
     words[:]=[dict(word,end=min(word['end'],duration)) for word in pool if 0<=word['start']<duration and word['end']>word['start']]
 
-def find(src,duration,count,length,report,language=None,data=None,min_len=None,motion=True,words=None,deep=False,weights=None,select=True,profile='balanced',brief='',includes=(),excludes=(),game=None,heat=None,chat=None,whole=False,rerank_on=True,fair=None,quality=None,window=None):
+def find(src,duration,count,length,report,language=None,data=None,min_len=None,motion=True,words=None,deep=False,weights=None,select=True,profile='balanced',brief='',includes=(),excludes=(),game=None,heat=None,chat=None,whole=False,rerank_on=True,fair=None,quality=None,window=None,who=None):
     """Return up to `count` clips, best first. Always returns `count` when the source is long enough."""
     pool=(count*4+2) if deep else (count*2+1 if count<6 else count+4)
     if not words:pool=count+2 if not deep else min(pool,count*2+2)      # no free transcript: every candidate costs a speech-model pass, so read fewer
@@ -289,7 +295,7 @@ def find(src,duration,count,length,report,language=None,data=None,min_len=None,m
                 if deep and words:
                     from captions_yt import window
                     ctx='[before] '+' '.join(w['text'] for w in window(words,max(0,c['start']-15),c['start']))+' [CLIP] '+text+' [after] '+' '.join(w['text'] for w in window(words,c['end'],c['end']+15))
-                judged=_judge(model,ctx,brief,game);s=judged['score'];c.update(highlight_words=judged['highlight_words'],hashtags=judged['hashtags'],description=judged['description'],llm=s,title=judged['title'] or c['title'],hook=judged['hook'],kind=judged['kind'],hook_evidence=judged['evidence'],parts=judged['parts'],focus_match=judged['focus_match'],reason=f'AI {s:g}/10 · {model}');c['features']['llm']=s/10;engine='mixed transcript/activity+'+model
+                judged=_judge(model,ctx,brief,game,who);s=judged['score'];c.update(highlight_words=judged['highlight_words'],hashtags=judged['hashtags'],description=judged['description'],llm=s,title=judged['title'] or c['title'],hook=judged['hook'],kind=judged['kind'],hook_evidence=judged['evidence'],parts=judged['parts'],focus_match=judged['focus_match'],reason=f'AI {s:g}/10 · {model}');c['features']['llm']=s/10;engine='mixed transcript/activity+'+model
         except Exception as e:
             c['reason']+=f' (skipped reading: {str(e)[:60]})'
     clips=[c for c in clips if not c.get('excluded') and (not (includes or excludes) or (c.get('transcript') and curation.passes_filters(c['transcript'],includes,excludes)))]

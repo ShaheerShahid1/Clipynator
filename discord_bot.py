@@ -205,7 +205,7 @@ def _embed(r, note=''):
     e = discord.Embed(title=r['title'][:256], description=desc[:420] + ('…' if len(desc) > 420 else ''), colour=colour)
     e.add_field(name='Score', value=str(r['score']))
     if r['streamer']:
-        e.add_field(name='Streamer', value=r['streamer'][:100])
+        e.add_field(name='Creator', value=r['streamer'][:100])
     tags = ', '.join(r['tags'])
     e.add_field(name=f"Tags ({len(r['tags'])})", value=(tags[:200] + ('…' if len(tags) > 200 else '')) or '—', inline=False)
     stars = autopost.rating(_data, r['clip'])

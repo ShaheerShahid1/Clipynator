@@ -77,12 +77,53 @@ def match(rows, url='', uploader=''):
             return c
         if c['platform'] == 'youtube' and 'youtu' in u and ('/' + ref + '/' in u + '/' or '/' + ref + '?' in u):
             return c
-    who = re.sub(r'[^a-z0-9]', '', (uploader or '').lower())
+    flat = lambda s: re.sub(r'[^a-z0-9]', '', str(s or '').lower())
+    who = flat(uploader)
     if who:
         for c in rows:
-            if who in (re.sub(r'[^a-z0-9]', '', c['name'].lower()), re.sub(r'[^a-z0-9]', '', c['ref'].split('/')[-1].lower())):
+            names = [c['name'], c['ref'].split('/')[-1], c.get('display_name')] + list(c.get('aliases') or [])
+            if who in {flat(n) for n in names if n}:
                 return c
     return None
+
+
+# ---------- creator profiles: the name to use in titles and descriptions, other names they go by, their social links
+LINKS = (('youtube', 'YouTube', '▶'), ('twitch', 'Twitch', '🟣'), ('kick', 'Kick', '🟢'), ('tiktok', 'TikTok', '🎵'),
+         ('instagram', 'Instagram', '📸'), ('x', 'X', '𝕏'), ('discord', 'Discord', '💬'), ('website', 'Website', '🌐'))
+HANDLE_URL = {'tiktok': 'https://www.tiktok.com/@{}', 'instagram': 'https://www.instagram.com/{}', 'x': 'https://x.com/{}',
+              'twitch': 'https://twitch.tv/{}', 'kick': 'https://kick.com/{}', 'youtube': 'https://www.youtube.com/@{}'}
+
+
+def clean_profile(body):
+    """Validated {'display_name','aliases','links'} from the profile form. Raises ValueError with a plain message."""
+    name = ' '.join(str(body.get('display_name') or '').split())[:60]
+    raw = body.get('aliases') or []
+    aliases = [' '.join(a.split())[:40] for a in (re.split(r'[,\n]', raw) if isinstance(raw, str) else raw) if str(a).strip()][:8]
+    links = {}
+    given = body.get('links') or {}
+    for key, label, _ in LINKS:
+        v = str(given.get(key) or '').strip()
+        if not v:
+            continue
+        if re.fullmatch(r'@?[\w.]{2,40}', v) and key in HANDLE_URL:          # a bare @handle
+            v = HANDLE_URL[key].format(v.lstrip('@'))
+        if not re.fullmatch(r'https?://[^\s<>"]{3,300}', v):
+            raise ValueError(f'{label}: paste the full link (https://...) or an @handle.')
+        links[key] = v
+    return {'display_name': name, 'aliases': aliases, 'links': links}
+
+
+def profile(c):
+    """{'name','aliases','links'} for metadata: the display name (else the channel name) and every link, theirs first."""
+    links = {c['platform']: c['url'], **(c.get('links') or {})}
+    order = [k for k, _, _ in LINKS]
+    return {'id': c['id'], 'name': c.get('display_name') or c['name'], 'aliases': list(c.get('aliases') or []),
+            'links': {k: links[k] for k in order if links.get(k)}}
+
+
+def profile_for(data, url='', uploader=''):
+    c = match(read_store(data), url, uploader)
+    return profile(c) if c else None
 
 
 def read_store(data):
@@ -282,6 +323,19 @@ def attach(app, data, live, start_live):
         if not c or not c.get('opts'):
             return {}
         return {'creator': {'id': c['id'], 'name': c['name']}, 'opts': c['opts']}
+
+    @app.post('/creators/{cid}/profile')
+    def creators_profile(cid: str, b: dict):
+        try:
+            p = clean_profile(b)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        with lock:
+            rows = load()
+            c = find(rows, cid)
+            c.update(p)
+            save(rows)
+        return {'ok': True, 'profile': profile(c)}
 
     @app.post('/creators/{cid}/check')
     def creators_check(cid: str):

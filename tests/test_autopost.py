@@ -15,7 +15,9 @@ class Metadata(unittest.TestCase):
             m = autopost.write_metadata(CLIP, CTX)
         self.assertEqual(m['title'], 'Speed gets chased')
         self.assertIn('He did NOT see that coming', m['description'])
-        self.assertIn('🎮 Streamer: IShowSpeed', m['description'])
+        self.assertIn('🎮 IShowSpeed', m['description'])
+        self.assertIn('All credit to IShowSpeed', m['description'])
+        self.assertNotIn('streamer', m['description'].lower())
         self.assertIn('📺 Full stream: https://www.youtube.com/watch?v=x', m['description'])
         self.assertIn('#Shorts', m['description'])
         self.assertIn('ishowspeed', [t.lower() for t in m['tags']])                   # once, whatever its capitals

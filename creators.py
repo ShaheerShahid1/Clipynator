@@ -131,13 +131,71 @@ def profile(c):
 
 
 def creator_of(rows, settings):
-    """The saved creator a clip belongs to: the live session that made it, else its video's channel link / name."""
+    """The saved creator a clip belongs to: the live session that made it, else its video's channel (@handle first: a channel's
+    display name, e.g. "FoltynGaming", can differ from its handle, @FoltynGaming3), else the channel link / name."""
     cid = settings.get('creator')
     if cid:
         for c in rows:
             if c['id'] == cid:
                 return c
-    return match(rows, settings.get('source_url') or '', settings.get('uploader') or '')
+    return (match(rows, settings.get('channel_page') or '', settings.get('channel_handle') or '')
+            or match(rows, settings.get('source_url') or '', settings.get('uploader') or ''))
+
+
+# ---------- old clips: look up which channel each video came from, once (yt-dlp reads the public page; no API quota)
+def _clip_records(data):
+    for f in Path(data).glob('*.json'):
+        if f.name.count('.') > 1:
+            continue
+        try:
+            j = json.loads(f.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(j, dict) and isinstance(j.get('settings'), dict) and (j.get('result') or {}).get('status') == 'done':
+            yield f, j
+
+
+def channel_of(url):
+    """{'channel_handle','channel_page','uploader'} of a video link, or None when it cannot be read."""
+    try:
+        import ytdl
+        with ytdl.YDL({'quiet': True, 'no_warnings': True, 'skip_download': True, 'socket_timeout': 20}) as y:
+            i = y.extract_info(url, download=False, process=False)
+    except Exception:      # noqa: BLE001 - private / deleted / offline
+        return None
+    handle = str(i.get('uploader_id') or '')
+    return {'channel_handle': handle if re.fullmatch(r'@?[\w.\-]{2,60}', handle) else '', 'channel_page': str(i.get('uploader_url') or '')[:200],
+            'uploader': str(i.get('channel') or i.get('uploader') or '')[:100]}
+
+
+def backfill_channels(data, limit=40):
+    """Save the channel of every clip made from a video link that does not have it yet. Returns how many videos were looked up."""
+    todo = {}
+    for f, j in _clip_records(data):
+        s = j['settings']
+        url = str(s.get('source_url') or '')
+        if url.startswith('http') and not s.get('channel_checked'):
+            todo.setdefault(url, []).append(f)
+    looked = 0
+    for url, files in list(todo.items())[:limit]:
+        info = channel_of(url) or {}
+        looked += 1
+        for f in files:
+            try:
+                j = json.loads(f.read_text(encoding='utf-8'))
+                s = j['settings']
+                s['channel_checked'] = time.time()
+                for k in ('channel_handle', 'channel_page'):
+                    if info.get(k):
+                        s[k] = info[k]
+                if info.get('uploader') and not s.get('uploader'):
+                    s['uploader'] = info['uploader']
+                tmp = f.with_suffix('.chan.tmp')
+                tmp.write_text(json.dumps(j, ensure_ascii=False), encoding='utf-8')
+                tmp.replace(f)
+            except (OSError, ValueError, KeyError):
+                continue
+    return looked
 
 
 def clips_of(data, cid):
@@ -200,7 +258,7 @@ def attach(app, data, live, start_live):
         tmp.replace(path)
 
     def clip_counts():
-        counts = {}
+        counts, rows = {}, load()
         for f in Path(data).glob('*.json'):
             if f.name.endswith(('.state.json', '.words.json', '.request.json')):
                 continue
@@ -210,9 +268,11 @@ def attach(app, data, live, start_live):
                 continue
             if not isinstance(j, dict):
                 continue
-            c = (j.get('settings') or {}).get('creator')
-            if c and not j.get('superseded_by') and j.get('result', {}).get('status') == 'done':
-                counts[c] = counts.get(c, 0) + 1
+            if j.get('superseded_by') or j.get('result', {}).get('status') != 'done':
+                continue
+            c = creator_of(rows, j.get('settings') or {})
+            if c:
+                counts[c['id']] = counts.get(c['id'], 0) + 1
         return counts
 
     def session_of(cid):
@@ -344,6 +404,16 @@ def attach(app, data, live, start_live):
 
     threading.Thread(target=watcher, daemon=True, name='creator-watcher').start()
 
+    def backfill_later(delay):
+        def run():
+            time.sleep(delay)
+            try:
+                backfill_channels(data)
+            except Exception:      # noqa: BLE001 - offline: try again next start
+                pass
+        threading.Thread(target=run, daemon=True, name='clip-channels').start()
+    backfill_later(45)
+
     @app.get('/creators')
     def creators_list():
         with lock:
@@ -366,6 +436,7 @@ def attach(app, data, live, start_live):
             rows.append(c)
             save(rows)
         threading.Thread(target=lambda: check(c), daemon=True).start()
+        backfill_later(1)            # link clips you already made of them
         return {'id': c['id']}
 
     def find(rows, cid):

@@ -708,6 +708,8 @@ def start_make(b, previous=None):
           'aspect':b.get('aspect','vertical'),'resolution':b.get('resolution',1080),'fps':b.get('fps',0),'title':c.get('title',''),'viral_score':min(99,c.get('score') or 0),'viral_parts':c.get('parts') or {},'post_caption':post_text(c),'punch_words':c.get('highlight_words') or [],'hashtags':c.get('hashtags') or [],'description':c.get('description',''),'batch_id':job,'source_url':url,'cam':cam_use,'game':game_use,'features':c.get('features'),'weights_used':W,'moment_profile':profile,'focus_brief':focus_brief,'focus_match':c.get('focus_match'),'visual_review':c.get('visual_review')}
     if game_name:body['game_name']=game_name
     if uploader:body['uploader']=uploader      # saved with the clip: auto-publish credits the streamer even for later re-sends
+    if url and not cached and info.get('uploader_id'):      # the channel's @handle: links the clip to a saved creator (Creators page)
+     body['channel_handle']=str(info.get('uploader_id'))[:60];body['channel_page']=str(info.get('uploader_url') or '')[:200];body['channel_checked']=time.time()
     if flags.get('streamer_only'):body['streamer_only']=True       # saved with the clip, so editor re-renders keep it
     full_words=yt_words or checkpoint.get('source_info',{}).get('words') or []
     context_words=[]

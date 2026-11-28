@@ -572,6 +572,15 @@ def _follow(name, links):
     return (f'Follow {name}:\n' if name else 'Follow:\n') + '\n'.join(rows) if rows else ''
 
 
+def _owner(data, s):
+    try:
+        import creators
+        c = creators.creator_of(creators.read_store(data), s)
+        return c['id'] if c else ''
+    except Exception:      # noqa: BLE001
+        return s.get('creator') or ''
+
+
 def clip_record(data, clip_id):
     """(clip, context) for offer()/write_metadata() from a saved clip's record. Raises ValueError when the clip is missing."""
     if not re.fullmatch(r'[0-9a-f]{32}', str(clip_id)) or not (Path(data) / (clip_id + '.mp4')).is_file():
@@ -584,7 +593,7 @@ def clip_record(data, clip_id):
             'hashtags': s.get('hashtags'), 'description': s.get('description')}
     return clip, with_profile(data, {'streamer': s.get('uploader') or '', 'source_url': s.get('source_url') or '',
                                      'game': s.get('game_name') or '', 'words': s.get('words'),
-                                     'creator_id': s.get('creator') or ''})      # live clips: the creator they were recorded from
+                                     'creator_id': _owner(data, s)})      # live clip id, channel @handle, link or name
 
 
 def campaign_for(data, clip_id):

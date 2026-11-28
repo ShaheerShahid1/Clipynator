@@ -114,6 +114,24 @@ class UploadButton(unittest.TestCase):
             with self.assertRaises(ValueError):
                 autopost.upload_now(self.d, self.clip, 'two', '', [], 'public')
 
+    def test_upload_marks_the_discord_review_and_tells_discord(self):
+        with mock.patch.object(autopost.threading, 'Thread'):
+            waiting = autopost.offer(self.d, {'file': self.clip, 'title': 'T', 'viral': 80}, {}, force=True)
+        autopost.update(self.d, waiting, status='pending', message_id='123')
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v5'), mock.patch('discord_bot.announce_upload') as tell:
+            autopost.upload_now(self.d, self.clip, 'Title', '', [], 'public')
+        r = autopost.row(self.d, waiting)
+        self.assertEqual((r['status'], r['youtube_id']), ('published', 'v5'))          # its Publish button gets switched off
+        self.assertEqual(tell.call_args[0][2], [waiting])
+
+    def test_same_clip_is_not_uploaded_twice(self):
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v6') as up, mock.patch('discord_bot.announce_upload'):
+            autopost.upload_now(self.d, self.clip, 'one', '', [], 'public')
+            with self.assertRaises(ValueError) as caught:
+                autopost.upload_now(self.d, self.clip, 'again', '', [], 'public')
+        self.assertIn('already on YouTube', str(caught.exception))
+        self.assertEqual(up.call_count, 1)
+
     def test_unknown_clip_and_empty_title_are_refused(self):
         with self.assertRaises(ValueError):
             autopost.upload_now(self.d, 'b' * 32, 'x', '', [], 'public')

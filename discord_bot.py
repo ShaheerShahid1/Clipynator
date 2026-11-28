@@ -5,6 +5,7 @@ in #clip-review with a small preview video and Publish / Edit / Skip buttons. On
 them. Buttons are matched by their custom id ('clip:pub:<review id>'), so they keep working after Clipynator restarts.
 """
 import asyncio
+import time
 import threading
 from pathlib import Path
 
@@ -64,6 +65,47 @@ def post_review(data, rid):
     """Called from any thread when a review is ready. If the bot is not connected yet it posts it once it is."""
     if _client and _loop and status['state'] == 'ready':
         asyncio.run_coroutine_threadsafe(_post(rid), _loop)
+
+
+def announce_upload(data, rid, others=()):
+    """A clip went up to YouTube (Upload button or Publish): post it in #clip-review and mark any review posts of the same clip
+    as uploaded, with their buttons switched off. Called from any thread; does nothing while the bot is offline (on_ready
+    catches up)."""
+    if _client and _loop and status['state'] == 'ready':
+        asyncio.run_coroutine_threadsafe(_announce(rid, list(others)), _loop)
+
+
+async def _announce(rid, others):
+    r = autopost.row(_data, rid)
+    if not r or not r['youtube_id'] or not _channel_id:
+        return
+    link = f"https://youtube.com/shorts/{r['youtube_id']}"
+    for oid in others:
+        await _mark_uploaded(oid, link)
+    if not r['message_id']:                     # uploaded from Clipynator, not with this channel's Publish button: say so here
+        import discord
+        e = discord.Embed(title=r['title'][:256], url=link, description=link, colour=0x3ddc84)
+        if r['streamer']:
+            e.add_field(name='Streamer', value=r['streamer'][:100])
+        e.set_footer(text='Uploaded from Clipynator')
+        try:
+            msg = await _client.get_channel(_channel_id).send(content='✅ **Uploaded to YouTube**', embed=e)
+            autopost.update(_data, rid, message_id=str(msg.id))
+        except Exception:      # noqa: BLE001
+            pass
+
+
+async def _mark_uploaded(rid, link):
+    """Edit a review post: uploaded, link, buttons off."""
+    r = autopost.row(_data, rid)
+    if not r or not r['message_id'] or not _channel_id:
+        return
+    try:
+        msg = await _client.get_channel(_channel_id).fetch_message(int(r['message_id']))
+        await msg.edit(content=f'✅ Already uploaded: {link}', embed=_embed(r, 'Uploaded to YouTube (from Clipynator). Nothing to do here.'),
+                       view=_buttons(rid, True), attachments=[])
+    except Exception:      # noqa: BLE001 - the post was deleted or is too old: nothing to update
+        pass
 
 
 def _buttons(rid, disabled=False):
@@ -146,8 +188,16 @@ try:
                     return
             _channel_id = channel.id
             status.update(state='ready', guild=guild.name, channel='#' + channel.name, error='')
-            for r in autopost.queue(_data):            # anything that finished while the bot was offline
-                if r['status'] == 'pending' and not r['message_id']:
+            uploaded = autopost.uploads_by_moment(_data)
+            import learn
+            for r in autopost.queue(_data, 1000):      # catch up on what happened while the bot was offline
+                done = uploaded.get(learn.moment_id(_data, r['clip']))
+                if r['status'] == 'pending' and done:                       # uploaded elsewhere: mark its post, don't offer it
+                    autopost.update(_data, r['id'], status='published', youtube_id=done[0]['id'], decided=done[0]['at'])
+                    await _mark_uploaded(r['id'], done[0]['url'])
+                elif r['status'] == 'published' and r['youtube_id'] and not r['message_id'] and (time.time() - (r['decided'] or 0)) < 86400:
+                    await _announce(r['id'], [])                             # uploaded in the last day but never announced
+                elif r['status'] == 'pending' and not r['message_id']:
                     await _post(r['id'])
 
         async def on_guild_join(self, guild):
@@ -177,6 +227,8 @@ try:
                 try:
                     vid = await asyncio.get_running_loop().run_in_executor(None, autopost.publish, _data, rid)
                 except ValueError as e:
+                    if (autopost.row(_data, rid) or {}).get('status') == 'uploading':
+                        autopost.update(_data, rid, status='pending')      # failed before the upload started: back to waiting
                     await interaction.message.edit(embed=_embed(autopost.row(_data, rid), f'❗ Not uploaded: {e}'), view=_buttons(rid))
                     return
                 await interaction.message.edit(content=f'✅ Published: https://youtube.com/shorts/{vid}',

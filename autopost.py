@@ -287,6 +287,10 @@ def publish(data, rid, privacy=None, progress=None):
         if r['status'] == 'published':
             return r['youtube_id']
         cfg = settings(data)
+        import learn
+        done = uploads_by_moment(data).get(learn.moment_id(data, r['clip']))      # this moment is already on YouTube
+        if done:
+            raise ValueError(f"This clip is already on YouTube: {done[0]['url']}")
         if published_today(data) >= cfg['daily_cap']:
             raise ValueError(f"Today's limit of {cfg['daily_cap']} uploads is reached. Publish again tomorrow, or raise the limit in Settings.")
         update(data, rid, status='uploading', error=None)
@@ -296,7 +300,25 @@ def publish(data, rid, privacy=None, progress=None):
         update(data, rid, status='pending', error=str(e)[-300:])
         raise ValueError(str(e)[-300:]) from None
     update(data, rid, status='published', youtube_id=vid, decided=time.time(), error=None)
+    sync_uploaded(data, rid)
     return vid
+
+
+def sync_uploaded(data, rid):
+    """After an upload: every other review of the same moment (e.g. a Discord post waiting for Publish) is marked uploaded too,
+    and Discord is told, so nobody publishes the clip twice. Never raises."""
+    try:
+        import learn
+        r = row(data, rid)
+        moment = learn.moment_id(data, r['clip'])
+        others = [x['id'] for x in queue(data, 1000) if x['id'] != rid and x['status'] in ('pending', 'writing', 'failed')
+                  and learn.moment_id(data, x['clip']) == moment]
+        for oid in others:
+            update(data, oid, status='published', youtube_id=r['youtube_id'], decided=time.time(), error=None)
+        import discord_bot
+        discord_bot.announce_upload(data, rid, others)
+    except Exception:      # noqa: BLE001 - Discord being offline must never fail an upload
+        pass
 
 
 def skip(data, rid):

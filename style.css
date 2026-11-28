@@ -12,7 +12,7 @@
 .preset-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}.preset-row b{margin-right:4px}
 .chip{background:#1d1f24;border:1px solid var(--line);color:var(--white);border-radius:999px;padding:7px 14px;cursor:pointer}.chip.on{background:var(--pink);border-color:var(--pink);color:#0c0d0f}
 
-/* ---- NeonClipping hero: Vice-City sunset ---- */
+/* ---- hero: Vice-City sunset ---- */
 main>header{position:relative;overflow:hidden;border-radius:22px;padding:34px 34px 120px;margin-bottom:22px;
  background:radial-gradient(circle at 78% 112%,#ffd45a 0 11%,#ff8a3d 11% 20%,transparent 20.5%),
  linear-gradient(180deg,#1a1d22 0%,#742209 38%,#c43a10 72%,#ff6a4d 100%);border:1px solid #982d0c;box-shadow:0 0 60px #ff754b22}

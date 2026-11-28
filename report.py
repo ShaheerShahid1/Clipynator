@@ -13,7 +13,7 @@ import json, os, platform, re, subprocess, sys, time, urllib.parse, urllib.reque
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('NEONCLIPPING_DATA_DIR', str(ROOT / 'data')))
-REPO = 'iamajmeena/neonclipping'
+REPO = 'ShaheerShahid1/Clipynator'
 DEFAULT_REPORT_URL = ''            # set after deploying tools/report-worker (or use NEONCLIPPING_REPORT_URL / data/report.json)
 LOG_MAX = 200_000                  # bytes; the log is trimmed to its newest half when it grows past this
 SEND_MAX = 24_000                  # characters sent in a direct report

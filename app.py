@@ -81,7 +81,7 @@ def cover_image(id:str):
  return FileResponse(path,media_type='image/jpeg')
 @app.get('/assets/{name}')
 def assets(name:str):
- if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio.js','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','theme.css','upload.js'):raise HTTPException(404)
+ if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio.js','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','theme.css','upload.js','library-filters.js','tasks.js'):raise HTTPException(404)
  return FileResponse(ROOT/name)
 @app.post('/captions/preview')
 def caption_preview(b:dict):
@@ -105,13 +105,16 @@ def text_file(id:str,kind:str):
  if not id.isalnum() or kind not in ('srt','ass','vtt'):raise HTTPException(404)
  p=DATA/(id+'.'+kind)
  if not p.exists():raise HTTPException(404)
- return FileResponse(p,filename='neonclipping-'+id+'.'+kind)
+ return FileResponse(p,filename='clipynator-'+id+'.'+kind)
 @app.get('/library')
 def library():
  records=[]
  groups=app.reedit_groups()
  from reedit import orphaned_copies
+ import learn,autopost
  hidden=orphaned_copies(DATA)      # the extra copy two Applies on the same clip left behind
+ rated=learn.current(DATA)         # {moment: stars}: re-edited versions share the moment's rating
+ uploaded=autopost.uploads_by_moment(DATA)
  for f in DATA.glob('*.json'):
   if f.name.endswith(('.state.json','.request.json','.words.json')) or f.stem in hidden:continue
   try:
@@ -123,7 +126,7 @@ def library():
       import learn;wt_=st_.get('weights_used') if isinstance(st_.get('weights_used'),dict) else learn.DEFAULT
       sc_=min(99,round(100*learn.score(st_['features'],{k:float(wt_.get(k,learn.DEFAULT[k])) for k in learn.FEATURES})))
      except Exception:sc_=None
-    records.append({'score':sc_,'score_parts':st_.get('viral_parts') or {},'id':f.stem,'title':j.get('settings',{}).get('title') or 'Clipynator clip','created':f.stat().st_mtime,'meta':result.get('meta',{}),'settings':j.get('settings',{}),'srt':bool(result.get('srt')) and (DATA/(f.stem+'.srt')).exists(),**app.reedit_metadata(f.stem,j,groups)})
+    records.append({'score':sc_,'score_parts':st_.get('viral_parts') or {},'id':f.stem,'title':j.get('settings',{}).get('title') or 'Clipynator clip','created':f.stat().st_mtime,'meta':result.get('meta',{}),'settings':j.get('settings',{}),'srt':bool(result.get('srt')) and (DATA/(f.stem+'.srt')).exists(),**app.reedit_metadata(f.stem,j,groups),'moment':(mid:=learn.moment_id(DATA,f.stem)),'rating':rated.get(mid),'uploads':uploaded.get(mid,[])})
   except (ValueError,OSError):pass
  return sorted(records,key=lambda j:j['created'],reverse=True)
 
@@ -900,12 +903,11 @@ def feedback(b:dict):
  file=str(b.get('file',''))
  try:rating=int(b.get('rating',0))
  except (TypeError,ValueError):rating=0
- if not file.isalnum() or not 1<=rating<=5:raise HTTPException(400,'Choose 1 to 5 stars for a finished clip.')
+ if not file.isalnum() or not 0<=rating<=5:raise HTTPException(400,'Choose 1 to 5 stars for a finished clip.')      # 0 clears the rating
  f=DATA/(file+'.json')
  if not f.exists():raise HTTPException(404,'Clip not found.')
  m=json.loads(f.read_text(encoding='utf-8')).get('settings',{})
- if not m.get('features'):raise HTTPException(400,'This clip has no scoring data (made before ratings existed).')
- try:return learn.record(DATA,file,rating,m['features'],{'layout':m.get('layout'),'style':m.get('caption_style')})
+ try:return {**learn.record(DATA,file,rating,m.get('features'),{'layout':m.get('layout'),'style':m.get('caption_style')}),'rating':rating}
  except ValueError as error:raise HTTPException(400,str(error))
 
 @app.get('/feedback/summary')
@@ -972,7 +974,7 @@ def report_info(note:str=''):
 @app.get('/report/download')
 def report_download(note:str=''):
  from fastapi.responses import PlainTextResponse
- return PlainTextResponse(report.diagnostics(note,errors=40),headers={'Content-Disposition':'attachment; filename="neonclipping-diagnostics.txt"'})
+ return PlainTextResponse(report.diagnostics(note,errors=40),headers={'Content-Disposition':'attachment; filename="clipynator-diagnostics.txt"'})
 @app.post('/report/send')
 def report_send(b:dict):
  if b.get('consent') is not True:raise HTTPException(400,'Tick the box to allow sending first.')
@@ -989,7 +991,7 @@ def readiness_fix(body:dict):
  if compat.ffmpeg_ready():return {'ok':True,'detail':'FFmpeg is already available.'}
  try:ok=bool(compat.ensure_ffmpeg())
  except Exception as e:raise HTTPException(502,'Could not download FFmpeg (no internet?): '+str(e)[-150:])
- return {'ok':ok,'detail':'FFmpeg installed.' if ok else 'FFmpeg could not be installed. Run NeonClipping-Setup.bat again.'}
+ return {'ok':ok,'detail':'FFmpeg installed.' if ok else 'FFmpeg could not be installed. Install it with: winget install Gyan.FFmpeg'}
 
 @app.get('/readiness')
 def readiness():
@@ -997,7 +999,7 @@ def readiness():
  import compat,ytdl,encoders,smart
  items=[]
  def add(key,label,ok,detail,fix=''):items.append({'key':key,'label':label,'ok':bool(ok),'detail':detail,'fix':fix})
- add('ffmpeg','FFmpeg',compat.ffmpeg_ready(),'found' if compat.ffmpeg_ready() else 'not found','Run NeonClipping-Setup.bat again, or install it with: winget install Gyan.FFmpeg')
+ add('ffmpeg','FFmpeg',compat.ffmpeg_ready(),'found' if compat.ffmpeg_ready() else 'not found','Install it with: winget install Gyan.FFmpeg')
  try:enc=encoders.describe()
  except Exception:enc='libx264'
  add('encoder','Encoder',True,{'h264_nvenc':'NVIDIA GPU','h264_amf':'AMD GPU','h264_qsv':'Intel GPU','h264_videotoolbox':'Apple GPU'}.get(enc,'CPU'))

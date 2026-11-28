@@ -95,7 +95,7 @@ function addClip(c){
   const v=document.createElement('video');v.src='/media/'+c.file;v.controls=true;v.playsInline=true;v.preload='metadata';
   const t=document.createElement('b');t.textContent=(c.title||'Clip')+(c.viral!=null?' · 🔥 '+c.viral:'');
   const w=document.createElement('div');w.className='muted';w.textContent=c.why||'';
-  const a=document.createElement('a');a.href='/media/'+c.file;a.download='neonclipping-'+c.file+'.mp4';a.textContent='↓ Save';
+  const a=document.createElement('a');a.href='/media/'+c.file;a.download='clipynator-'+c.file+'.mp4';a.textContent='↓ Save';
   d.append(v,t,w,a);
   if(navigator.share){const sb=document.createElement('a');sb.href='#';sb.textContent='Share';sb.style.background='#2b2140';sb.style.color='#fff';sb.onclick=async e=>{e.preventDefault();try{const blob=await (await fetch('/media/'+c.file)).blob();await navigator.share({files:[new File([blob],'clip.mp4',{type:'video/mp4'})],title:c.title||'Clip'});}catch(x){}};d.append(sb);}
   $('clips').prepend(d);$('count').textContent=shown.size+' this session';

@@ -85,3 +85,5 @@ __pycache__/
 !theme.css
 !tools/retheme.py
 !upload.js
+!library-filters.js
+!tasks.js

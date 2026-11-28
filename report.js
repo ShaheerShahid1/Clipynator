@@ -67,7 +67,7 @@
       const r = await fetch('/report/info?note=' + encodeURIComponent(note.value));
       const j = await r.json();
       diag.value = j.diagnostics; issueA.href = j.issue_url;
-      dlA.href = '/report/download?note=' + encodeURIComponent(note.value); dlA.download = 'neonclipping-diagnostics.txt';
+      dlA.href = '/report/download?note=' + encodeURIComponent(note.value); dlA.download = 'clipynator-diagnostics.txt';
       canSend = !!j.can_send;
       if (!canSend) msg.textContent = 'Direct sending is not set up in this version. Use option 1 or 2. / इस वर्शन में सीधा भेजना चालू नहीं है, विकल्प 1 या 2 चुनें।';
       sendBtn.disabled = !(consent.checked && canSend);

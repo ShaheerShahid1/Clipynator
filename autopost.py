@@ -112,6 +112,22 @@ def queue(data, limit=50):
         return [_plain(r) for r in con.execute('select * from reviews order by created desc limit ?', (limit,))]
 
 
+def uploads_by_moment(data):
+    """{moment id: [{'platform','id','url','at','title'}]} for My clips' "Uploaded to" badges. Keyed by moment (learn.moment_id)
+    so a clip that was uploaded and then re-edited still shows where it went."""
+    import learn
+    out = {}
+    try:
+        with db(data) as con:
+            rows = con.execute("select clip, youtube_id, decided, title from reviews where status='published' and youtube_id is not null").fetchall()
+    except sqlite3.Error:
+        return out
+    for r in rows:
+        out.setdefault(learn.moment_id(data, r['clip']), []).append(
+            {'platform': 'youtube', 'id': r['youtube_id'], 'url': f"https://youtube.com/shorts/{r['youtube_id']}", 'at': r['decided'], 'title': r['title']})
+    return out
+
+
 def published_today(data):
     start = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
     with db(data) as con:
@@ -248,7 +264,7 @@ def clip_record(data, clip_id):
                   'words': s.get('words')}
 
 
-def upload_now(data, clip_id, title, description, tags, privacy):
+def upload_now(data, clip_id, title, description, tags, privacy, progress=None):
     """The Upload button: straight to YouTube with the text from the dialog (still counted against the daily limit)."""
     clip, ctx = clip_record(data, clip_id)
     if not str(title).strip():
@@ -259,10 +275,10 @@ def upload_now(data, clip_id, title, description, tags, privacy):
                     ' values(?,?,?,?,?,?,?,?,?,?,?)',
                     (rid, clip_id, 'pending', str(title).strip()[:100], str(description)[:5000], json.dumps(_clean_tags(tags), ensure_ascii=False),
                      int(clip['viral'] or 0), ctx['streamer'], ctx['source_url'], ctx['game'], time.time()))
-    return publish(data, rid, privacy)
+    return publish(data, rid, privacy, progress)
 
 
-def publish(data, rid, privacy=None):
+def publish(data, rid, privacy=None, progress=None):
     """Upload the reviewed clip to YouTube. Returns the video id. Raises ValueError with a plain message on failure."""
     with _lock:
         r = row(data, rid)
@@ -275,7 +291,7 @@ def publish(data, rid, privacy=None):
             raise ValueError(f"Today's limit of {cfg['daily_cap']} uploads is reached. Publish again tomorrow, or raise the limit in Settings.")
         update(data, rid, status='uploading', error=None)
     try:
-        vid = upload_youtube(Path(data) / (r['clip'] + '.mp4'), r['title'], r['description'], r['tags'], privacy or cfg['privacy'])
+        vid = upload_youtube(Path(data) / (r['clip'] + '.mp4'), r['title'], r['description'], r['tags'], privacy or cfg['privacy'], progress)
     except Exception as e:      # noqa: BLE001
         update(data, rid, status='pending', error=str(e)[-300:])
         raise ValueError(str(e)[-300:]) from None
@@ -287,7 +303,33 @@ def skip(data, rid):
     update(data, rid, status='skipped', decided=time.time())
 
 
-def upload_youtube(path, title, description, tags, privacy):
+# Background uploads for the Upload dialog, so the app is never locked while a clip goes up: {job id: status}.
+JOBS = {}
+CHUNK = 8 * 1024 * 1024            # resumable upload in 8 MB pieces (a multiple of 256 KB): real progress, and a dropped
+                                   # connection loses one piece instead of the whole clip
+
+
+def start_upload(data, clip_id, title, description, tags, privacy):
+    """Start an Upload-dialog upload in the background; poll JOBS[job] (GET /autopost/job/<id>)."""
+    clip_record(data, clip_id)                           # fail fast on a missing clip
+    cfg = settings(data)
+    if published_today(data) >= cfg['daily_cap']:
+        raise ValueError(f"Today's limit of {cfg['daily_cap']} uploads is reached. Upload again tomorrow, or raise the limit in Settings.")
+    jid = uuid.uuid4().hex[:12]
+    JOBS[jid] = {'status': 'running', 'stage': 'Starting upload', 'progress': 0, 'title': str(title)[:100], 'clip': clip_id}
+
+    def work():
+        try:
+            vid = upload_now(data, clip_id, title, description, tags, privacy,
+                             lambda p: JOBS[jid].update(stage='Uploading to YouTube', progress=round(p, 3)))
+            JOBS[jid].update(status='done', stage='Uploaded', progress=1, youtube_id=vid, url=f'https://youtube.com/shorts/{vid}')
+        except Exception as e:      # noqa: BLE001
+            JOBS[jid].update(status='error', error=str(e)[-300:])
+    threading.Thread(target=work, daemon=True).start()
+    return jid
+
+
+def upload_youtube(path, title, description, tags, privacy, progress=None):
     """Resumable upload with the full Shorts metadata: title, description, tags, Gaming category, not made for kids."""
     import social
     size = path.stat().st_size
@@ -297,8 +339,33 @@ def upload_youtube(path, title, description, tags, privacy):
                            params={'uploadType': 'resumable', 'part': 'snippet,status'},
                            headers={'X-Upload-Content-Length': str(size), 'X-Upload-Content-Type': 'video/mp4'}, json=meta)
     dest = social.upload_url(response.headers['Location'], {'www.googleapis.com', 'youtube.googleapis.com'})
+    import requests
+    pos = 0
     with path.open('rb') as f:
-        return social.call('PUT', dest, 'youtube', data=f, headers={'Content-Type': 'video/mp4'}).json()['id']
+        while True:
+            piece = f.read(CHUNK)
+            end = pos + len(piece) - 1
+            headers = {'Authorization': 'Bearer ' + social.token('youtube'), 'Content-Type': 'video/mp4',
+                       'Content-Range': f'bytes {pos}-{end}/{size}' if piece else f'bytes */{size}'}
+            try:
+                r = requests.put(dest, data=piece, headers=headers, timeout=(10, 300), allow_redirects=False)
+            except requests.RequestException:
+                raise ValueError('The connection to YouTube dropped during the upload. Try again.') from None
+            if r.status_code in (200, 201):
+                if progress:
+                    progress(1.0)
+                return r.json()['id']
+            if r.status_code != 308:                        # 308 = "resume incomplete": send the next piece
+                try:
+                    reason = str(r.json().get('error', {}).get('message', ''))[:200]
+                except ValueError:
+                    reason = ''
+                raise ValueError(f'YouTube refused the upload (HTTP {r.status_code})' + (f': {reason}' if reason else '') + '.')
+            got = r.headers.get('Range', '')                # bytes=0-N: what YouTube actually has
+            pos = int(got.rsplit('-', 1)[1]) + 1 if got else end + 1
+            f.seek(pos)
+            if progress:
+                progress(pos / size)
 
 
 # ---------- settings screen API (this PC only, like the /social routes)
@@ -406,11 +473,19 @@ def attach(app, data):
         if privacy not in ('public', 'unlisted', 'private'):
             raise HTTPException(400, 'Choose public, unlisted or private.')
         m = _meta(body)
-        try:
-            vid = upload_now(data, str(body.get('clip') or ''), m['title'], m['description'], m['tags'], privacy)
+        if not m['title']:
+            raise HTTPException(400, 'Give the video a title.')
+        try:      # runs in the background: the app stays usable, the progress tray (tasks.js) follows it
+            return {'job': start_upload(data, str(body.get('clip') or ''), m['title'], m['description'], m['tags'], privacy)}
         except ValueError as e:
             raise HTTPException(400, str(e))
-        return {'youtube_id': vid, 'url': f'https://youtube.com/shorts/{vid}'}
+
+    @app.get('/autopost/job/{jid}')
+    def ap_job(request: Request, jid: str):
+        local(request)
+        if jid not in JOBS:
+            raise HTTPException(404, 'Unknown upload.')
+        return JOBS[jid]
 
     @app.post('/autopost/review')
     def ap_review(request: Request, body: dict):

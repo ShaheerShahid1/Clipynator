@@ -53,6 +53,7 @@
   };
 
   // ---------- state: everything editable lives in `st`, so undo/redo is a snapshot
+  const busy = new Set();      // clips with an Apply still running in the background
   let pendingOpen = null, exporting = false, sortBest = false, clips = [], file = '', info = null, st = null, original = null, undo = [], redo = [], tab = 'captions';
   let vt = 0, playing = false, curPiece = 0, token = 0, sel = 0;
   let captionProfiles = {}, profilesReady = false;
@@ -577,8 +578,9 @@
   function updateButtons() {
     $('ed-undo').disabled = !undo.length; $('ed-redo').disabled = !redo.length;
     // while an Apply runs the button stays locked: clicking it again used to start a second job and duplicate every clip
-    $('ed-reset').disabled = !dirty() || exporting; $('ed-export').disabled = !dirty() || exporting;
-    $('ed-export').textContent = exporting ? 'Applying…' : dirty() ? 'Export changes' : 'No changes yet';
+    const locked = exporting || busy.has(file);
+    $('ed-reset').disabled = !dirty() || locked; $('ed-export').disabled = !dirty() || locked;
+    $('ed-export').textContent = locked ? 'Updating this clip…' : dirty() ? 'Export changes' : 'No changes yet';
     const tracks = $('ed-export-tracks');
     tracks.hidden = !info || ['blur', 'fill', 'game'].includes(info.settings?.layout || 'blur');
     $('ed-reaction-gif').disabled = !file;
@@ -619,25 +621,25 @@
       body.words = rel(st.pieces).map(w => ({ start: Number(w.start.toFixed(3)), end: Number(w.end.toFixed(3)), text: w.text }));
       if (cut) body.segments = st.pieces;
     }
+    // The job runs in the background (tasks.js tray); the editor stays free for other clips. Only this clip stays locked until
+    // its new version is ready, and the server refuses a second Apply on clips that are still being updated.
+    const anchor = file, label = (info && info.settings && info.settings.title) || 'clip';
     exporting = true; updateButtons();
     try {
       const { job, clips: n } = await req('/clips/reedit', body);
-      const started = Date.now();
-      note('Starting… ' + n + ' clip(s) to update.');
-      for (;;) {
-        await new Promise(r => setTimeout(r, 1000));
-        const r = await req('/status/' + job);
-        if (r.status === 'error') throw new Error(r.error || 'Export failed');
-        if (r.status === 'done') {
-          try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
-          const first = (r.clips || []).find(c => c.previous === file) || (r.clips || [])[0];
-          const done = '✓ Done: ' + n + ' clip(s) updated in ' + Math.round((Date.now() - started) / 1000) + ' s. The new version replaced the old one.';
-          if (typeof refreshLibrary === 'function') refreshLibrary().catch(() => {});
-          exporting = false; original = null; await openClip(first ? first.file || first.id || file : file); note(done); return;
-        }
-        // the server's own progress: "Updating clip 2 of 4: <title>", plus a percentage and the time so far
-        note('⏳ ' + (r.stage || 'Working') + ' · ' + Math.round(100 * (r.progress || 0)) + '% · ' + Math.round((Date.now() - started) / 1000) + ' s');
-      }
+      try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
+      original = snap();                                    // what was sent is now "saved": no leftover unsaved-changes state
+      busy.add(anchor);
+      window.trackTask({ url: '/status/' + job, label: 'Applying edits · ' + (n > 1 ? n + ' clips' : label), files: [anchor], onDone: async r => {
+        busy.delete(anchor);
+        if (typeof refreshLibrary === 'function') refreshLibrary().catch(() => {});
+        loadList().catch(() => {});
+        if (r.status !== 'done') { if (file === anchor) { note('✗ ' + (r.error || 'Export failed')); updateButtons(); } return; }
+        const first = (r.clips || []).find(c => c.previous === anchor) || (r.clips || [])[0];
+        if (file === anchor && !dirty()) { await openClip(first ? first.file || first.id || anchor : anchor); note('✓ Updated: the new version replaced the old one.'); }
+        else updateButtons();
+      } });
+      note('Applying in the background (' + n + ' clip' + (n > 1 ? 's' : '') + '). You can keep working; progress is in the corner.');
     } catch (e) { note('✗ ' + e.message); }
     finally { exporting = false; updateButtons(); }
   }

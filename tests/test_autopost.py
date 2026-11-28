@@ -80,7 +80,7 @@ class Queue(unittest.TestCase):
         with mock.patch.object(autopost, 'upload_youtube', return_value='vid123') as up:
             self.assertEqual(autopost.publish(self.d, rid), 'vid123')
         args = up.call_args[0]
-        self.assertEqual(args[1:], ('Edited title', 'Edited', ['a', 'b'], 'public'))
+        self.assertEqual(args[1:5], ('Edited title', 'Edited', ['a', 'b'], 'public'))
         self.assertEqual(autopost.row(self.d, rid)['status'], 'published')
 
     def test_failed_upload_goes_back_to_pending_with_the_reason(self):
@@ -103,7 +103,7 @@ class UploadButton(unittest.TestCase):
     def test_uploads_the_dialog_text_with_the_chosen_visibility(self):
         with mock.patch.object(autopost, 'upload_youtube', return_value='v42') as up:
             self.assertEqual(autopost.upload_now(self.d, self.clip, 'My title', 'Desc', 'a, b, unknown x', 'unlisted'), 'v42')
-        self.assertEqual(up.call_args[0][1:], ('My title', 'Desc', ['a', 'b'], 'unlisted'))
+        self.assertEqual(up.call_args[0][1:5], ('My title', 'Desc', ['a', 'b'], 'unlisted'))
         r = autopost.queue(self.d)[0]
         self.assertEqual((r['status'], r['streamer']), ('published', 'IShowSpeed'))
 
@@ -122,23 +122,50 @@ class UploadButton(unittest.TestCase):
 
 
 class Upload(unittest.TestCase):
-    def test_sends_shorts_metadata(self):
-        sent = {}
-        class R:
+    def test_sends_shorts_metadata_in_pieces_with_progress(self):
+        sent, puts, seen = {}, [], []
+        class Init:
             headers = {'Location': 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=1'}
+        class Put:
+            def __init__(self, code, rng=''): self.status_code, self.headers = code, ({'Range': rng} if rng else {})
             def json(self): return {'id': 'vid9'}
-        def call(method, url, platform=None, **kw):
-            sent.setdefault(method, kw)
-            return R()
+        def put(url, data=None, headers=None, **kw):
+            puts.append(headers['Content-Range'])
+            return Put(308, 'bytes=0-3') if len(puts) == 1 else Put(200)
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / 'c.mp4'; p.write_bytes(b'x' * 10)
-            with mock.patch('social.call', side_effect=call):
-                self.assertEqual(autopost.upload_youtube(p, 'T', 'D', ['a'], 'public'), 'vid9')
+            with mock.patch('social.call', side_effect=lambda m, u, pl=None, **kw: sent.setdefault(m, kw) and Init()),                     mock.patch('social.token', return_value='tok'), mock.patch('requests.put', side_effect=put),                     mock.patch.object(autopost, 'CHUNK', 4):
+                self.assertEqual(autopost.upload_youtube(p, 'T', 'D', ['a'], 'public', seen.append), 'vid9')
         meta = sent['POST']['json']
-        self.assertEqual(meta['snippet']['categoryId'], '20')
-        self.assertEqual(meta['snippet']['tags'], ['a'])
+        self.assertEqual((meta['snippet']['categoryId'], meta['snippet']['tags'], meta['status']['privacyStatus']), ('20', ['a'], 'public'))
         self.assertFalse(meta['status']['selfDeclaredMadeForKids'])
-        self.assertEqual(meta['status']['privacyStatus'], 'public')
+        self.assertEqual(puts, ['bytes 0-3/10', 'bytes 4-7/10'])        # resumed where YouTube said it was
+        self.assertEqual(seen[-1], 1.0)
+
+    def test_background_upload_reports_done_with_the_link(self):
+        d = tempfile.mkdtemp(); clip = 'c' * 32
+        (Path(d) / (clip + '.mp4')).write_bytes(b'0' * 10)
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v7'):
+            jid = autopost.start_upload(d, clip, 'Title', 'Desc', [], 'public')
+            for _ in range(100):
+                if autopost.JOBS[jid]['status'] != 'running': break
+                time.sleep(.02)
+        self.assertEqual((autopost.JOBS[jid]['status'], autopost.JOBS[jid]['url']), ('done', 'https://youtube.com/shorts/v7'))
+        self.assertEqual(autopost.uploads_by_moment(d)[clip][0]['id'], 'v7')     # My clips badge
+
+
+class Ratings(unittest.TestCase):
+    def test_change_clear_and_rate_clips_without_scoring_data(self):
+        import learn
+        d = tempfile.mkdtemp()
+        learn.record(d, 'a1', 3, {'words': .5})
+        learn.record(d, 'a1', 5, {'words': .5})
+        self.assertEqual(learn.current(d)['a1'], 5)                   # the newest rating wins
+        learn.record(d, 'a1', 0, {'words': .5})
+        self.assertNotIn('a1', learn.current(d))                       # cleared
+        self.assertEqual([r for r in learn.ratings(d) if r['file'] == 'a1'], [])   # and no longer trains
+        learn.record(d, 'b1', 4, None)                                 # no scoring data: still rated
+        self.assertEqual(learn.current(d)['b1'], 4)
 
 
 if __name__ == '__main__':

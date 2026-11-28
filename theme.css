@@ -98,3 +98,27 @@ html body .up-field textarea{resize:vertical}
 html body .upload-btn{background:var(--accent-soft)!important;color:var(--accent-2)!important;border:1px solid rgba(255,91,46,.35)!important;border-radius:var(--radius-sm)!important;font-weight:600!important;cursor:pointer}
 html body .upload-btn:hover{background:var(--accent)!important;color:#fff!important}
 html body #ed-upload{margin-left:auto;padding:8px 16px}
+
+/* ---- My clips: filters, upload badges, stars (library-filters.js, app.js) */
+html body .lib-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;margin:0 0 16px}
+html body .lib-filters .lf-search{flex:1 1 220px;min-width:180px;padding:9px 12px}
+html body .lf-item{display:flex;flex-direction:column;gap:4px;font:600 11px var(--font);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+html body .lf-item select{padding:7px 10px;font:500 13px var(--font);text-transform:none;letter-spacing:0}
+html body #lf-count{margin-left:auto;align-self:center}
+html body .up-badges{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
+html body .up-badge{display:inline-flex;align-items:center;gap:4px;background:rgba(255,0,51,.14);color:#ff4d6d!important;border:1px solid rgba(255,0,51,.35);border-radius:999px;padding:2px 10px;font:700 11.5px var(--font);text-decoration:none!important}
+html body .up-badge:hover{background:rgba(255,0,51,.25)}
+html body .stars button{background:none!important;border:0!important;color:var(--line-2)!important;font-size:20px!important;padding:0 2px!important;cursor:pointer}
+html body .stars button.on{color:#ffc53d!important}
+html body .stars button:hover{transform:scale(1.15)}
+
+/* ---- background tasks tray (tasks.js) */
+html body .task-tray{position:fixed;right:16px;bottom:16px;z-index:90;display:flex;flex-direction:column;gap:8px;width:min(340px,calc(100vw - 32px))}
+html body .task{background:var(--panel);border:1px solid var(--line-2);border-radius:12px;padding:10px 12px;box-shadow:0 10px 30px rgba(0,0,0,.45);font:500 13px var(--font);color:var(--white)}
+html body .task.done{border-color:rgba(61,220,132,.45)}
+html body .task.error{border-color:rgba(255,91,46,.6)}
+html body .task-head{display:flex;align-items:center;gap:8px;justify-content:space-between}
+html body .task small{display:block;color:var(--muted);margin-top:3px;word-break:break-all}
+html body .task small a{color:var(--cyan)}
+html body .task-bar{display:block;height:4px;background:var(--line);border-radius:4px;margin-top:7px;overflow:hidden}
+html body .task-bar i{display:block;height:100%;background:var(--accent);transition:width .4s}

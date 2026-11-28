@@ -85,11 +85,11 @@
     if (!body.title.trim()) { note.textContent = 'Give it a title first.'; return; }
     d.dataset.busy = '1'; ready();
     try {
-      if (a === 'upload') {
-        note.textContent = 'Uploading to YouTube… (about a minute for an 80 MB clip; keep this open)';
-        const r = await api('/autopost/upload', body);
-        note.innerHTML = '✅ Uploaded: <a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.url) + '</a>';
-        status();
+      if (a === 'upload') {      // runs in the background (tasks.js tray): close this and keep working
+        const { job } = await api('/autopost/upload', body);
+        window.trackTask({ url: '/autopost/job/' + job, label: 'Uploading · ' + body.title.slice(0, 40), files: [body.clip],
+          onDone: () => { if (typeof refreshLibrary === 'function') refreshLibrary().catch(() => {}); } });
+        note.textContent = '⏳ Uploading in the background. You can close this; progress and the link appear in the corner.';
       } else if (a === 'review') {
         note.textContent = 'Sending to Discord…';
         await api('/autopost/review', body);

@@ -54,15 +54,35 @@ def ratings(data):
                 out.append(json.loads(line))
             except ValueError:
                 pass
+    return [row for row in _latest(out).values() if row.get('rating') in (1,2,3,4,5) and _usable(row.get('features'))]
+
+
+def _usable(features):
+    if not isinstance(features,dict):return False
+    values=[features.get(k) for k in FEATURES if features.get(k) is not None]
+    return bool(values) and all(isinstance(v,(int,float)) and math.isfinite(v) and 0<=v<=1 for v in values)
+
+
+def _latest(rows):
+    """The newest row per moment. Rating 0 means the rating was cleared; a rating without scoring features still counts as the
+    clip's rating (for My clips), it just does not train the weights."""
     latest={}
-    for row in out:
-        if not isinstance(row,dict) or not row.get('file') or row.get('rating') not in (1,2,3,4,5) or not isinstance(row.get('features'),dict):continue
-        values=[row['features'].get(k) for k in FEATURES if row['features'].get(k) is not None]
-        if not values or any(not isinstance(v,(int,float)) or not math.isfinite(v) or not 0<=v<=1 for v in values):continue
+    for row in rows:
+        if not isinstance(row,dict) or not row.get('file') or row.get('rating') not in (0,1,2,3,4,5):continue
         key=row.get('moment_id') or row['file']
-        if not isinstance(key,str):continue
-        latest[key]=row
-    return list(latest.values())
+        if isinstance(key,str):latest[key]=row
+    return latest
+
+
+def current(data):
+    """{moment id: 1-5} for every rated moment (cleared ones left out)."""
+    fp, _ = _paths(data)
+    rows=[]
+    if fp.exists():
+        for line in fp.read_text(encoding='utf-8').splitlines():
+            try:rows.append(json.loads(line))
+            except ValueError:pass
+    return {k:r['rating'] for k,r in _latest(rows).items() if r['rating'] in (1,2,3,4,5)}
 
 def moment_id(data,file):
     """Revisions of one selected moment count as one training example."""
@@ -77,11 +97,10 @@ def moment_id(data,file):
 
 
 def record(data, file, rating, features, extra=None):
-    if not isinstance(file,str) or not file.isalnum() or rating not in (1,2,3,4,5):raise ValueError('Choose a saved moment and a rating from 1 to 5.')
-    if not isinstance(features,dict):raise ValueError('No usable scoring features for this moment.')
-    features={k:features.get(k) for k in FEATURES}
-    values=[v for v in features.values() if v is not None]
-    if not values or any(not isinstance(v,(int,float)) or not math.isfinite(v) or not 0<=v<=1 for v in values):raise ValueError('Invalid moment scoring features.')
+    """Save a 1-5 rating (0 clears it). Clips without usable scoring features are still rated; they just do not train."""
+    if not isinstance(file,str) or not file.isalnum() or rating not in (0,1,2,3,4,5):raise ValueError('Choose a saved moment and a rating from 1 to 5.')
+    features={k:features.get(k) for k in FEATURES} if isinstance(features,dict) else None
+    if features is not None and not _usable(features):features=None
     fp, _ = _paths(data)
     row = {'t': int(time.time()), 'file': file, 'rating': int(rating), 'features': features, **(extra or {}),'moment_id':moment_id(data,file)}
     with LOCK:

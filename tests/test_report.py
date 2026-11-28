@@ -93,7 +93,7 @@ class Diagnostics(unittest.TestCase):
         for _ in range(20):
             report.log_error('s', 'y' * 600)
         url = report.issue_url('note ' * 200)
-        self.assertTrue(url.startswith('https://github.com/iamajmeena/neonclipping/issues/new?'))
+        self.assertTrue(url.startswith('https://github.com/ShaheerShahid1/Clipynator/issues/new?'))
         self.assertLess(len(url), 8000)
 
 

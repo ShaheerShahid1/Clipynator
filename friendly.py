@@ -32,7 +32,7 @@ RULES = [
      'No internet, or a very slow connection, so the video could not be fetched. Check your internet and press Make clips again. On mobile data or a VPN YouTube may also block downloads: try Wi-Fi.',
      'Internet nahi hai ya bahut slow hai. Internet check karke dobara Make clips dabao. Wi-Fi try karo.'),
     (r'ffmpeg.{0,40}not found|ffprobe.{0,40}not found|no such file or directory.{0,30}ff(?:mpeg|probe)|winerror 2.{0,80}ff(?:mpeg|probe)',
-     'FFmpeg (the video cutter) is missing on this PC. Click the red FFmpeg chip at the top of the page to install it, or run NeonClipping-Setup.bat again.',
+     'FFmpeg (the video cutter) is missing on this PC. Click the red FFmpeg chip at the top of the page to install it.',
      'FFmpeg nahi mila. Upar laal FFmpeg wale chip par click karo ya Setup.bat dobara chalao.'),
     (r'live (?:event|stream) will begin|premieres in|this live event|is_upcoming',
      'This is a live stream that has not ended. Use Live clipping for it, or wait until it finishes and use Make clips on the finished video.',

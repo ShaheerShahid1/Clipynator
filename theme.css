@@ -86,3 +86,15 @@ html body ::-webkit-scrollbar-track{background:transparent}
 /* sections of the original app that are not part of this build: their scripts switch them back on, so hide them here */
 html body :is(#side-campaigns,.nav[data-view=youtube]){display:none!important}
 html body #creators-browse{display:none!important}
+
+/* ---- Upload dialog (upload.js) */
+html body .upload-dialog{width:min(640px,94vw)!important}
+html body .up-platforms{display:flex;gap:8px;margin:4px 0 8px}
+html body .up-platforms button{border:1px solid var(--line-2);background:var(--panel-2);color:var(--muted);border-radius:999px;padding:6px 14px;font:600 13px var(--font)}
+html body .up-platforms button.on{border-color:var(--accent);color:var(--white);background:var(--accent-soft)}
+html body .up-field{display:block;margin:10px 0;font:600 13px var(--font);color:var(--white)}
+html body .up-field input,html body .up-field textarea{display:block;width:100%;margin-top:6px;padding:10px 12px;font:400 14px/1.45 var(--font)}
+html body .up-field textarea{resize:vertical}
+html body .upload-btn{background:var(--accent-soft)!important;color:var(--accent-2)!important;border:1px solid rgba(255,91,46,.35)!important;border-radius:var(--radius-sm)!important;font-weight:600!important;cursor:pointer}
+html body .upload-btn:hover{background:var(--accent)!important;color:#fff!important}
+html body #ed-upload{margin-left:auto;padding:8px 16px}

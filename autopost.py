@@ -1,0 +1,435 @@
+"""Auto-publish: good new clips go to a Discord review channel; one tap on Publish uploads them to YouTube as a Short.
+
+Flow: a clip finishes (Make clips or Auto-clip streamers) -> offer() -> if auto-publish is on and the clip scores high enough, the
+AI writes a YouTube title, description and tags, a small preview MP4 is made for Discord, and the bot posts it in #clip-review with
+Publish / Edit / Skip buttons (discord_bot.py). Nothing reaches YouTube until someone taps Publish: that is the last check.
+
+Settings live in data/autopost.json; the Discord bot token is in the Windows credential store, never in a file.
+The review queue is data/autopost.sqlite3.
+"""
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+DEFAULTS = {'enabled': False, 'min_score': 60, 'daily_cap': 5, 'privacy': 'public', 'channel': 'clip-review'}
+CATEGORY_GAMING = '20'
+PREVIEW_BYTES = 9_500_000          # Discord's free upload limit is 10 MB
+TOKEN_SERVICE = 'Clipynator Discord'
+_lock = threading.RLock()
+
+
+# ---------- settings and secrets
+def settings(data):
+    try:
+        saved = json.loads((Path(data) / 'autopost.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        saved = {}
+    return {**DEFAULTS, **{k: saved[k] for k in DEFAULTS if k in saved}}
+
+
+def save_settings(data, body):
+    cur = settings(data)
+    if 'enabled' in body:
+        cur['enabled'] = body['enabled'] is True
+    if 'min_score' in body:
+        v = int(body['min_score'])
+        if not 0 <= v <= 99:
+            raise ValueError('Minimum score must be 0-99.')
+        cur['min_score'] = v
+    if 'daily_cap' in body:
+        v = int(body['daily_cap'])
+        if not 1 <= v <= 6:
+            raise ValueError('Daily limit must be 1-6 (YouTube allows about 6 uploads a day on the free API quota).')
+        cur['daily_cap'] = v
+    if 'privacy' in body:
+        if body['privacy'] not in ('public', 'unlisted', 'private'):
+            raise ValueError('Choose public, unlisted or private.')
+        cur['privacy'] = body['privacy']
+    (Path(data) / 'autopost.json').write_text(json.dumps(cur, indent=1), encoding='utf-8')
+    return cur
+
+
+def discord_token(value=None):
+    """The bot token from the OS credential store ('' when none); pass a value to save it."""
+    import keyring
+    if value is None:
+        try:
+            return keyring.get_password(TOKEN_SERVICE, 'bot') or ''
+        except Exception:      # noqa: BLE001
+            return ''
+    if value:
+        keyring.set_password(TOKEN_SERVICE, 'bot', value)
+    else:
+        try:
+            keyring.delete_password(TOKEN_SERVICE, 'bot')
+        except Exception:      # noqa: BLE001
+            pass
+
+
+# ---------- review queue
+@contextmanager
+def db(data):
+    con = sqlite3.connect(Path(data) / 'autopost.sqlite3', timeout=30)
+    con.row_factory = sqlite3.Row
+    try:
+        con.execute('create table if not exists reviews(id text primary key, clip text, status text, title text, description text,'
+                    ' tags text, score integer, streamer text, source_url text, game text, created real, decided real,'
+                    ' message_id text, youtube_id text, error text)')
+        yield con
+        con.commit()
+    finally:
+        con.close()
+
+
+def row(data, rid):
+    with db(data) as con:
+        r = con.execute('select * from reviews where id=?', (rid,)).fetchone()
+    return _plain(r) if r else None
+
+
+def _plain(r):
+    d = dict(r)
+    d['tags'] = json.loads(d.get('tags') or '[]')
+    return d
+
+
+def update(data, rid, **fields):
+    if 'tags' in fields:
+        fields['tags'] = json.dumps(fields['tags'], ensure_ascii=False)
+    with db(data) as con:
+        con.execute('update reviews set ' + ','.join(f'{k}=?' for k in fields) + ' where id=?', (*fields.values(), rid))
+
+
+def queue(data, limit=50):
+    with db(data) as con:
+        return [_plain(r) for r in con.execute('select * from reviews order by created desc limit ?', (limit,))]
+
+
+def published_today(data):
+    start = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+    with db(data) as con:
+        return con.execute("select count(*) from reviews where status='published' and decided>=?", (start,)).fetchone()[0]
+
+
+# ---------- what the AI writes for YouTube
+def _clean_tags(tags):
+    out, seen, total = [], set(), 0
+    if isinstance(tags, str):           # "a, b, c" from a text box: split it, or every letter becomes a tag
+        tags = tags.split(',')
+    for t in tags or []:
+        t = re.sub(r'[<>#,"]', '', str(t)).strip()[:30]
+        if 'unknown' in t.lower():          # the AI's placeholder for a missing streamer or game is not a search tag
+            continue
+        if t and t.lower() not in seen and total + len(t) + 2 <= 450:      # YouTube: 500 characters of tags in all
+            seen.add(t.lower()); out.append(t); total += len(t) + 2
+    return out[:15]
+
+
+def _hashtags(tags):
+    out = ['#Shorts']
+    for t in tags:
+        h = '#' + re.sub(r'\W', '', t)
+        if len(h) > 2 and h.lower() not in (x.lower() for x in out):
+            out.append(h)
+    return out[:6]
+
+
+def write_metadata(clip, context):
+    """{'title','description','tags'} for YouTube. Uses the Cloud AI / local model when set up, else the clip's own title and tags."""
+    title = str(clip.get('title') or 'Stream moment').strip()
+    hook = str(clip.get('hook') or '').strip()
+    streamer, url, game = context.get('streamer') or '', context.get('source_url') or '', context.get('game') or ''
+    words = ' '.join(str(w.get('text', '')) for w in (context.get('words') or []))[:1500]
+    ai = {}
+    try:
+        import llm, smart
+        prompt = ('You write YouTube Shorts metadata for a gaming clip channel that clips live streams. Reply ONLY with JSON: '
+                  '{"title": "...", "summary": "...", "tags": ["...", ...]}.\n'
+                  'title: max 70 characters, punchy and specific to what happens, no false claims, at most one emoji, no hashtags.\n'
+                  'summary: 1-2 short sentences saying what happens in the clip, in plain English.\n'
+                  'tags: 10-15 search tags (streamer name, game, what happens, "funny moments", "stream highlights"), no #.\n'
+                  'If the streamer or game is unknown, leave it out; never write "unknown".\n'
+                  f'Streamer: {streamer or "unknown"}\nGame: {game or "unknown"}\nCurrent title: {title}\nHook: {hook}\n'
+                  f'What is said in the clip: {words}')
+        model = smart._model()
+        if model:
+            raw = llm.complete(model, {'model': model, 'prompt': prompt, 'stream': False, 'format': 'json', 'options': {'num_predict': 400, 'temperature': .4}})
+            ai = llm.parse_json(raw) or {}
+    except Exception:      # noqa: BLE001 - no AI is not a failure: fall back to what the clip already has
+        ai = {}
+    t = str(ai.get('title') or title).strip().replace('\n', ' ')[:100]
+    tags = _clean_tags(list(ai.get('tags') or []) + list(clip.get('hashtags') or []) + ([streamer] if streamer else []) + ([game] if game else []))
+    lines = [hook] if hook else []
+    summary = str(ai.get('summary') or clip.get('description') or '').strip()
+    if summary:
+        lines.append(summary)
+    credit = []
+    if streamer:
+        credit.append(f'🎮 Streamer: {streamer}')
+    if url:
+        credit.append(f'📺 Full stream: {url}')
+    if credit:
+        lines.append('\n'.join(credit) + '\nAll credit to the streamer. Go support them!')
+    lines.append(' '.join(_hashtags(tags)))
+    return {'title': t, 'description': '\n\n'.join(lines)[:4900], 'tags': tags}
+
+
+# ---------- offering a finished clip for review
+def offer(data, clip, context=None, force=False, meta=None):
+    """Queue a finished clip for review in Discord. Never raises. Returns the review id or None.
+    `meta` ({'title','description','tags'}, e.g. edited in the Upload dialog) skips the AI writing step."""
+    try:
+        cfg = settings(data)
+        score = int(clip.get('viral') or clip.get('score') or 0)
+        if not force and (not cfg['enabled'] or score < cfg['min_score'] or not clip.get('file')):
+            return None
+        if not (Path(data) / (clip['file'] + '.mp4')).is_file():
+            return None
+        context = context or {}
+        rid = uuid.uuid4().hex[:12]
+        with db(data) as con:
+            con.execute('insert into reviews(id,clip,status,title,description,tags,score,streamer,source_url,game,created)'
+                        ' values(?,?,?,?,?,?,?,?,?,?,?)',
+                        (rid, clip['file'], 'writing', str(clip.get('title') or ''), '', '[]', score, context.get('streamer') or '',
+                         context.get('source_url') or '', context.get('game') or '', time.time()))
+        threading.Thread(target=_prepare, args=(data, rid, clip, context, meta), daemon=True).start()
+        return rid
+    except Exception:      # noqa: BLE001 - auto-publish must never break clipping
+        return None
+
+
+def _prepare(data, rid, clip, context, meta=None):
+    try:
+        meta = meta or write_metadata(clip, context)
+        update(data, rid, title=meta['title'], description=meta['description'], tags=_clean_tags(meta['tags']), status='pending')
+        make_preview(data, clip['file'])
+        import discord_bot
+        discord_bot.post_review(data, rid)
+    except Exception as e:      # noqa: BLE001
+        update(data, rid, status='failed', error=str(e)[-300:])
+
+
+def make_preview(data, clip_id):
+    """A ≤9.5 MB 540x960 copy of the clip for Discord (the full clip is ~80 MB)."""
+    src, out = Path(data) / (clip_id + '.mp4'), Path(data) / (clip_id + '.preview.mp4')
+    if out.is_file() and out.stat().st_size <= PREVIEW_BYTES:
+        return out
+    dur = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(src)],
+                               capture_output=True, text=True).stdout.strip() or 60)
+    for kbps in (int(PREVIEW_BYTES * 8 / 1000 / max(dur, 1) * .9) - 64, None):
+        rate = max(300, kbps or 300)
+        subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', str(src), '-vf', 'scale=540:-2', '-c:v', 'libx264', '-preset', 'veryfast',
+                        '-b:v', f'{rate}k', '-maxrate', f'{rate}k', '-bufsize', f'{rate * 2}k', '-c:a', 'aac', '-b:a', '64k', str(out)],
+                       capture_output=True, timeout=600)
+        if out.is_file() and out.stat().st_size <= PREVIEW_BYTES:
+            return out
+    raise RuntimeError('Could not make a preview small enough for Discord.')
+
+
+# ---------- publishing
+def clip_record(data, clip_id):
+    """(clip, context) for offer()/write_metadata() from a saved clip's record. Raises ValueError when the clip is missing."""
+    if not re.fullmatch(r'[0-9a-f]{32}', str(clip_id)) or not (Path(data) / (clip_id + '.mp4')).is_file():
+        raise ValueError('That clip is not on this PC any more.')
+    try:
+        s = json.loads((Path(data) / (clip_id + '.json')).read_text(encoding='utf-8')).get('settings', {})
+    except (OSError, ValueError):
+        s = {}
+    clip = {'file': clip_id, 'title': s.get('title'), 'hook': s.get('hook'), 'viral': s.get('viral_score') or 0,
+            'hashtags': s.get('hashtags'), 'description': s.get('description')}
+    return clip, {'streamer': s.get('uploader') or '', 'source_url': s.get('source_url') or '', 'game': s.get('game_name') or '',
+                  'words': s.get('words')}
+
+
+def upload_now(data, clip_id, title, description, tags, privacy):
+    """The Upload button: straight to YouTube with the text from the dialog (still counted against the daily limit)."""
+    clip, ctx = clip_record(data, clip_id)
+    if not str(title).strip():
+        raise ValueError('Give the video a title.')
+    rid = uuid.uuid4().hex[:12]
+    with db(data) as con:
+        con.execute('insert into reviews(id,clip,status,title,description,tags,score,streamer,source_url,game,created)'
+                    ' values(?,?,?,?,?,?,?,?,?,?,?)',
+                    (rid, clip_id, 'pending', str(title).strip()[:100], str(description)[:5000], json.dumps(_clean_tags(tags), ensure_ascii=False),
+                     int(clip['viral'] or 0), ctx['streamer'], ctx['source_url'], ctx['game'], time.time()))
+    return publish(data, rid, privacy)
+
+
+def publish(data, rid, privacy=None):
+    """Upload the reviewed clip to YouTube. Returns the video id. Raises ValueError with a plain message on failure."""
+    with _lock:
+        r = row(data, rid)
+        if not r:
+            raise ValueError('This review no longer exists.')
+        if r['status'] == 'published':
+            return r['youtube_id']
+        cfg = settings(data)
+        if published_today(data) >= cfg['daily_cap']:
+            raise ValueError(f"Today's limit of {cfg['daily_cap']} uploads is reached. Publish again tomorrow, or raise the limit in Settings.")
+        update(data, rid, status='uploading', error=None)
+    try:
+        vid = upload_youtube(Path(data) / (r['clip'] + '.mp4'), r['title'], r['description'], r['tags'], privacy or cfg['privacy'])
+    except Exception as e:      # noqa: BLE001
+        update(data, rid, status='pending', error=str(e)[-300:])
+        raise ValueError(str(e)[-300:]) from None
+    update(data, rid, status='published', youtube_id=vid, decided=time.time(), error=None)
+    return vid
+
+
+def skip(data, rid):
+    update(data, rid, status='skipped', decided=time.time())
+
+
+def upload_youtube(path, title, description, tags, privacy):
+    """Resumable upload with the full Shorts metadata: title, description, tags, Gaming category, not made for kids."""
+    import social
+    size = path.stat().st_size
+    meta = {'snippet': {'title': title[:100], 'description': description[:5000], 'tags': tags, 'categoryId': CATEGORY_GAMING},
+            'status': {'privacyStatus': privacy, 'selfDeclaredMadeForKids': False, 'embeddable': True}}
+    response = social.call('POST', 'https://www.googleapis.com/upload/youtube/v3/videos', 'youtube',
+                           params={'uploadType': 'resumable', 'part': 'snippet,status'},
+                           headers={'X-Upload-Content-Length': str(size), 'X-Upload-Content-Type': 'video/mp4'}, json=meta)
+    dest = social.upload_url(response.headers['Location'], {'www.googleapis.com', 'youtube.googleapis.com'})
+    with path.open('rb') as f:
+        return social.call('PUT', dest, 'youtube', data=f, headers={'Content-Type': 'video/mp4'}).json()['id']
+
+
+# ---------- settings screen API (this PC only, like the /social routes)
+def attach(app, data):
+    from fastapi import HTTPException, Request
+    import discord_bot
+    import social_accounts
+
+    def local(request):
+        if request.client is None or request.client.host not in ('127.0.0.1', '::1', 'localhost'):
+            raise HTTPException(403, 'Open auto-publish settings on this PC.')
+
+    def youtube_state(check):
+        app_saved = bool(social_accounts.app_credentials('youtube').get('client_id'))
+        try:
+            connected = bool(social_accounts.vault('youtube').get('access_token'))
+        except ValueError:
+            connected = False
+        out = {'app_saved': app_saved, 'connected': connected, 'channel': None, 'error': ''}
+        if check and connected:
+            try:
+                import social
+                out['channel'] = social.account('youtube')['name']
+            except ValueError as e:
+                out['error'] = str(e)
+        return out
+
+    @app.get('/autopost/status')
+    def ap_status(request: Request, check: int = 0):
+        local(request)
+        return {'settings': settings(data), 'today': published_today(data),
+                'discord': {**{k: discord_bot.status[k] for k in ('state', 'error', 'guild', 'channel')},
+                            'token_saved': bool(discord_token()), 'invite_url': discord_bot.invite_url()},
+                'youtube': {**youtube_state(check), 'redirect': 'http://127.0.0.1:' + os.getenv('NEONCLIPPING_PORT', '8770') + '/social-callback'}}
+
+    @app.post('/autopost/settings')
+    def ap_settings(request: Request, body: dict):
+        local(request)
+        try:
+            return save_settings(data, body)
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e))
+
+    @app.post('/autopost/discord-token')
+    def ap_token(request: Request, body: dict):
+        local(request)
+        token = str(body.get('token') or '').strip()
+        if token and not re.fullmatch(r'[\w.-]{50,100}', token):
+            raise HTTPException(400, 'That does not look like a bot token. In the Developer Portal open Bot > Reset Token and copy it.')
+        discord_token(token)
+        discord_bot.start(data)
+        return {'ok': True}
+
+    @app.post('/autopost/youtube-app')
+    def ap_youtube_app(request: Request, body: dict):
+        local(request)
+        cid, secret = str(body.get('client_id') or '').strip(), str(body.get('client_secret') or '').strip()
+        if not re.fullmatch(r'[\w.-]+\.apps\.googleusercontent\.com', cid):
+            raise HTTPException(400, 'The client ID ends with .apps.googleusercontent.com. Copy it from Google Cloud > Credentials.')
+        if not secret:
+            raise HTTPException(400, 'Paste the client secret too.')
+        social_accounts.app_credentials('youtube', {'client_id': cid, 'client_secret': secret})
+        return {'ok': True}
+
+    @app.post('/autopost/test')
+    def ap_test(request: Request):
+        local(request)
+        records = []
+        for f in Path(data).glob('*.json'):
+            try:
+                rec = json.loads(f.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if rec.get('result', {}).get('status') == 'done' and (Path(data) / (f.stem + '.mp4')).is_file():
+                records.append((f.stat().st_mtime, f.stem, rec))
+        if not records:
+            raise HTTPException(404, 'Make a clip first.')
+        clip_id = max(records)[1]
+        rid = offer(data, *clip_record(data, clip_id), force=True)
+        if not rid:
+            raise HTTPException(500, 'Could not queue the test clip.')
+        return {'review': rid, 'clip': clip_id}
+
+    # ---------- the Upload button on each clip (My clips, Clip editor)
+    def _meta(body):
+        tags = body.get('tags')
+        tags = [t for t in (tags.split(',') if isinstance(tags, str) else tags or [])]
+        return {'title': str(body.get('title') or '').strip()[:100], 'description': str(body.get('description') or '')[:5000], 'tags': tags}
+
+    @app.post('/autopost/draft')
+    def ap_draft(request: Request, body: dict):
+        """AI-written title, description and tags for one clip, for the Upload dialog to show and edit."""
+        local(request)
+        try:
+            clip, ctx = clip_record(data, str(body.get('clip') or ''))
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        return {**write_metadata(clip, ctx), 'today': published_today(data), 'daily_cap': settings(data)['daily_cap'],
+                'privacy': settings(data)['privacy']}
+
+    @app.post('/autopost/upload')
+    def ap_upload(request: Request, body: dict):
+        local(request)
+        privacy = body.get('privacy') or settings(data)['privacy']
+        if privacy not in ('public', 'unlisted', 'private'):
+            raise HTTPException(400, 'Choose public, unlisted or private.')
+        m = _meta(body)
+        try:
+            vid = upload_now(data, str(body.get('clip') or ''), m['title'], m['description'], m['tags'], privacy)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {'youtube_id': vid, 'url': f'https://youtube.com/shorts/{vid}'}
+
+    @app.post('/autopost/review')
+    def ap_review(request: Request, body: dict):
+        """Send one clip to the Discord review channel with the text from the Upload dialog."""
+        local(request)
+        if discord_bot.status['state'] != 'ready':
+            raise HTTPException(409, 'The Discord bot is not online. Check Settings > Auto-publish.')
+        try:
+            clip, ctx = clip_record(data, str(body.get('clip') or ''))
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        rid = offer(data, clip, ctx, force=True, meta=_meta(body))
+        if not rid:
+            raise HTTPException(500, 'Could not send it to Discord.')
+        return {'review': rid}
+
+    @app.get('/autopost/queue')
+    def ap_queue(request: Request):
+        local(request)
+        return queue(data)
+
+    threading.Timer(3, discord_bot.start, args=(data,)).start()      # bring the bot online shortly after the app starts

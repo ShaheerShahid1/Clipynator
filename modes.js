@@ -48,9 +48,9 @@
     let d = $('key-dialog');
     if (!d) { d = document.createElement('dialog'); d.id = 'key-dialog'; d.className = 'key-dialog'; document.body.append(d); }
     d.innerHTML = '<div class="kd-head"><b>⚙ Settings</b><button type="button" class="mt-link" data-kd="close">✕</button></div>' +
-      '<div class="st-tabs"><button type="button" data-st="key"' + (tab !== 'shortcut' ? ' class="on"' : '') + '>🔑 AI key (free)</button><button type="button" data-st="shortcut"' + (tab === 'shortcut' ? ' class="on"' : '') + '>📌 Shortcut</button><button type="button" data-st="auto"' + (tab === 'auto' ? ' class="on"' : '') + '>⚙ Automation</button></div><div id="st-body"></div>';
+      '<div class="st-tabs"><button type="button" data-st="key"' + (tab !== 'shortcut' ? ' class="on"' : '') + '>🔑 AI key (free)</button><button type="button" data-st="shortcut"' + (tab === 'shortcut' ? ' class="on"' : '') + '>📌 Shortcut</button><button type="button" data-st="auto"' + (tab === 'auto' ? ' class="on"' : '') + '>⚙ Automation</button><button type="button" data-st="publish"' + (tab === 'publish' ? ' class="on"' : '') + '>📤 Auto-publish</button></div><div id="st-body"></div>';
     if (!d.open) d.showModal();
-    if (tab === 'shortcut') shortcutPane(); else if (tab === 'auto') autoPane(); else keyDialog();
+    if (tab === 'shortcut') shortcutPane(); else if (tab === 'auto') autoPane(); else if (tab === 'publish') publishPane(); else keyDialog();
   }
   // ---------- Automation: watch folder, webhook, words to avoid
   async function autoPane() {
@@ -66,6 +66,39 @@
       '<div class="au-card"><b>🚫 Words to avoid</b><small>A clip whose title, hook, description or captions contain one of these gets a red "Check before posting" tag.</small>' +
       '<textarea id="au-banned" rows="3" placeholder="one word per line or separated by commas">' + esc((s.banned || []).join(', ')) + '</textarea></div>' +
       '<div class="kd-row"><button type="button" class="primary" data-au="save">Save</button><span class="muted" id="au-note"></span></div>';
+  }
+  // ---------- Auto-publish: Discord review bot + YouTube upload (autopost.py, discord_bot.py)
+  async function publishPane(check) {
+    const b = $('st-body'); if (!b) return; b.innerHTML = 'Loading…'; let s;
+    try { s = await request('/autopost/status' + (check ? '?check=1' : '')); } catch (e) { b.textContent = e.message; return; }
+    const d = s.discord, y = s.youtube, c = s.settings;
+    const dot = ok => ok ? '<b style="color:var(--ok)">●</b>' : '<b style="color:var(--warn)">●</b>';
+    const dState = d.state === 'ready' && d.channel ? 'Online in ' + esc(d.guild) + ' ' + esc(d.channel) : d.state === 'connecting' ? 'Connecting…' : d.token_saved ? 'Not connected' : 'No bot token yet';
+    b.innerHTML = '<p class="muted">Good new clips are posted in your Discord with <b>Publish / Edit / Skip</b>. Nothing reaches YouTube until you tap Publish.</p>' +
+      '<div class="au-card"><b>1 · Discord bot</b><small>' + dot(d.state === 'ready' && d.channel) + ' ' + dState + (d.error ? ' · ' + esc(d.error) : '') + '</small>' +
+      '<input id="ap-token" type="password" autocomplete="off" placeholder="' + (d.token_saved ? 'Token saved. Paste a new one to replace it' : 'Paste the bot token (Developer Portal > Bot > Reset Token)') + '">' +
+      '<div class="kd-row"><button type="button" class="primary" data-ap="token">Save token</button>' + (d.invite_url ? '<a class="kd-go" href="' + esc(d.invite_url) + '" target="_blank" rel="noopener">Add the bot to your server ↗</a>' : '') + '</div></div>' +
+      '<div class="au-card"><b>2 · YouTube</b><small>' + dot(y.connected) + ' ' + (y.connected ? 'Connected' + (y.channel ? ' to <b>' + esc(y.channel) + '</b>' : '') : y.app_saved ? 'App saved, not connected yet' : 'Needs your Google Cloud OAuth client') + (y.error ? ' · ' + esc(y.error) : '') + '</small>' +
+      '<small>Redirect URI to register in Google Cloud: <code>' + esc(y.redirect) + '</code></small>' +
+      '<input id="ap-cid" placeholder="Client ID (…apps.googleusercontent.com)"><input id="ap-secret" type="password" autocomplete="off" placeholder="Client secret">' +
+      '<div class="kd-row"><button type="button" class="mini-btn" data-ap="ytapp">Save client</button><button type="button" class="primary" data-ap="connect"' + (y.app_saved ? '' : ' disabled') + '>' + (y.connected ? 'Reconnect' : 'Connect YouTube') + '</button><button type="button" class="mt-link" data-ap="check">Check connection</button></div></div>' +
+      '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-on"' + (c.enabled ? ' checked' : '') + '><b>3 · Send new clips for review</b></label>' +
+      '<div class="kd-row"><label>Minimum score <input id="ap-min" type="number" min="0" max="99" value="' + c.min_score + '" style="width:70px"></label>' +
+      '<label>Uploads per day <input id="ap-cap" type="number" min="1" max="6" value="' + c.daily_cap + '" style="width:60px"></label>' +
+      '<label>Publish as <select id="ap-priv"><option value="public"' + (c.privacy === 'public' ? ' selected' : '') + '>Public</option><option value="unlisted"' + (c.privacy === 'unlisted' ? ' selected' : '') + '>Unlisted</option><option value="private"' + (c.privacy === 'private' ? ' selected' : '') + '>Private</option></select></label></div>' +
+      '<small>Published today: ' + s.today + ' of ' + c.daily_cap + '.</small></div>' +
+      '<div class="kd-row"><button type="button" class="primary" data-ap="save">Save</button><button type="button" class="mini-btn" data-ap="test">Send my latest clip to Discord</button><span class="muted" id="ap-note"></span></div>';
+  }
+  async function publishAction(a) {
+    const note = t => { const n = $('ap-note'); if (n) n.textContent = t; };
+    try {
+      if (a === 'token') { const v = $('ap-token').value.trim(); if (!v) return note('Paste the token first.'); await request('/autopost/discord-token', { token: v }); note('Saved. Connecting…'); setTimeout(() => publishPane(), 4000); return; }
+      if (a === 'ytapp') { await request('/autopost/youtube-app', { client_id: $('ap-cid').value.trim(), client_secret: $('ap-secret').value.trim() }); publishPane(); return; }
+      if (a === 'connect') { const r = await request('/social/connect/youtube', {}); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab, then press Check connection.'); return; }
+      if (a === 'check') { publishPane(true); return; }
+      if (a === 'save') { await request('/autopost/settings', { enabled: $('ap-on').checked, min_score: Number($('ap-min').value), daily_cap: Number($('ap-cap').value), privacy: $('ap-priv').value }); note('✓ Saved'); return; }
+      if (a === 'test') { note('Writing the title and description…'); const r = await request('/autopost/test', {}); note('✓ Sent. Check #clip-review in a few seconds (review ' + r.review + ').'); }
+    } catch (e) { note('✗ ' + e.message); }
   }
   async function autoSave() {
     const note = t => { const n = $('au-note'); if (n) n.textContent = t; };
@@ -143,9 +176,10 @@
     if (e.target.closest('#mt-what')) { panelOpen = !panelOpen; draw(); return; }
     if (e.target.closest('#mt-reset')) { own = {}; saveOwn(); draw(); return; }
     if (e.target.closest('[data-au="save"]')) { autoSave(); return; }
+    const apb = e.target.closest('[data-ap]'); if (apb) { publishAction(apb.dataset.ap); return; }
     if (e.target.closest('[data-sc]')) { shortcutAction(e.target.closest('[data-sc]').dataset.sc); return; }
     const f = e.target.closest('[data-feat]'); if (f && cat) { const feat = cat.features.find(x => x.key === f.dataset.feat); const def = feat.modes.includes(mode()); const next = !isOn(feat); if (next === def) delete own[feat.key]; else own[feat.key] = next; saveOwn(); draw(); return; }
-    const stt = e.target.closest('[data-st]'); if (stt) { document.querySelectorAll('.st-tabs button').forEach(x => x.classList.toggle('on', x === stt)); if (stt.dataset.st === 'shortcut') shortcutPane(); else if (stt.dataset.st === 'auto') autoPane(); else keyDialog(); return; }
+    const stt = e.target.closest('[data-st]'); if (stt) { document.querySelectorAll('.st-tabs button').forEach(x => x.classList.toggle('on', x === stt)); if (stt.dataset.st === 'shortcut') shortcutPane(); else if (stt.dataset.st === 'auto') autoPane(); else if (stt.dataset.st === 'publish') publishPane(); else keyDialog(); return; }
     const pv = e.target.closest('.kd-p[data-prov]'); if (pv) {   /* only the provider cards: the dialog itself carries data-prov too, so any click inside it used to rebuild the form (wiping the key box) */ document.querySelectorAll('.kd-p').forEach(x => x.classList.toggle('on', x === pv)); keySteps(pv.dataset.prov); return; }
     const mm = e.target.closest('[data-model]'); if (mm) { $('kd-model').value = mm.dataset.model; return; }
     const ka = e.target.closest('[data-kd]'); if (ka) keyAction(ka.dataset.kd);

@@ -84,3 +84,4 @@ __pycache__/
 !fonts/licenses/*.txt
 !theme.css
 !tools/retheme.py
+!upload.js

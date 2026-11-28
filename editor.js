@@ -161,7 +161,7 @@
     if (dirty() && !confirm('Leave this clip? Your unsaved changes stay as a draft and come back when you reopen it.')) return;
     note('Loading…');
     try { info = await req('/clips/' + id + '/edit'); } catch (e) { note(e.message); return; }
-    file = info.file;
+    file = info.file; window.editorClip = file;      // upload.js: the Upload button in the editor uploads this clip
     const s = info.settings || {};
     const base = info.origin || info.source;
     st = {

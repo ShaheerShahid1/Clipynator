@@ -81,7 +81,7 @@ def cover_image(id:str):
  return FileResponse(path,media_type='image/jpeg')
 @app.get('/assets/{name}')
 def assets(name:str):
- if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio.js','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','theme.css'):raise HTTPException(404)
+ if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio.js','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','theme.css','upload.js'):raise HTTPException(404)
  return FileResponse(ROOT/name)
 @app.post('/captions/preview')
 def caption_preview(b:dict):
@@ -693,6 +693,7 @@ def start_make(b, previous=None):
     body={'id':sid2,'start':start,'end':end,'layout':layout_use,'top':(top_h if isinstance(top_h,(int,float)) and .2<=top_h<=.5 else .32),'captions':True,'caption_style':style,'language':language,'hook':(' '.join(to_hinglish(w) for w in c.get('hook','').split()) if lang=='hinglish' else c.get('hook','')),
           'aspect':b.get('aspect','vertical'),'resolution':b.get('resolution',1080),'fps':b.get('fps',0),'title':c.get('title',''),'viral_score':min(99,c.get('score') or 0),'viral_parts':c.get('parts') or {},'post_caption':post_text(c),'punch_words':c.get('highlight_words') or [],'hashtags':c.get('hashtags') or [],'description':c.get('description',''),'batch_id':job,'source_url':url,'cam':cam_use,'game':game_use,'features':c.get('features'),'weights_used':W,'moment_profile':profile,'focus_brief':focus_brief,'focus_match':c.get('focus_match'),'visual_review':c.get('visual_review')}
     if game_name:body['game_name']=game_name
+    if uploader:body['uploader']=uploader      # saved with the clip: auto-publish credits the streamer even for later re-sends
     if flags.get('streamer_only'):body['streamer_only']=True       # saved with the clip, so editor re-renders keep it
     full_words=yt_words or checkpoint.get('source_info',{}).get('words') or []
     context_words=[]
@@ -745,6 +746,8 @@ def start_make(b, previous=None):
      completed[str(i)]=done[-1]
      persist()
      automation.notify(DATA,done[-1])
+     import autopost      # good clips go to the Discord review channel; nothing reaches YouTube without a tap on Publish
+     autopost.offer(DATA,done[-1],{'streamer':uploader,'source_url':url or '','game':game_name or '','words':body.get('words')})
     save(job,{'clips':list(done),'stage':f'Rendered {i+1}/{len(found)}','progress':.6+.4*(i+1)/len(found)})
    if any(item.get('error') for item in done):
     raise RuntimeError('Some clips failed. Resume this batch to retry the missing clips.')
@@ -805,6 +808,8 @@ def live_render(sess,start,dur,why,chat_feature):
  r=state[ej]
  if r.get('error'):raise RuntimeError(r['error'])
  lap('render')
+ import autopost
+ autopost.offer(DATA,{'file':ej,'title':title,'hook':hook,'viral':viral},{'streamer':str(o.get('creator') or sess.ref or ''),'source_url':str(sess.url or ''),'game':'','words':words})
  return {'secs':T,'file':ej,'title':title,'hook':hook,'why':why,'viral':viral,'axes':axes(feats),'at':int(sess.now()),'reason':why,'start':round(start),'end':round(start+real)}
 
 def start_live(target,opts,creator=None,before=24,after=14):
@@ -1094,6 +1099,8 @@ brands.attach(app,DATA)
 import modes as _modes;_modes.attach(app)
 import shortcut;shortcut.attach(app)
 import automation as _automation;_automation.attach(app,DATA,probe)
+if __name__=='__main__':      # the Discord review bot runs with the real app only (not when tests import this module)
+ import autopost as _autopost;_autopost.attach(app,DATA)
 import campaigns;campaigns.attach(app,DATA)
 import youtube_feed;youtube_feed.attach(app,DATA)
 glossary.attach(app,DATA)

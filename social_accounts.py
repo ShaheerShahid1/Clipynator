@@ -28,13 +28,25 @@ lock=threading.RLock()
 def config(platform):
     if platform not in PROVIDERS:raise ValueError("Unknown platform.")
     prefix="NEONCLIPPING_"+platform.upper()+"_"
-    client=os.getenv(prefix+"CLIENT_ID")
+    saved=app_credentials(platform)          # entered once in Settings > Auto-publish (OS credential store)
+    client=os.getenv(prefix+"CLIENT_ID") or saved.get("client_id")
     redirect=os.getenv(prefix+"REDIRECT_URI","http://127.0.0.1:"+os.getenv("NEONCLIPPING_PORT","8770")+"/social-callback")
     if not client:raise ValueError("Set "+prefix+"CLIENT_ID for your developer app.")
     uri=urlparse(redirect)
     if uri.scheme!="https" and not (uri.scheme=="http" and uri.hostname in ("127.0.0.1","localhost")):
         raise ValueError("Register an HTTPS or loopback callback URL.")
-    return client,os.getenv(prefix+"CLIENT_SECRET",""),redirect
+    return client,os.getenv(prefix+"CLIENT_SECRET") or saved.get("client_secret",""),redirect
+
+
+def app_credentials(platform,value=None):
+    """Your developer app's client ID/secret for `platform`, kept in the OS credential store; {} when none is saved."""
+    try:
+        import keyring
+        if value is None:return json.loads(keyring.get_password("Clipynator Social App",platform) or "{}")
+        keyring.set_password("Clipynator Social App",platform,json.dumps(value))
+    except Exception:
+        if value is not None:raise ValueError("Could not save to the Windows credential store.") from None
+        return {}
 
 
 def vault(platform,value=None):

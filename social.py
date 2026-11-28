@@ -32,7 +32,9 @@ def call(method,url,platform=None,**kwargs):
     except requests.RequestException:
         raise ValueError("Platform connection failed. Check the post on the platform before retrying.") from None
     if not 200<=response.status_code<300:
-        raise ValueError(f"Platform returned HTTP {response.status_code}. Check authorization, post settings and platform history.")
+        try:reason=str(response.json().get("error",{}).get("message",""))[:200]      # e.g. YouTube's quotaExceeded / uploadLimitExceeded
+        except (ValueError,AttributeError):reason=""
+        raise ValueError(f"Platform returned HTTP {response.status_code}"+(f": {reason}" if reason else "")+". Check authorization, post settings and platform history.")
     return response
 
 

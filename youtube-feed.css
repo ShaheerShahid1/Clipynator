@@ -12,14 +12,14 @@ body:has(:is(#youtube-view, #creators-view):not([hidden])) :is(main > header, ma
   flex-wrap: wrap;
   gap: 8px 14px;
 }
-.youtube-feed-head { margin: 0; padding: 4px 0 14px; border-bottom: 1px solid #342849; }
+.youtube-feed-head { margin: 0; padding: 4px 0 14px; border-bottom: 1px solid #691f08; }
 .youtube-feed-head h2 { font-size: clamp(1.75rem, 4vw, 2.5rem); }
 .youtube-feed-head h2, .youtube-section-head h3 { margin: 0; }
-.youtube-feed-head p { margin: 4px 0 0; color: #cbbdd8; }
-#youtube-refresh-note { color: #cbbdd8; font-size: .83rem; }
+.youtube-feed-head p { margin: 4px 0 0; color: #c4c8d1; }
+#youtube-refresh-note { color: #c4c8d1; font-size: .83rem; }
 .youtube-feed-section { margin: 18px 0 24px; }
 .youtube-section-head { margin-bottom: 11px; }
-.youtube-section-head label { display: flex; align-items: center; gap: 8px; color: #cbbdd8; font-size: .85rem; }
+.youtube-section-head label { display: flex; align-items: center; gap: 8px; color: #c4c8d1; font-size: .85rem; }
 .youtube-section-head select { width: auto; }
 .youtube-section-head label { flex-direction: row; }
 .youtube-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
@@ -33,8 +33,8 @@ body:has(:is(#youtube-view, #creators-view):not([hidden])) :is(main > header, ma
   margin: 0;
   padding: 0;
   position: relative;
-  background: #342944;
-  border: 1px solid #5e4c71;
+  background: #651e08;
+  border: 1px solid #af340e;
   border-radius: 20px;
   cursor: pointer;
 }
@@ -46,11 +46,11 @@ body:has(:is(#youtube-view, #creators-view):not([hidden])) :is(main > header, ma
   left: 3px;
   top: 3px;
   border-radius: 50%;
-  background: #f8eefb;
+  background: #f3f4f6;
 }
-#creators-view .creator-top input[type="checkbox"]:checked { background: #b82d65; border-color: #ff86be; }
+#creators-view .creator-top input[type="checkbox"]:checked { background: #d43f11; border-color: #ffa286; }
 #creators-view .creator-top input[type="checkbox"]:checked::after { left: 17px; }
-.youtube-dot { color: #ff729a; margin-right: 6px; }
+.youtube-dot { color: #ff9372; margin-right: 6px; }
 .youtube-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 225px), 1fr));
@@ -61,15 +61,15 @@ body:has(:is(#youtube-view, #creators-view):not([hidden])) :is(main > header, ma
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #171122;
-  border: 1px solid #362948;
+  background: #16181d;
+  border: 1px solid #691f08;
   border-radius: 12px;
 }
 .youtube-thumb {
   display: block;
   position: relative;
   aspect-ratio: 16 / 9;
-  background: #251b32;
+  background: #22252b;
 }
 .youtube-thumb img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .youtube-live-label {
@@ -78,25 +78,25 @@ body:has(:is(#youtube-view, #creators-view):not([hidden])) :is(main > header, ma
   bottom: 9px;
   padding: 4px 7px;
   color: white;
-  background: #b81949;
+  background: #c13910;
   border-radius: 5px;
   font-size: .75rem;
   font-weight: 800;
 }
 .youtube-card-details { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; flex: 1; }
 .youtube-card-details h3 { margin: 0; font-size: .98rem; overflow-wrap: anywhere; }
-.youtube-card-details p { margin: 0; color: #c8bad6; font-size: .82rem; }
+.youtube-card-details p { margin: 0; color: #c1c5cf; font-size: .82rem; }
 .youtube-use { margin-top: auto; }
 .youtube-empty {
   grid-column: 1 / -1;
   margin: 0;
   padding: 14px;
-  color: #c8bad6;
-  background: #171122;
-  border: 1px solid #302642;
+  color: #c1c5cf;
+  background: #16181d;
+  border: 1px solid #601c08;
   border-radius: 10px;
 }
-#youtube-live-count:not([hidden]) { color: #ff9ab9; white-space: nowrap; }
+#youtube-live-count:not([hidden]) { color: #ffb29a; white-space: nowrap; }
 @media (max-width: 760px) {
   html body .sidebar { flex-wrap: wrap; gap: 5px; }
   .sidebar .brand { flex-basis: 100%; }

@@ -1,4 +1,4 @@
-// NeonClipping composer: the first screen is a link box, one big button and an Activity list.
+// Clipynator composer: the first screen is a link box, one big button and an Activity list.
 // Everything else is grouped behind one "Advanced" button. It only moves existing elements (ids and listeners stay intact).
 (function () {
   const $ = id => document.getElementById(id);
@@ -23,7 +23,7 @@
     if (rest.length) groups.splice(3, 0, { key: 'search', label: '🔎 Transcript & review', panels: rest });
 
     const head = importPanel.querySelector('.section-head h2');
-    if (head) head.innerHTML = 'Paste a link. <em>Get clips.</em>';
+    if (head) head.innerHTML = 'Turn a stream into <em>Shorts</em>';
 
     // ---- Activity (what is running and what is waiting)
     const activity = document.createElement('section');

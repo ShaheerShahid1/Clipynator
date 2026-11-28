@@ -105,7 +105,7 @@
   dialog.innerHTML = `<header class="campaign-header">
     <div><h2 id="campaign-title">Campaigns</h2>
       <p>Find a clipping brief and earn on eligible posts.</p>
-      <p class="campaign-disclosure" hidden>NeonClipping may earn a commission through links marked Affiliate link.</p>
+      <p class="campaign-disclosure" hidden>Clipynator may earn a commission through links marked Affiliate link.</p>
     </div>
     <button type="button" class="mini-btn" data-campaign-close autofocus>Close</button>
   </header>

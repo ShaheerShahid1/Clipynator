@@ -1,6 +1,6 @@
 # Adapted from PeakCut studio/games.py. MIT License, Copyright (c) 2026 PeakCut contributors.
 # Permission is hereby granted, free of charge, to any person obtaining a copy of this software, to deal in the Software without restriction,
-# subject to including this copyright notice. NeonClipping additions: Indian favourites (BGMI, Free Fire, GTA RP) and GAME_RULES.
+# subject to including this copyright notice. Clipynator additions: Indian favourites (BGMI, Free Fire, GTA RP) and GAME_RULES.
 """What game is this?
 
 A gaming stream says which game it is: in its title, in the category Twitch shows,

@@ -141,7 +141,7 @@ def stamp(t,ass=False):
 
 # style -> (rest colour, active colour, outline/shadow tags, font size, pop scale %). ASS colours are BGR.
 STYLES={
- 'gta':('&H00EFFF43&','&H00A845FF&',r'\bord4\3c&H00560C31&\shad5\4c&H00FFCC00&\blur0.7',72,0),
+ 'gta':('&H00EFFF43&','&H00A845FF&',r'\bord4\3c&H00560C31&\shad5\4c&H00FFCC00&\blur0.7',84,0),   # 84 (was 72): Bangers is narrow, 72 read small next to the others
  'bold':('&H00FFFFFF&','&H003DF3CB&',r'\bord6\shad4',72,0),
  'hormozi':('&H00FFFFFF&','&H00FFFF00&',r'\bord7\3c&H00000000&\shad4\4c&H80000000&',84,112),
  'mrbeast':('&H0000FFFF&','&H000066FF&',r'\bord9\3c&H00000000&\shad5\4c&H00000000&',90,112),
@@ -166,6 +166,31 @@ STYLE_FLAGS={
 }
 DEFAULT_STYLE='karaoke'
 STYLE_NAMES=tuple(STYLES)+('clean',)
+
+# Bundled Shorts fonts (fonts/, SIL OFL / Apache, licences in fonts/licenses). Every style used to fall back to Arial.
+STYLE_FONTS={'gta':'Bangers','bold':'Montserrat Black','hormozi':'Montserrat Black','mrbeast':'Luckiest Guy','karaoke':'Poppins Black',
+ 'tiktok':'Poppins ExtraBold','pill':'Poppins ExtraBold','oneword':'Anton','cine':'Poppins SemiBold','boxed':'Poppins ExtraBold',
+ 'outlined':'Archivo Black','comic':'Bangers','clean':'Poppins SemiBold'}
+# libass sizes a font by its ascent+descent, and these faces have tall metrics, so at the same size they render much smaller than
+# the Arial the style sizes were tuned on. Measured "WAIT GRASS" at size 100: scale = min(Arial cap height / font's, Arial width / font's),
+# i.e. as big as Arial but never wider, so the line-wrap estimate (tuned on Arial) still keeps lines on screen.
+FONT_SCALE={'Montserrat Black':1.28,'Montserrat ExtraBold':1.30,'Poppins Black':1.57,'Poppins ExtraBold':1.59,'Poppins SemiBold':1.62,
+ 'Anton':1.33,'Bebas Neue':1.18,'Bangers':1.51,'Luckiest Guy':1.10,'Archivo Black':1.09}
+BUNDLED_FONTS=tuple(FONT_SCALE)
+FONTS_SRC=Path(__file__).resolve().parent/'fonts'
+
+def fontsdir(data):
+    """':fontsdir=fonts' for FFmpeg's ass filter, run with cwd=data. The fonts are copied next to the data so the path is always
+    relative (an absolute Windows path needs drive-letter escaping inside a filtergraph, and the data folder can be on another drive)."""
+    import shutil
+    dest=Path(data)/'fonts'
+    try:
+        dest.mkdir(exist_ok=True)
+        for f in FONTS_SRC.glob('*.ttf'):
+            t=dest/f.name
+            if not t.exists() or t.stat().st_size!=f.stat().st_size:shutil.copy2(f,t)
+    except OSError:return ''
+    return ':fontsdir=fonts'
 
 def safe(text):return str(text).replace('\\','/').replace('{','(').replace('}',')').replace('\n',' ')
 
@@ -209,8 +234,12 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
          'Style: Main,Arial,72,&H00FFFFFF,&H0000FFFF,&H00100B18,&H99000000,-1,0,0,0,100,100,0,0,1,5,2,5,50,50,0,1',
          '[Events]','Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text']
     ass.insert(8,'Style: Boxed,Arial,72,&H00FFFFFF,&H0000FFFF,&H00181018,&H00000000,-1,0,0,0,100,100,0,0,3,14,0,5,50,50,0,1')
-    if custom.get('caption_font'):
-        ass[7]=ass[7].replace('Main,Arial,','Main,'+custom['caption_font']+',');ass[8]=ass[8].replace('Boxed,Arial,','Boxed,'+custom['caption_font']+',')
+    font=custom.get('caption_font') or STYLE_FONTS.get(style,'Arial')
+    if font!='Arial':
+        ass[7]=ass[7].replace('Main,Arial,','Main,'+font+',');ass[8]=ass[8].replace('Boxed,Arial,','Boxed,'+font+',')
+    if font in BUNDLED_FONTS:   # these are already heavy weights: the Bold flag would smear them with fake emboldening
+        ass[7]=ass[7].replace(',-1,0,0,0,100,100,',',0,0,0,0,100,100,',1);ass[8]=ass[8].replace(',-1,0,0,0,100,100,',',0,0,0,0,100,100,',1)
+    font_mult=FONT_SCALE.get(font,1)
     flags=STYLE_FLAGS.get(style,{})
     if flags.get('anim') and anim=='highlight':anim=flags['anim']
     font_size=custom.get('caption_size',STYLES.get(style,('','','',58,0))[3])
@@ -228,7 +257,7 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
         rest=ass_color(custom['caption_color']) if 'caption_color' in custom else rest
         active=ass_color(custom['caption_active']) if 'caption_active' in custom else active
         if 'caption_outline' in custom:extra+=BS+'3c'+ass_color(custom['caption_outline'])
-        size=round(custom.get('caption_size',size)*scale)
+        size=round(custom.get('caption_size',size)*font_mult*scale)
         cs=(lambda v:v.lower()) if (style=='clean' or flags.get('lower')) else ((lambda v:v) if flags.get('mixed') else (lambda v:v.upper()))
         ev_style=flags.get('style','Main');at=flags.get('active_tags','');rt=flags.get('rest_tags','')
         pos=BS+'pos('+str(width//2)+','+str(position)+')'+BS+'fs'+str(size)+extra
@@ -256,7 +285,9 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
     if hook.strip():
         import hooks
         lines=hook_lines(hook,width=max(12,int(width/(82*scale*.6))))
-        ass.extend(hooks.events(lines,width,height,hook_y,scale,appearance or {}))
+        # the hook's box and wrap are measured for Arial: give it its own Arial style instead of the caption font
+        ass.insert(9,'Style: Hook,Arial,72,&H00FFFFFF,&H0000FFFF,&H00100B18,&H99000000,-1,0,0,0,100,100,0,0,1,5,2,5,50,50,0,1')
+        ass.extend(e.replace(',Main,,',',Hook,,',1) for e in hooks.events(lines,width,height,hook_y,scale,appearance or {}))
     (folder/(name+'.ass')).write_text('\n'.join(ass),encoding='utf-8')
     (folder/(name+'.srt')).write_text('\n'.join(srt),encoding='utf-8')
     return name+'.ass',name+'.srt'

@@ -1,0 +1,88 @@
+/* Clipynator theme: loaded last, on top of the original stylesheets (whose colours tools/retheme.py already moved to this palette).
+   The originals use "html body X{...!important}" overrides, so these rules match that weight. */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+
+:root{
+  --bg:#0c0d10;--panel:#15171c;--panel-2:#1b1e24;--line:#262a32;--line-2:#323743;
+  --white:#f3f5f8;--muted:#9aa2b1;--faint:#6b7280;
+  --accent:#ff5b2e;--accent-2:#ff7a4f;--accent-soft:rgba(255,91,46,.12);
+  --pink:#ff5b2e;--cyan:#4cc2ff;--lime:#3ddc84;--ok:#3ddc84;--warn:#ffb020;
+  --radius:14px;--radius-sm:10px;
+  --font:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;--font-head:'Space Grotesk','Inter',system-ui,sans-serif;
+}
+html body{background:var(--bg)!important;color:var(--white)!important;font-family:var(--font)!important;-webkit-font-smoothing:antialiased}
+html body :is(h1,h2,h3,.section-head h2){font-family:var(--font-head)!important;letter-spacing:-.01em!important;text-transform:none!important}
+html body :is(h1,h2,h3) em{color:var(--accent)!important;font-style:normal!important}
+html body :is(button,input,select,textarea){font-family:var(--font)!important}
+
+/* ---- sidebar */
+html body .sidebar{background:#0f1014!important;border-right:1px solid var(--line)!important}
+html body .brand{display:flex!important;align-items:center!important;gap:10px!important;color:var(--white)!important;text-decoration:none!important;font-size:0!important;padding:4px 4px 18px!important}
+html body .brand .logo svg{width:34px;height:34px;display:block}
+html body .brand div{font:700 18px/1.1 var(--font-head)!important;color:var(--white)!important;letter-spacing:-.01em!important;text-transform:none!important}
+html body .brand small{display:block!important;font:500 11px/1.4 var(--font)!important;color:var(--muted)!important;letter-spacing:.02em!important;text-transform:none!important;margin-top:2px}
+html body .nav-label{font:600 10.5px/1 var(--font)!important;color:var(--faint)!important;letter-spacing:.09em!important;text-transform:uppercase!important;margin:18px 10px 8px!important}
+html body .nav{display:flex!important;align-items:center!important;gap:10px!important;width:100%!important;border:0!important;border-radius:var(--radius-sm)!important;
+  padding:9px 10px!important;margin:1px 0!important;background:transparent!important;color:#b9c0cc!important;font:500 14px/1.2 var(--font)!important;text-align:left!important;cursor:pointer}
+html body .nav:hover{background:var(--panel-2)!important;color:var(--white)!important}
+html body .nav.active{background:var(--accent-soft)!important;color:var(--accent-2)!important}
+html body .nav .ic{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+html body .nav [data-view] .ic,html body .nav .ic path[d^="M5 4l14"]{fill:none}
+html body .nav span:last-child:not(:only-child){margin-left:auto!important}
+html body #library-count{background:var(--panel-2)!important;color:var(--muted)!important;border-radius:999px!important;padding:1px 8px!important;font:600 11px/1.6 var(--font)!important}
+html body .side-note:empty{display:none!important}
+html body #side-version{display:none!important}              /* updates come from git in this build */
+html body .side-card{background:var(--panel)!important;border:1px solid var(--line)!important;border-radius:var(--radius-sm)!important;color:var(--white)!important}
+html body .side-card .sc-title{font:600 12px var(--font)!important;color:var(--white)!important}
+html body .side-card .sc-line{color:var(--muted)!important}
+html body .sc-bar{background:var(--line)!important}
+html body .sc-bar i{background:var(--accent)!important}
+html body .signature{font:500 11px/1.5 var(--font)!important;color:var(--faint)!important;letter-spacing:0!important;text-transform:none!important;margin-top:auto!important;padding:14px 8px 4px!important}
+html body .signature a{color:var(--muted)!important;text-decoration:none!important}
+html body .signature a:hover{color:var(--white)!important;text-decoration:underline!important}
+
+/* ---- status strip: one "ready" pill when everything is fine, the full list as soon as something is not */
+html body .readiness{background:transparent!important;border:0!important;padding:0!important;margin:0 0 14px!important;display:flex!important;justify-content:flex-end!important;gap:8px!important;flex-wrap:wrap}
+html body .readiness:not(:has(.rd:not(.ok))) .rd{display:none!important}
+html body .readiness:not(:has(.rd:not(.ok))):has(.rd)::after{content:'● All systems ready';font:600 12px var(--font);color:var(--ok);background:rgba(61,220,132,.1);border:1px solid rgba(61,220,132,.25);border-radius:999px;padding:5px 12px}
+html body .readiness:has(.rd:not(.ok)) .rd{background:var(--panel)!important;border:1px solid var(--line)!important;border-radius:999px!important;padding:5px 12px!important;font-size:12px!important}
+html body .readiness .rd:not(.ok){border-color:rgba(255,176,32,.5)!important}
+
+/* ---- panels, inputs, buttons */
+html body .panel,html body .adv{background:var(--panel)!important;border:1px solid var(--line)!important;border-radius:var(--radius)!important;box-shadow:none!important}
+html body .section-head h2{font-size:28px!important;font-weight:700!important;color:var(--white)!important}
+html body #quick-start{display:none!important}
+html body main > footer{display:none!important}
+html body :is(input[type=text],input[type=url],input:not([type]),select,textarea){background:var(--bg)!important;border:1px solid var(--line-2)!important;border-radius:var(--radius-sm)!important;color:var(--white)!important}
+html body :is(input,select,textarea):focus{outline:none!important;border-color:var(--accent)!important;box-shadow:0 0 0 3px var(--accent-soft)!important}
+html body #url{font-size:16px!important;padding:16px 18px!important}
+html body button.primary,html body .primary{background:var(--accent)!important;color:#fff!important;border:0!important;border-radius:var(--radius-sm)!important;font-weight:600!important;box-shadow:none!important;background-image:none!important}
+html body button.primary:hover{background:var(--accent-2)!important}
+html body #make{background:var(--accent)!important;background-image:none!important;color:#fff!important;font:700 16px var(--font)!important;letter-spacing:0!important}
+html body #make:hover{background:var(--accent-2)!important}
+html body #link{background:transparent!important;color:var(--white)!important;border:1px solid var(--line-2)!important;font-weight:600!important}
+html body #link:hover{border-color:var(--muted)!important;background:var(--panel-2)!important}
+html body .upload{background:var(--panel-2)!important;border:1px solid var(--line-2)!important;border-radius:var(--radius-sm)!important;color:var(--white)!important}
+html body :is(.secondary,.mini-btn){background:var(--panel-2)!important;border:1px solid var(--line-2)!important;color:var(--white)!important;border-radius:var(--radius-sm)!important}
+html body .linklike{color:var(--muted)!important}
+html body .linklike:hover{color:var(--white)!important}
+
+/* ---- speed tiles */
+html body .mt{background:var(--bg)!important;border:1px solid var(--line)!important;border-radius:var(--radius)!important;color:var(--white)!important}
+html body .mt:hover{border-color:var(--line-2)!important}
+html body .mt.on{border-color:var(--accent)!important;background:linear-gradient(180deg,var(--accent-soft),transparent)!important;box-shadow:none!important}
+html body .composer-empty{background:transparent!important;border:1px dashed var(--line-2)!important;border-radius:var(--radius)!important;color:var(--muted)!important}
+html body .composer-empty b{color:var(--white)!important}
+
+/* ---- dialogs */
+html body dialog{background:var(--panel)!important;border:1px solid var(--line-2)!important;border-radius:16px!important;color:var(--white)!important;box-shadow:0 24px 60px rgba(0,0,0,.55)!important}
+html body dialog::backdrop{background:rgba(5,6,8,.7)!important;backdrop-filter:blur(3px)}
+
+/* ---- scrollbars */
+html body ::-webkit-scrollbar{width:10px;height:10px}
+html body ::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:10px;border:2px solid var(--bg)}
+html body ::-webkit-scrollbar-track{background:transparent}
+
+/* sections of the original app that are not part of this build: their scripts switch them back on, so hide them here */
+html body :is(#side-campaigns,.nav[data-view=youtube]){display:none!important}
+html body #creators-browse{display:none!important}

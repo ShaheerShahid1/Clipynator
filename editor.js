@@ -36,7 +36,11 @@
   const ASPECTS = [['vertical', '9:16'], ['square', '1:1'], ['portrait', '4:5'], ['threefour', '3:4'], ['landscape', '16:9']];
   const HOOKS = [['impact', 'Impact'], ['neon', 'Neon'], ['banner', 'Banner'], ['box', 'Box']];
   const PRESETS = [['shorts', 'YouTube Shorts', 180], ['tiktok', 'TikTok', 600], ['reels', 'Instagram Reels', 90]];
-  const FONTS = ['Arial', 'Arial Black', 'Impact', 'Verdana', 'Georgia', 'Nirmala UI', 'DejaVu Sans', 'Liberation Sans'];
+  const FONTS = ['Montserrat Black', 'Montserrat ExtraBold', 'Poppins Black', 'Poppins ExtraBold', 'Poppins SemiBold', 'Anton', 'Bebas Neue', 'Bangers', 'Luckiest Guy', 'Archivo Black',
+    'Arial', 'Arial Black', 'Impact', 'Verdana', 'Georgia', 'Nirmala UI', 'DejaVu Sans', 'Liberation Sans'];
+  // same as captions.STYLE_FONTS, so the live preview uses the font the export burns in
+  const STYLE_FONT = { gta: 'Bangers', bold: 'Montserrat Black', hormozi: 'Montserrat Black', mrbeast: 'Luckiest Guy', karaoke: 'Poppins Black', tiktok: 'Poppins ExtraBold',
+    pill: 'Poppins ExtraBold', oneword: 'Anton', cine: 'Poppins SemiBold', boxed: 'Poppins ExtraBold', outlined: 'Archivo Black', comic: 'Bangers', clean: 'Poppins SemiBold' };
   const COLORS = ['#FFFFFF', '#FFE14A', '#FF3D6E', '#4FF0FF', '#3DDC84', '#FF8A00', '#A66BFF', '#000000'];
   const SIZES = [['S', 44], ['M', 58], ['L', 74], ['XL', 92]];
   const LOOKS = [['Normal', 0, 1, 1, 0], ['Vivid', .02, 1.15, 1.35, .3], ['Bright', .1, 1.05, 1.1, .1], ['Moody', -.08, 1.2, .85, .2], ['Sharp', 0, 1.1, 1, .9]];
@@ -119,7 +123,7 @@
         if (!response.ok) throw new Error('Could not make the reaction GIF.');
         const objectUrl = URL.createObjectURL(await response.blob());
         const download = document.createElement('a');
-        download.href = objectUrl; download.download = 'NeonClipping-reaction.gif'; download.click();
+        download.href = objectUrl; download.download = 'Clipynator-reaction.gif'; download.click();
         setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
       } catch (error) {
         note(error.message);
@@ -236,7 +240,8 @@
     const rw = rel(st.pieces), idx = rw.findIndex(w => vt >= w.start && vt < w.end);
     const [, base, hi] = STYLES[st.caption_style] || STYLES.karaoke;
     cap.style.display = ''; cap.style.top = clamp(100 * st.caption_y / 1920, 15, 92) + '%';
-    cap.style.fontFamily = st.caption_font ? '"' + st.caption_font + '",sans-serif' : '';
+    const capFont = st.caption_font || STYLE_FONT[st.caption_style];
+    cap.style.fontFamily = capFont ? '"' + capFont + '",sans-serif' : '';
     cap.style.fontSize = ((st.caption_size || 58) / 58) * 0.95 + 'em';
     if (idx < 0) { cap.innerHTML = '<span class="ghost">⇕ drag captions</span>'; return; }
     const per = Number(st.caption_max_words) || (st.caption_style === 'oneword' ? 1 : 4), from = idx - (idx % per);
@@ -560,7 +565,7 @@
       const result = await req('/editor-export', { file });
       const download = document.createElement('a');
       download.href = result.download;
-      download.download = 'NeonClipping-editing-tracks.zip';
+      download.download = 'Clipynator-editing-tracks.zip';
       download.click();
       note('Editing tracks ready. Extract the ZIP and import the XML.');
     } catch (error) {
@@ -629,7 +634,7 @@
   function init() {
     if ($('clip-editor-view')) return; const nav = document.querySelector('[data-view=library]'); if (!nav) return;
     build();
-    const btn = document.createElement('button'); btn.className = 'nav'; btn.type = 'button'; btn.id = 'nav-clip-editor'; btn.innerHTML = '✎ &nbsp; Editor'; nav.after(btn);
+    const btn = document.createElement('button'); btn.className = 'nav'; btn.type = 'button'; btn.id = 'nav-clip-editor'; btn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Editor'; nav.after(btn);
     const views = ['editor-view', 'library-view', 'youtube-view', 'creators-view', 'clip-editor-view'];
     btn.onclick = () => { document.querySelectorAll('.nav').forEach(x => x.classList.toggle('active', x === btn)); views.forEach(v => { const el = $(v); if (el) el.hidden = v !== 'clip-editor-view'; }); show(); };
     document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => { $('clip-editor-view').hidden = true; btn.classList.remove('active'); if (playing) togglePlay(); }));

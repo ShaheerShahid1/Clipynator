@@ -5,7 +5,8 @@ import re
 import threading
 
 KEYS=('caption_font','caption_size','caption_color','caption_active','caption_outline','caption_max_words')
-FONTS=('Arial','Arial Black','Impact','Verdana','Georgia','Nirmala UI','DejaVu Sans','Liberation Sans')
+FONTS=('Montserrat Black','Montserrat ExtraBold','Poppins Black','Poppins ExtraBold','Poppins SemiBold','Anton','Bebas Neue','Bangers','Luckiest Guy','Archivo Black',
+       'Arial','Arial Black','Impact','Verdana','Georgia','Nirmala UI','DejaVu Sans','Liberation Sans')   # bundled ones first (fonts/)
 
 def appearance(body):
     result={}

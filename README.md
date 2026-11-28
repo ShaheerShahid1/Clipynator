@@ -1,3 +1,19 @@
+# Clipynator
+
+A customised build of [NeonClipping](https://github.com/iamajmeena/neonclipping) by Ajay K Meena, for clipping game streams into YouTube Shorts. Licensed AGPL-3.0, like the original (see LICENSE and NOTICE).
+
+Changes in this build:
+- **Audio mastering:** every export is compressed and normalised to -14 LUFS (YouTube playback level). See `mastering.py`.
+- **Caption fonts:** 10 bundled Shorts fonts (Montserrat, Poppins, Anton, Bebas Neue, Bangers, Luckiest Guy, Archivo Black), each caption style mapped to one and size-matched. See `fonts/` and `captions.py`.
+- **New look:** Clipynator branding, a neutral dark theme with an orange accent (`theme.css`, palette moved with `tools/retheme.py`), simpler navigation, compact status pill.
+- **Removed:** promo banner, donate prompts, supporters list, "Report a problem" buttons, the YouTube feed and Campaigns pages (hidden, code kept).
+
+Run it: `./run.ps1` (Windows), then open http://127.0.0.1:8770.
+
+The original NeonClipping README follows.
+
+---
+
 # NeonClipping
 
 **Paste a link. Get captioned 9:16 clips in about two minutes. Free, local, open-source.**

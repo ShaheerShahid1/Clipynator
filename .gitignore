@@ -77,3 +77,9 @@ __pycache__/
 !NOTICE
 !CLA.md
 !CONTRIBUTING.md
+!fonts/
+!fonts/*.ttf
+!fonts/licenses/
+!fonts/licenses/*.txt
+!theme.css
+!tools/retheme.py

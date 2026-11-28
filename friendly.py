@@ -26,7 +26,7 @@ RULES = [
      'This video is not available any more (removed, deleted or wrong link). Check the link by opening it in your browser.',
      'Video ab available nahi hai ya link galat hai. Browser mein link kholke check karo.'),
     (r'unsupported url|no video formats found|is not a valid url|unable to extract',
-     'This link is not a video NeonClipping can read. Paste the link of one video (YouTube, Twitch or Kick), not a channel, search or playlist page.',
+     'This link is not a video Clipynator can read. Paste the link of one video (YouTube, Twitch or Kick), not a channel, search or playlist page.',
      'Ye link video ka nahi hai. Ek video ka seedha link paste karo.'),
     (r'getaddrinfo|name resolution|network is unreachable|connection (?:reset|refused|aborted)|timed out|timeout|remote end closed|ssl|connection error|failed to connect',
      'No internet, or a very slow connection, so the video could not be fetched. Check your internet and press Make clips again. On mobile data or a VPN YouTube may also block downloads: try Wi-Fi.',

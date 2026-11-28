@@ -77,20 +77,20 @@
   }
 
   function shortcutPane() {
-    $('st-body').innerHTML = '<p class="muted">Come back to NeonClipping in one click. The shortcut opens it if it is running and starts it if not.</p>' +
+    $('st-body').innerHTML = '<p class="muted">Come back to Clipynator in one click. The shortcut opens it if it is running and starts it if not.</p>' +
       '<div class="kd-grid"><button type="button" class="kd-p" data-sc="desk"><b>🖥 Desktop + Start Menu</b><small>An icon on your Desktop and in the Start Menu (Windows), or on the Desktop (Mac / Linux).</small></button>' +
       '<button type="button" class="kd-p" data-sc="app"><b>⬇ Install as an app</b><small>Its own window and taskbar icon from Chrome or Edge, no browser tabs.</small></button></div><p class="muted" id="sc-note"></p>';
   }
   async function shortcutAction(kind) {
     const note = t => { const n = $('sc-note'); if (n) n.innerHTML = t; };
     if (kind === 'desk') { note('Making it…'); try { const r = await request('/shortcut', {}); note(r.made && r.made.length ? '✓ ' + esc(r.note) : '✗ ' + esc(r.note)); } catch (e) { note('✗ ' + esc(e.message)); } return; }
-    if (installPrompt) { installPrompt.prompt(); const c = await installPrompt.userChoice.catch(() => ({})); note(c.outcome === 'accepted' ? '✓ Installed. Find NeonClipping in your Start Menu / apps.' : 'Not installed.'); installPrompt = null; return; }
+    if (installPrompt) { installPrompt.prompt(); const c = await installPrompt.userChoice.catch(() => ({})); note(c.outcome === 'accepted' ? '✓ Installed. Find Clipynator in your Start Menu / apps.' : 'Not installed.'); installPrompt = null; return; }
     note('In Chrome: menu <b>⋮</b> → <b>Cast, save and share</b> → <b>Install page as app</b>. In Edge: menu <b>…</b> → <b>Apps</b> → <b>Install this site as an app</b>.');
   }
   function addSidebarItem() {
     const side = document.querySelector('aside.sidebar'); if (!side || $('side-settings')) return;
     const navs = side.querySelectorAll('.nav'); const last = navs[navs.length - 1]; if (!last) return;
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'nav'; b.id = 'side-settings'; b.innerHTML = '⚙ &nbsp; Settings';
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'nav'; b.id = 'side-settings'; b.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings';
     b.onclick = () => settingsDialog('key');
     const campaigns = $('side-campaigns');
     if (campaigns) campaigns.before(b); else last.after(b);

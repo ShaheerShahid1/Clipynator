@@ -18,6 +18,7 @@ import math
 import layouts
 from layouts import CATALOG, geometry, render_graph, text_positions, output_settings
 import captions
+import mastering  # loudness / compression on every exported clip
 from captions import transcribe, large_v3, write as write_captions, ANIMS, ascii_fold, collapse_repeats
 from translit import DEVA as DEVA_RX
 import glossary
@@ -80,8 +81,13 @@ def cover_image(id:str):
  return FileResponse(path,media_type='image/jpeg')
 @app.get('/assets/{name}')
 def assets(name:str):
- if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio.js','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css'):raise HTTPException(404)
+ if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio.js','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','theme.css'):raise HTTPException(404)
  return FileResponse(ROOT/name)
+@app.get('/fonts/{name}')
+def font_file(name:str):
+ p=captions.FONTS_SRC/name
+ if not name.endswith('.ttf') or '/' in name or '\\' in name or not p.is_file():raise HTTPException(404)
+ return FileResponse(p,media_type='font/ttf',headers={'Cache-Control':'max-age=86400'})
 @app.get('/text/{id}/{kind}')
 def text_file(id:str,kind:str):
  if not id.isalnum() or kind not in ('srt','ass','vtt'):raise HTTPException(404)
@@ -103,7 +109,7 @@ def library():
       import learn;wt_=st_.get('weights_used') if isinstance(st_.get('weights_used'),dict) else learn.DEFAULT
       sc_=min(99,round(100*learn.score(st_['features'],{k:float(wt_.get(k,learn.DEFAULT[k])) for k in learn.FEATURES})))
      except Exception:sc_=None
-    records.append({'score':sc_,'score_parts':st_.get('viral_parts') or {},'id':f.stem,'title':j.get('settings',{}).get('title') or 'NeonClipping clip','created':f.stat().st_mtime,'meta':result.get('meta',{}),'settings':j.get('settings',{}),'srt':bool(result.get('srt')) and (DATA/(f.stem+'.srt')).exists(),**app.reedit_metadata(f.stem,j,groups)})
+    records.append({'score':sc_,'score_parts':st_.get('viral_parts') or {},'id':f.stem,'title':j.get('settings',{}).get('title') or 'Clipynator clip','created':f.stat().st_mtime,'meta':result.get('meta',{}),'settings':j.get('settings',{}),'srt':bool(result.get('srt')) and (DATA/(f.stem+'.srt')).exists(),**app.reedit_metadata(f.stem,j,groups)})
   except (ValueError,OSError):pass
  return sorted(records,key=lambda j:j['created'],reverse=True)
 
@@ -212,7 +218,7 @@ def start_export(b,job=None):
    if visible_words:
     (DATA/(job+'.vtt')).write_text(subtitles.write_track(subtitles.parse_track((DATA/srt).read_text(encoding='utf-8'),allow_overlap=True),'vtt',allow_overlap=True),encoding='utf-8')
    if plan:styling.append_ass(DATA/ass,plan,dur)
-   fc=g2+f';[base]ass=filename={ass}[v]'
+   fc=g2+f';[base]ass=filename={ass}{captions.fontsdir(DATA)}[v]'
    audio_source='[0:a]'
    has_audio=(plan.has_audio if plan else styling.source_info(src)[1]) if spans or effect_cues else False
    if spans and has_audio:
@@ -234,7 +240,7 @@ def start_export(b,job=None):
     vol=float(b.get('voice_volume',1))
     if vol!=1 and 0<=vol<=2:voice_af='volume=%.2f'%vol
    except (TypeError,ValueError):pass
-   audio_filters=','.join(x for x in (voice_af,fade_af) if x)
+   audio_filters=','.join(x for x in (voice_af,mastering.chain(),fade_af) if x)   # master before the fade so the fade stays a fade
    if audio_filters and amap:
     fc+=f';{amap}{audio_filters}[audio_finish]';amap='[audio_finish]';audio_filters=''
    state[job].update(message='Rendering vertical clip with '+style+' captions' if visible_words else 'Rendering vertical clip')
@@ -936,7 +942,7 @@ def readiness_fix(body:dict):
 
 @app.get('/readiness')
 def readiness():
- """One-line health of everything NeonClipping needs, each with a plain fix, shown at the top of the page."""
+ """One-line health of everything Clipynator needs, each with a plain fix, shown at the top of the page."""
  import compat,ytdl,encoders,smart
  items=[]
  def add(key,label,ok,detail,fix=''):items.append({'key':key,'label':label,'ok':bool(ok),'detail':detail,'fix':fix})
@@ -945,7 +951,7 @@ def readiness():
  except Exception:enc='libx264'
  add('encoder','Encoder',True,{'h264_nvenc':'NVIDIA GPU','h264_amf':'AMD GPU','h264_qsv':'Intel GPU','h264_videotoolbox':'Apple GPU'}.get(enc,'CPU'))
  runtimes=sorted(ytdl.js_runtimes())
- add('youtube','YouTube',bool(runtimes),'JS runtime: '+', '.join(runtimes) if runtimes else 'no JS runtime','Install Deno (winget install DenoLand.Deno) so YouTube shows every quality, then restart NeonClipping.')
+ add('youtube','YouTube',bool(runtimes),'JS runtime: '+', '.join(runtimes) if runtimes else 'no JS runtime','Install Deno (winget install DenoLand.Deno) so YouTube shows every quality, then restart Clipynator.')
  model=smart._model(False)
  add('ai','AI model',bool(model),(model[6:]+' (cloud)') if model and model.startswith('cloud:') else (model or 'Ollama not running (optional)'),'Optional: install Ollama and run: ollama pull llama3.2:3b for smarter titles and moment picking.')
  try:free=shutil.disk_usage(DATA).free/1024**3

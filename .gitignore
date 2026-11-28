@@ -89,3 +89,8 @@ __pycache__/
 !tasks.js
 !creator-style.js
 !people.js
+!feedback.js
+!feedback.css
+!publish-card.js
+!studio-page.js
+!studio-page.css

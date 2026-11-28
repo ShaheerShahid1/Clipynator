@@ -1,0 +1,54 @@
+/* App-wide feedback (feedback.js). Loaded last, so it wins over the older styles. */
+
+/* the Live Preview bar belongs to Create clips only */
+html body:not([data-view="create"]) .right-bar{display:none!important}
+@media(min-width:1281px){html body.rb-open:not([data-view="create"]){padding-right:0!important}}
+
+/* buttons: a quiet border, so the selected one can stand out (every button used to have an orange border) */
+html body button:not(.primary):not(.upload-btn):not(.nav){border-color:#30343d!important}
+html body button:not(.primary):not(.upload-btn):not(.nav):hover{border-color:#5a606d!important}
+html body button:active:not(:disabled){transform:translateY(1px)}
+html body button:focus-visible{outline:2px solid var(--accent,#ff5b2e)!important;outline-offset:2px}
+
+/* selected = filled, bright border, tick */
+html body :is(.caption-choice.active,.choice.active,[data-preset].on,.rb-style.on,.rb-lay.on,.rb-chip.on,.ed-chip.on,.st-tabs button.on,#rb-tabs .on,#ed-tabs .on,.tabs .tab.on,.mode-card.on,.up-platforms .on){
+  background:color-mix(in srgb,var(--accent,#ff5b2e) 16%,#1c1e23)!important;border-color:var(--accent,#ff5b2e)!important;
+  box-shadow:0 0 0 1px var(--accent,#ff5b2e),0 0 18px -6px var(--accent,#ff5b2e)!important;color:#fff!important}
+html body :is(.caption-choice,.choice,.rb-style,.rb-lay){position:relative}
+html body :is(.caption-choice.active,.choice.active,.rb-style.on,.rb-lay.on)::after{
+  content:"✓";position:absolute;top:6px;right:6px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;
+  font:800 11px/1 system-ui,sans-serif;color:#fff;background:var(--accent,#ff5b2e);box-shadow:0 2px 6px rgba(0,0,0,.4);pointer-events:none}
+html body :is(.caption-choice,.choice,.rb-style,.rb-lay):not(.active):not(.on){opacity:.82}
+html body :is(.caption-choice,.choice,.rb-style,.rb-lay):not(.active):not(.on):hover{opacity:1}
+
+/* a button working on something: spinner, then a short green or red flash */
+html body button.is-busy{position:relative;color:transparent!important;pointer-events:none}
+html body button.is-busy::before{content:"";position:absolute;inset:0;margin:auto;width:16px;height:16px;border-radius:50%;
+  border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:fb-spin .7s linear infinite}
+html body button.is-ok{box-shadow:0 0 0 2px #3ddc84!important}
+html body button.is-err{box-shadow:0 0 0 2px #ff5a5a!important;animation:fb-shake .3s}
+@keyframes fb-spin{to{transform:rotate(360deg)}}
+@keyframes fb-shake{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+
+/* toasts */
+#toasts{position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:9999;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;max-width:min(560px,92vw)}
+#toasts .toast{background:#1b1e24;color:#f3f5f8;border:1px solid #30343d;border-left:4px solid #3ddc84;border-radius:10px;padding:10px 16px;
+  font:600 13.5px/1.35 var(--font,system-ui);box-shadow:0 10px 30px rgba(0,0,0,.45);animation:fb-in .18s ease-out;transition:opacity .35s,transform .35s}
+#toasts .toast.err{border-left-color:#ff5a5a}
+#toasts .toast.out{opacity:0;transform:translateY(-8px)}
+@keyframes fb-in{from{opacity:0;transform:translateY(-10px)}}
+@media (prefers-reduced-motion:reduce){#toasts .toast,html body button.is-err{animation:none}}
+
+/* My clips: publishing card (publish-card.js) */
+html body .publish-card{display:flex;flex-direction:column;gap:12px}
+html body .pc-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap}
+html body .pc-head h2{margin:0 0 4px;font-size:20px}
+html body .pc-head p{margin:0;max-width:640px;font-size:13.5px}
+html body .pc-actions{display:flex;gap:8px}
+html body .pc-rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px}
+html body .pc-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel-2,#1b1e24);border:1px solid #30343d;border-radius:10px;padding:10px 12px;font-size:13px}
+html body .pc-row b{min-width:96px}
+html body .pc-row span:not(.pc-dot){flex:1;min-width:150px;color:var(--muted,#9aa2b1)}
+html body .pc-dot{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:800 12px system-ui;flex:none;color:#0c0d10}
+html body .pc-dot.ok{background:#3ddc84}
+html body .pc-dot.off{background:#ffb020}

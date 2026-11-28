@@ -51,11 +51,11 @@
     const html = '<input type="search" class="lf-search" data-lf="q" placeholder="Search titles and hooks" value="' + esc(f.q) + '">' +
       select('rating', 'Rating', [['any', 'Any'], ['5', '★★★★★'], ['4', '★★★★ and up'], ['3', '★★★ and up'], ['low', '★–★★'], ['none', 'Not rated']]) +
       select('uploaded', 'Uploaded', [['any', 'Any'], ['yes', 'Uploaded anywhere'], ['youtube', 'On YouTube'], ['tiktok', 'On TikTok'], ['no', 'Not uploaded']]) +
-      select('score', 'Viral score', [['any', 'Any'], ['80', '80+'], ['70', '70+ (ready to post)'], ['mid', '50–69'], ['low', 'Under 50'], ['none', 'No score']]) +
+      select('score', 'AI pick', [['any', 'Any'], ['80', '80+'], ['70', '70+ (ready to post)'], ['mid', '50–69'], ['low', 'Under 50'], ['none', 'No score']]) +
       select('game', 'Game', [['any', 'Any']].concat(games.map(g => [g, g]))) +
       select('layout', 'Layout', [['any', 'Any']].concat(layouts.map(l => [l, l]))) +
       select('when', 'Made', [['any', 'Any time'], ['today', 'Today'], ['week', 'Last 7 days'], ['month', 'Last 30 days']]) +
-      select('sort', 'Sort', [['new', 'Newest first'], ['old', 'Oldest first'], ['score', 'Highest viral score'], ['rating', 'Highest rating']]) +
+      select('sort', 'Sort', [['new', 'Newest first'], ['old', 'Oldest first'], ['score', 'Highest AI pick'], ['rating', 'Highest rating']]) +
       '<button type="button" class="mt-link" data-lf-reset>Clear filters</button><small class="muted" id="lf-count"></small>';
     if (!bar) {
       bar = document.createElement('div'); bar.id = 'lib-filters'; bar.className = 'lib-filters';

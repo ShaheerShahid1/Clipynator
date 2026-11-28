@@ -381,6 +381,40 @@ def reveal(path):
         subprocess.Popen(['explorer', '/select,', str(path)])
 
 
+# ---------- real numbers for My clips: views, likes, comments of uploaded YouTube videos
+# Only fetched when you press "Update stats" in My clips (one API call per 50 videos = 1 quota unit), then saved, so the
+# cards show the last known numbers without asking YouTube again.
+def stats_file(data):
+    return Path(data) / 'youtube_stats.json'
+
+
+def saved_stats(data):
+    """{'updated': ts or 0, 'videos': {id: {'views','likes','comments','gone'}}} as last fetched."""
+    try:
+        return json.loads(stats_file(data).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {'updated': 0, 'videos': {}}
+
+
+def refresh_stats(data):
+    """Ask YouTube once for every uploaded video (batches of 50). Returns the saved result."""
+    import social
+    ids = [u['id'] for ups in youtube_uploads(data).values() for u in ups]
+    ids = [i for i in dict.fromkeys(ids) if re.fullmatch(r'[\w-]{11}', str(i))]
+    videos = {}
+    for k in range(0, len(ids), 50):
+        chunk = ids[k:k + 50]
+        items = social.call('GET', social.YT + '/videos', 'youtube', params={'part': 'statistics', 'id': ','.join(chunk)}).json().get('items', [])
+        got = {it.get('id'): it.get('statistics') or {} for it in items}
+        for i in chunk:
+            st = got.get(i)
+            num = lambda key: int(st[key]) if st and str(st.get(key, '')).isdigit() else None
+            videos[i] = {'views': num('viewCount'), 'likes': num('likeCount'), 'comments': num('commentCount'), 'gone': st is None}
+    out = {'updated': time.time(), 'videos': videos, 'calls': -(-len(ids) // 50)}
+    stats_file(data).write_text(json.dumps(out), encoding='utf-8')
+    return out
+
+
 def published_today(data):
     start = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
     with db(data) as con:
@@ -745,6 +779,21 @@ def attach(app, data):
             raise HTTPException(400, 'Paste the client secret too.')
         social_accounts.app_credentials('youtube', {'client_id': cid, 'client_secret': secret})
         return {'ok': True}
+
+    @app.get('/autopost/stats')
+    def ap_stats(request: Request):
+        """The last fetched YouTube numbers. Never calls YouTube."""
+        local(request)
+        return saved_stats(data)
+
+    @app.post('/autopost/stats/refresh')
+    def ap_stats_refresh(request: Request):
+        """The Update stats button: one YouTube call per 50 uploaded videos."""
+        local(request)
+        try:
+            return refresh_stats(data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     @app.post('/autopost/tiktok-app')
     def ap_tiktok_app(request: Request, body: dict):

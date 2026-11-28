@@ -143,8 +143,18 @@ def _scrub(text, key):
     return re.sub(r'(?i)(bearer\s+)[A-Za-z0-9._\-]+', r'\1***', text)[-300:]
 
 
-def _chat(cfg, prompt, budget, temperature, json_mode, timeout=60):
+# Reasoning models (gpt-oss, qwen3, deepseek-r1, o-series) think before they answer and the hidden thinking counts toward max_tokens:
+# with the small budgets used here (30 for the test, ~250 for a moment) they ran out mid-thought and returned an empty answer.
+REASONING = re.compile(r'gpt-oss|qwen-?3|deepseek-r1|(^|/)o\d|reason', re.I)
+THINK_ROOM = 1024
+
+
+def _chat(cfg, prompt, budget, temperature, json_mode, timeout=60, effort=True):
     body = {'model': cfg['model'], 'messages': [{'role': 'user', 'content': prompt}], 'temperature': temperature, 'max_tokens': int(budget)}
+    if REASONING.search(cfg['model']):
+        body['max_tokens'] = int(budget) + THINK_ROOM
+        if effort:
+            body['reasoning_effort'] = 'low'
     if json_mode:
         body['response_format'] = {'type': 'json_object'}
     headers = {'Content-Type': 'application/json', 'User-Agent': 'Clipynator'}
@@ -161,11 +171,15 @@ def cloud_complete(prompt, budget=250, temperature=.25, json_mode=True):
     if not cfg:
         raise RuntimeError('Cloud AI is not set up.')
     last = None
-    for attempt in range(3):
+    effort = True
+    for attempt in range(4):
         try:
-            return _chat(cfg, prompt, budget, temperature, json_mode)
+            return _chat(cfg, prompt, budget, temperature, json_mode, effort=effort)
         except urllib.error.HTTPError as e:
             last = e
+            if e.code == 400 and effort and REASONING.search(cfg['model']):
+                effort = False                         # provider or model does not take reasoning_effort
+                continue
             if e.code == 400 and json_mode:
                 json_mode = False                      # some providers or models reject response_format
                 continue

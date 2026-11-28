@@ -25,7 +25,8 @@
       const s = c.settings || {};
       return (!q || (c.title || '').toLowerCase().includes(q) || (s.hook || '').toLowerCase().includes(q)) &&
         RATING[f.rating](c.rating || 0) && SCORE[f.score](c.score) && WHEN[f.when](c.created * 1000) &&
-        (f.uploaded === 'any' || (f.uploaded === 'yes') === !!(c.uploads && c.uploads.length)) &&
+        (f.uploaded === 'any' || (['youtube', 'tiktok'].includes(f.uploaded) ? (c.uploads || []).some(u => u.platform === f.uploaded)
+          : (f.uploaded === 'yes') === !!(c.uploads && c.uploads.length))) &&
         (f.game === 'any' || (s.game_name || 'Unknown game') === f.game) &&
         (f.layout === 'any' || (s.layout || 'stack') === f.layout);
     }).sort(SORT[f.sort] || SORT.new);
@@ -49,7 +50,7 @@
     if (bar && bar.dataset.sig === sig) return;            // same choices: keep the bar (and the search box focus)
     const html = '<input type="search" class="lf-search" data-lf="q" placeholder="Search titles and hooks" value="' + esc(f.q) + '">' +
       select('rating', 'Rating', [['any', 'Any'], ['5', '★★★★★'], ['4', '★★★★ and up'], ['3', '★★★ and up'], ['low', '★–★★'], ['none', 'Not rated']]) +
-      select('uploaded', 'Uploaded', [['any', 'Any'], ['yes', 'Uploaded'], ['no', 'Not uploaded']]) +
+      select('uploaded', 'Uploaded', [['any', 'Any'], ['yes', 'Uploaded anywhere'], ['youtube', 'On YouTube'], ['tiktok', 'On TikTok'], ['no', 'Not uploaded']]) +
       select('score', 'Viral score', [['any', 'Any'], ['80', '80+'], ['70', '70+ (ready to post)'], ['mid', '50–69'], ['low', 'Under 50'], ['none', 'No score']]) +
       select('game', 'Game', [['any', 'Any']].concat(games.map(g => [g, g]))) +
       select('layout', 'Layout', [['any', 'Any']].concat(layouts.map(l => [l, l]))) +

@@ -105,6 +105,30 @@ async def _log_upload(rid):
         pass
 
 
+def announce_manual(data, pid):
+    """A clip was posted by hand (TikTok share kit): one line in #uploaded. Does nothing while offline (on_ready catches up)."""
+    if _client and _loop and status['state'] == 'ready':
+        asyncio.run_coroutine_threadsafe(_log_manual(pid), _loop)
+
+
+async def _log_manual(pid):
+    import discord
+    with autopost.db(_data) as con:
+        r = con.execute('select * from manual_posts where id=?', (pid,)).fetchone()
+    if not r or r['log_id'] or not _log_id:
+        return
+    icon, name = ('🎵', 'TikTok') if r['platform'] == 'tiktok' else ('📤', r['platform'])
+    when = time.strftime('%d %b %H:%M', time.localtime(r['at'] or time.time()))
+    e = discord.Embed(title=(r['title'] or 'Clip')[:256], url=r['url'] or None, colour=0x25f4ee,
+                      description=f"{icon} Posted on {name}" + (f" · {r['url']}" if r['url'] else '') + f" · {when}")
+    try:
+        msg = await _client.get_channel(_log_id).send(embed=e)
+        with autopost.db(_data) as con:
+            con.execute('update manual_posts set log_id=? where id=?', (str(msg.id), pid))
+    except Exception:      # noqa: BLE001
+        pass
+
+
 async def _remove_post(rid, delay=0):
     """Delete the bot's review post for this clip from #clip-review (after `delay` seconds, so the result can be seen)."""
     r = autopost.row(_data, rid)
@@ -121,12 +145,25 @@ async def _remove_post(rid, delay=0):
     autopost.update(_data, rid, message_id=None)
 
 
+def _tiktok_kit(clip_id):
+    """(caption, phone url or '') for the Discord TikTok kit button."""
+    import share
+    clip, ctx = autopost.clip_record(_data, clip_id)
+    caption = autopost.write_tiktok_caption(clip, ctx)
+    try:
+        url, _ = share.link(Path(_data) / (clip_id + '.mp4'), clip.get('title') or 'Clip', caption)
+    except Exception:      # noqa: BLE001
+        url = ''
+    return caption, url
+
+
 def _buttons(rid, disabled=False):
     import discord
     view = discord.ui.View(timeout=None)
     view.add_item(discord.ui.Button(label='Publish', emoji='✅', style=discord.ButtonStyle.success, custom_id=f'clip:pub:{rid}', disabled=disabled))
     view.add_item(discord.ui.Button(label='Edit', emoji='✏️', style=discord.ButtonStyle.secondary, custom_id=f'clip:edit:{rid}', disabled=disabled))
     view.add_item(discord.ui.Button(label='Skip', emoji='❌', style=discord.ButtonStyle.danger, custom_id=f'clip:skip:{rid}', disabled=disabled))
+    view.add_item(discord.ui.Button(label='TikTok kit', emoji='🎵', style=discord.ButtonStyle.secondary, custom_id=f'clip:tt:{rid}'))
     if not disabled:          # second row: rate it here, the same rating My clips shows (tap the same star again to clear)
         r = autopost.row(_data, rid)
         stars = autopost.rating(_data, r['clip']) if r else 0
@@ -216,7 +253,7 @@ try:
                 found[name] = channel
             _channel_id, _log_id = found[cfg['channel']].id, found[cfg['log_channel']].id
             status.update(state='ready', guild=guild.name, channel='#' + cfg['channel'], error='')
-            uploaded = autopost.uploads_by_moment(_data)
+            uploaded = autopost.youtube_uploads(_data)
             import learn
             for r in sorted(autopost.queue(_data, 1000), key=lambda x: x['decided'] or x['created']):   # catch up and tidy
                 done = uploaded.get(learn.moment_id(_data, r['clip']))
@@ -230,6 +267,10 @@ try:
                     await _remove_post(r['id'])
                 elif r['status'] == 'pending' and not r['message_id']:
                     await _post(r['id'])
+            with autopost.db(_data) as con:                                 # TikTok posts made while the bot was offline
+                missed = [x['id'] for x in con.execute('select id from manual_posts where log_id is null order by at')]
+            for pid in missed:
+                await _log_manual(pid)
 
         async def on_guild_join(self, guild):
             await self.on_ready()
@@ -252,6 +293,24 @@ try:
                 await asyncio.get_running_loop().run_in_executor(None, autopost.rate, _data, r['clip'], n)
                 await interaction.response.edit_message(embed=_embed(r, f'Rated {n}★ (shows in My clips).' if n else 'Rating cleared.'),
                                                         view=_buttons(rid))
+                return
+            if action == 'tt':            # TikTok share kit, only you see it: caption + phone link (home Wi-Fi)
+                await interaction.response.defer(ephemeral=True, thinking=True)
+                try:
+                    caption, url = await asyncio.get_running_loop().run_in_executor(None, _tiktok_kit, r['clip'])
+                except Exception as e:      # noqa: BLE001
+                    await interaction.followup.send(f'❗ {e}', ephemeral=True)
+                    return
+                view = _discord.ui.View(timeout=None)
+                view.add_item(_discord.ui.Button(label='I posted it on TikTok', emoji='✅', style=_discord.ButtonStyle.success,
+                                                 custom_id=f'clip:ttdone:{rid}'))
+                link = f'📱 Phone link (home Wi-Fi, 30 min): {url}' if url else '📱 No phone link: the PC is not on a network.'
+                await interaction.followup.send(f'**TikTok kit** · copy the caption, download on your phone, post in the TikTok app.\n'
+                                                f'```\n{caption}\n```\n{link}', view=view, ephemeral=True)
+                return
+            if action == 'ttdone':
+                await asyncio.get_running_loop().run_in_executor(None, autopost.mark_posted, _data, r['clip'], 'tiktok', '')
+                await interaction.response.edit_message(content='✅ Marked as posted on TikTok (badge in My clips, line in #uploaded).', view=None)
                 return
             if action == 'edit':
                 await interaction.response.send_modal(EditModal(r))

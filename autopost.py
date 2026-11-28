@@ -86,6 +86,9 @@ def db(data):
             con.execute('alter table reviews add column log_id text')
         except sqlite3.OperationalError:
             pass
+        # posts made by hand (TikTok share kit): "I posted it" records them so My clips, filters and #uploaded know
+        con.execute('create table if not exists manual_posts(id text primary key, clip text, platform text, url text, title text,'
+                    ' at real, log_id text)')
         yield con
         con.commit()
     finally:
@@ -146,7 +149,71 @@ def uploads_by_moment(data):
     for r in rows:
         out.setdefault(learn.moment_id(data, r['clip']), []).append(
             {'platform': 'youtube', 'id': r['youtube_id'], 'url': f"https://youtube.com/shorts/{r['youtube_id']}", 'at': r['decided'], 'title': r['title']})
+    try:
+        with db(data) as con:
+            manual = con.execute('select clip, platform, url, at, title, id from manual_posts').fetchall()
+    except sqlite3.Error:
+        manual = []
+    for r in manual:
+        out.setdefault(learn.moment_id(data, r['clip']), []).append(
+            {'platform': r['platform'], 'id': r['id'], 'url': r['url'] or '', 'at': r['at'], 'title': r['title']})
     return out
+
+
+def youtube_uploads(data):
+    """Like uploads_by_moment, YouTube only: what the double-upload guard and the Discord tidy-up look at."""
+    out = {}
+    for moment, ups in uploads_by_moment(data).items():
+        yt = [u for u in ups if u['platform'] == 'youtube']
+        if yt:
+            out[moment] = yt
+    return out
+
+
+# ---------- TikTok share kit (share.py serves the clip to your phone; you post it in the TikTok app)
+def write_tiktok_caption(clip, context):
+    """A short TikTok caption: one punchy line, credit, 3-5 hashtags. AI when set up, else built from the clip."""
+    streamer, game = context.get('streamer') or '', context.get('game') or ''
+    title, hook = str(clip.get('title') or '').strip(), str(clip.get('hook') or '').strip()
+    words = ' '.join(str(w.get('text', '')) for w in (context.get('words') or []))[:1200]
+    line, tags = '', []
+    try:
+        import llm, smart
+        model = smart._model()
+        if model:
+            prompt = ('Write a TikTok caption for a gaming stream clip. Reply ONLY with JSON: {"line": "...", "hashtags": ["...", ...]}.\n'
+                      'line: max 100 characters, casual and punchy, makes people watch to the end, at most one emoji, no hashtags.\n'
+                      'hashtags: 4 or 5, no # sign: the game, the streamer, what happens, plus one broad tag like fyp or gaming.\n'
+                      'If the streamer or game is unknown, leave it out; never write "unknown".\n'
+                      f'Streamer: {streamer or "unknown"}\nGame: {game or "unknown"}\nTitle: {title}\nHook: {hook}\n'
+                      f'Said in the clip: {words}')
+            ai = llm.parse_json(llm.complete(model, {'model': model, 'prompt': prompt, 'stream': False, 'format': 'json',
+                                                     'options': {'num_predict': 200, 'temperature': .5}})) or {}
+            line, tags = str(ai.get('line') or '').strip(), list(ai.get('hashtags') or [])
+    except Exception:      # noqa: BLE001 - no AI: build it from the clip
+        pass
+    line = line or hook or title
+    tags = _clean_tags(tags + list(clip.get('hashtags') or []) + [game, 'gaming', 'fyp'])[:5]
+    credit = f'🎮 {streamer}' if streamer else ''
+    return '\n'.join(x for x in (line[:150], credit, ' '.join('#' + t.replace(' ', '') for t in tags)) if x)
+
+
+def mark_posted(data, clip_id, platform='tiktok', url=''):
+    """Record a post made by hand (\"I posted it on TikTok\"). Returns the record id."""
+    clip, _ = clip_record(data, clip_id)
+    url = str(url or '').strip()
+    if url and not re.match(r'https://(www\.|vm\.|vt\.)?tiktok\.com/', url):
+        raise ValueError('Paste the TikTok link (https://www.tiktok.com/...), or leave it empty.')
+    pid = uuid.uuid4().hex[:12]
+    with db(data) as con:
+        con.execute('insert into manual_posts(id,clip,platform,url,title,at) values(?,?,?,?,?,?)',
+                    (pid, clip_id, platform, url, str(clip.get('title') or '')[:100], time.time()))
+    try:
+        import discord_bot
+        discord_bot.announce_manual(data, pid)
+    except Exception:      # noqa: BLE001
+        pass
+    return pid
 
 
 def published_today(data):
@@ -309,7 +376,7 @@ def publish(data, rid, privacy=None, progress=None):
             return r['youtube_id']
         cfg = settings(data)
         import learn
-        done = uploads_by_moment(data).get(learn.moment_id(data, r['clip']))      # this moment is already on YouTube
+        done = youtube_uploads(data).get(learn.moment_id(data, r['clip']))      # this moment is already on YouTube
         if done:
             raise ValueError(f"This clip is already on YouTube: {done[0]['url']}")
         if published_today(data) >= cfg['daily_cap']:
@@ -544,6 +611,38 @@ def attach(app, data):
         if not rid:
             raise HTTPException(500, 'Could not send it to Discord.')
         return {'review': rid}
+
+    # ---------- TikTok share kit: caption + phone link; you post in the TikTok app, then tell Clipynator
+    @app.post('/autopost/tiktok')
+    def ap_tiktok(request: Request, body: dict):
+        """The TikTok caption and a QR/link that gets the clip onto your phone over home Wi-Fi."""
+        local(request)
+        clip_id = str(body.get('clip') or '')
+        try:
+            clip, ctx = clip_record(data, clip_id)
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        caption = str(body.get('caption') or '').strip() or write_tiktok_caption(clip, ctx)
+        out = {'caption': caption, 'posted': any(u['platform'] == 'tiktok' for u in _uploads_of(clip_id))}
+        if body.get('link', True):
+            import share
+            try:
+                out['url'], out['qr'] = share.link(Path(data) / (clip_id + '.mp4'), clip.get('title') or 'Clip', caption)
+            except Exception as e:      # noqa: BLE001 - no network / port taken: the caption still works
+                out['link_error'] = str(e)
+        return out
+
+    @app.post('/autopost/tiktok-posted')
+    def ap_tiktok_posted(request: Request, body: dict):
+        local(request)
+        try:
+            return {'post': mark_posted(data, str(body.get('clip') or ''), 'tiktok', body.get('url') or '')}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    def _uploads_of(clip_id):
+        import learn
+        return uploads_by_moment(data).get(learn.moment_id(data, clip_id), [])
 
     @app.get('/autopost/queue')
     def ap_queue(request: Request):

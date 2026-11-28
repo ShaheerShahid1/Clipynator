@@ -1,5 +1,6 @@
 // Upload a clip to YouTube from My clips or the Clip editor: the AI writes the title, description and tags (autopost.py), you edit
-// them, then either upload straight away or send the clip to the Discord review channel. TikTok needs its own developer app first.
+// them, then either upload straight away or send the clip to the Discord review channel. TikTok: the share kit gives a caption and a
+// QR code that puts the clip on your phone (home Wi-Fi); you post it in the TikTok app, then press "I posted it on TikTok".
 (function () {
   const $ = id => document.getElementById(id);
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -30,8 +31,9 @@
     const d = dialog();
     d.dataset.clip = clip;
     d.innerHTML = '<div class="kd-head"><b>Upload clip</b><button type="button" class="mt-link" data-up="close">✕</button></div>' +
-      '<div class="up-platforms"><button type="button" class="on" disabled>▶ YouTube Shorts</button>' +
-      '<button type="button" disabled title="TikTok needs its own developer app and approval first">TikTok · set up later</button></div>' +
+      '<div class="up-platforms"><button type="button" class="on" data-up="tab-yt">▶ YouTube Shorts</button>' +
+      '<button type="button" data-up="tab-tt">♪ TikTok</button></div>' +
+      '<div id="up-yt">' +
       '<p class="muted" id="up-status">Checking YouTube…</p>' +
       '<label class="up-field">Title<input id="up-title" maxlength="100" placeholder="Writing with AI…"></label>' +
       '<label class="up-field">Description<textarea id="up-desc" rows="8" placeholder="Writing with AI…"></textarea></label>' +
@@ -40,7 +42,21 @@
       '<button type="button" class="mt-link" data-up="rewrite">✨ Rewrite with AI</button></div>' +
       '<div class="kd-row"><button type="button" class="primary" data-up="upload" disabled>Upload to YouTube</button>' +
       '<button type="button" class="mini-btn" data-up="review">Send to Discord for review</button></div>' +
-      '<p class="muted" id="up-note"></p>';
+      '<p class="muted" id="up-note"></p></div>' +
+      '<div id="up-tt" hidden>' +
+      '<p class="muted">TikTok only lets approved apps post, so you post it yourself in about 30 seconds: scan the code with your phone ' +
+      '(same Wi-Fi), download, copy the caption, post in the TikTok app.</p>' +
+      '<div class="tt-kit"><div class="tt-qr" id="tt-qr"><span class="muted">Making a phone link…</span></div>' +
+      '<div class="tt-side"><label class="up-field">Caption<textarea id="tt-cap" rows="6" placeholder="Writing with AI…"></textarea></label>' +
+      '<div class="kd-row"><button type="button" class="mini-btn" data-up="tt-copy">📋 Copy caption</button>' +
+      '<button type="button" class="mt-link" data-up="tt-rewrite">✨ Rewrite</button>' +
+      '<a class="mt-link" id="tt-save" download>↓ Save MP4 here</a></div></div></div>' +
+      '<p class="muted small" id="tt-link"></p>' +
+      '<label class="up-field">TikTok link <small class="muted">(optional, makes the badge clickable)</small>' +
+      '<input id="tt-url" placeholder="https://www.tiktok.com/@you/video/…"></label>' +
+      '<div class="kd-row"><button type="button" class="primary" data-up="tt-posted">✓ I posted it on TikTok</button></div>' +
+      '<p class="muted" id="tt-note"></p></div>';
+    d.dataset.tt = '';
     if (!d.open) d.showModal();
     status();
     draft();
@@ -72,6 +88,54 @@
     d.dataset.drafting = ''; ready();
   }
 
+  async function tiktok(caption) {
+    const d = $('upload-dialog'), note = $('tt-note');
+    $('tt-save').href = '/media/' + d.dataset.clip;
+    $('tt-save').download = 'clipynator-' + d.dataset.clip + '.mp4';
+    if (!caption) $('tt-cap').value = '';
+    note.textContent = caption ? 'Updating the phone page…' : 'The AI is writing the caption…';
+    try {
+      const clip = d.dataset.clip;
+      const k = await api('/autopost/tiktok', { clip, caption: caption || '' });
+      if (d.dataset.clip !== clip) return;           // the dialog moved on to another clip meanwhile
+      $('tt-cap').value = $('tt-cap').dataset.sent = k.caption;
+      if (k.qr) {
+        $('tt-qr').innerHTML = k.qr;
+        $('tt-link').innerHTML = 'Phone link (home Wi-Fi, 30 minutes): <code>' + esc(k.url) + '</code>';
+      } else {
+        $('tt-qr').innerHTML = '<span class="muted">No phone link: ' + esc(k.link_error || 'not on a network') + '. Use “Save MP4 here” instead.</span>';
+      }
+      note.textContent = k.posted ? 'Already marked as posted on TikTok. You can mark it again if you posted it twice.' : '';
+    } catch (e) { note.textContent = '✗ ' + e.message; }
+  }
+
+  function tab(which) {
+    const d = $('upload-dialog');
+    $('up-yt').hidden = which !== 'yt';
+    $('up-tt').hidden = which !== 'tt';
+    d.querySelectorAll('.up-platforms button').forEach(b => b.classList.toggle('on', b.dataset.up === 'tab-' + which));
+    if (which === 'tt' && !d.dataset.tt) { d.dataset.tt = '1'; tiktok(); }
+  }
+
+  async function ttAction(a) {
+    const d = $('upload-dialog'), note = $('tt-note');
+    if (a === 'tt-copy') {
+      const cap = $('tt-cap');
+      try { await navigator.clipboard.writeText(cap.value); } catch (_) { cap.select(); document.execCommand('copy'); }
+      note.textContent = '✓ Caption copied.';
+      if (cap.value !== cap.dataset.sent) { cap.dataset.sent = cap.value; tiktok(cap.value); }      // phone page gets your edits too
+    } else if (a === 'tt-rewrite') {
+      tiktok();
+    } else if (a === 'tt-posted') {
+      note.textContent = 'Saving…';
+      try {
+        await api('/autopost/tiktok-posted', { clip: d.dataset.clip, url: $('tt-url').value });
+        note.textContent = '✅ Marked as posted on TikTok: badge added in My clips and a line in #uploaded.';
+        if (typeof refreshLibrary === 'function') refreshLibrary().catch(() => {});
+      } catch (e) { note.textContent = '✗ ' + e.message; }
+    }
+  }
+
   function ready() {
     const d = $('upload-dialog'), b = d && d.querySelector('[data-up="upload"]');
     if (b) b.disabled = !d.dataset.connected || !!d.dataset.drafting || !!d.dataset.busy;
@@ -81,6 +145,8 @@
     const d = $('upload-dialog'), note = $('up-note');
     if (a === 'close') { d.close(); return; }
     if (a === 'rewrite') { draft(); return; }
+    if (a === 'tab-yt' || a === 'tab-tt') { tab(a.slice(4)); return; }
+    if (a.startsWith('tt-')) { ttAction(a); return; }
     const body = { clip: d.dataset.clip, title: $('up-title').value, description: $('up-desc').value, tags: $('up-tags').value, privacy: $('up-priv').value };
     if (!body.title.trim()) { note.textContent = 'Give it a title first.'; return; }
     d.dataset.busy = '1'; ready();
@@ -106,7 +172,7 @@
     b.onclick = () => open(clip);
     return b;
   };
-  window.openUpload = open;
+  window.openUpload = (clip, platform) => { open(clip); if (platform === 'tiktok') tab('tt'); };
   function editorButton() {
     const head = document.querySelector('#clip-editor-view h2, #clip-editor-view .ed-title');
     if (!head || $('ed-upload')) return;

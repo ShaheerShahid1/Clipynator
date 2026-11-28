@@ -197,5 +197,62 @@ class Ratings(unittest.TestCase):
         self.assertEqual(learn.current(d)['b1'], 4)
 
 
+class TikTokKit(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.clip = 'f' * 32
+        (Path(self.d) / (self.clip + '.mp4')).write_bytes(b'video-bytes' * 100)
+        (Path(self.d) / (self.clip + '.json')).write_text('{"settings": {"title": "Big jump", "uploader": "Speed", "game_name": "GTA 6"}}', encoding='utf-8')
+
+    def test_caption_without_ai_has_line_credit_and_hashtags(self):
+        clip, ctx = autopost.clip_record(self.d, self.clip)
+        with mock.patch('smart._model', return_value=None):
+            cap = autopost.write_tiktok_caption(clip, ctx)
+        lines = cap.splitlines()
+        self.assertEqual(lines[0], 'Big jump')
+        self.assertEqual(lines[1], '🎮 Speed')
+        self.assertIn('#GTA6', lines[2])
+        self.assertIn('#fyp', lines[2])
+
+    def test_caption_uses_the_ai_answer(self):
+        clip, ctx = autopost.clip_record(self.d, self.clip)
+        answer = '{"line": "He really tried that 💀", "hashtags": ["gta6", "speed", "fails", "fyp"]}'
+        with mock.patch('smart._model', return_value='m'), mock.patch('llm.complete', return_value=answer):
+            cap = autopost.write_tiktok_caption(clip, ctx)
+        self.assertEqual(cap.splitlines()[0], 'He really tried that 💀')
+        self.assertIn('#fails', cap)
+
+    def test_posted_gives_a_tiktok_badge_but_does_not_block_youtube(self):
+        with mock.patch('discord_bot.announce_manual') as tell:
+            autopost.mark_posted(self.d, self.clip, 'tiktok', 'https://www.tiktok.com/@me/video/1')
+        tell.assert_called_once()
+        ups = autopost.uploads_by_moment(self.d)[self.clip]
+        self.assertEqual((ups[0]['platform'], ups[0]['url']), ('tiktok', 'https://www.tiktok.com/@me/video/1'))
+        self.assertEqual(autopost.youtube_uploads(self.d), {})
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v1'), mock.patch('discord_bot.announce_upload'):
+            self.assertEqual(autopost.upload_now(self.d, self.clip, 'T', '', [], 'public'), 'v1')
+
+    def test_only_tiktok_links_are_accepted(self):
+        with self.assertRaises(ValueError):
+            autopost.mark_posted(self.d, self.clip, 'tiktok', 'https://evil.example/x')
+        with mock.patch('discord_bot.announce_manual'):
+            self.assertTrue(autopost.mark_posted(self.d, self.clip, 'tiktok', ''))       # the link is optional
+
+    def test_phone_link_serves_only_that_clip_and_expires(self):
+        import share, urllib.request, urllib.error
+        with mock.patch.object(share, 'lan_ip', return_value='127.0.0.1'), mock.patch.object(share, 'PORT', 8779):
+            url, qr = share.link(Path(self.d) / (self.clip + '.mp4'), 'Big <jump>', 'caption & tags')
+            self.assertIn('<svg', qr)
+            page = urllib.request.urlopen(url, timeout=5).read().decode()
+            self.assertIn('Big &lt;jump&gt;', page)
+            self.assertIn('caption &amp; tags', page)
+            self.assertEqual(urllib.request.urlopen(url + '/video.mp4', timeout=5).read(), b'video-bytes' * 100)
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(url.rsplit('/', 1)[0] + '/wrong-key', timeout=5)
+            share._links[url.rsplit('/', 1)[1]]['expires'] = 0
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(url + '/video.mp4', timeout=5)
+
+
 if __name__ == '__main__':
     unittest.main()

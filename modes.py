@@ -22,6 +22,7 @@ CATALOG = [
     ('caption_fix', 'AI spelling fix', 'The AI fixes numbers, names and spellings in captions, word by word.', 'medium', MODES),   # on in Fast too: ~1 s per clip with Cloud AI
     ('whole_pass', 'AI reads everything', 'The AI reads the whole talk, so quiet funny lines are not missed.', 'medium', ('balanced', 'deep')),
     ('fair_order', 'Fair comparing', 'The comparison is done twice in opposite order, so no clip loses for being last.', 'heavy', ('deep',)),
+    ('streamer_only', 'Streamer-only captions (experimental)', 'Leaves out lines said while the facecam lips are still (game cutscenes, NPCs). Cautious: doubtful lines stay. ~45 s per clip.', 'medium', ()),
     ('facecam_check', 'Verify facecam', 'Checks a single facecam crop with a local Gemma vision model, when installed.', 'medium', ()),
     ('face_reaction', 'Facecam reactions', 'Optional Best-mode cue from a visible laugh or surprise in one frame.', 'heavy', ()),
     ('deep_scan', 'Full video scan', 'Downloads the whole video and scans every frame for movement (slow, most thorough).', 'heavy', ('deep',)),

@@ -13,7 +13,7 @@ class Modes(unittest.TestCase):
     def test_balanced_and_best(self):
         self.assertTrue(modes.resolve('balanced')['caption_fix'] and not modes.resolve('balanced')['deep_scan'])
         best=modes.resolve('deep')
-        self.assertTrue(all(value for key,value in best.items() if key not in ('facecam_check','face_reaction')))
+        self.assertTrue(all(value for key,value in best.items() if key not in ('facecam_check','face_reaction','streamer_only')))   # opt-in features
         self.assertFalse(best['facecam_check'])
         self.assertFalse(best['face_reaction'])
         self.assertTrue(modes.resolve('deep',{'face_reaction':True})['face_reaction'])

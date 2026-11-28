@@ -214,6 +214,11 @@ def start_export(b,job=None):
     original,end_tag=g2.rsplit('[base]',1)
     g2=original+'[effect_input]'+end_tag+';'+clip_effects.progress_filter(width,height,dur,fps)
    visible_words=masked if b.get('captions') else []
+   lip={}
+   if visible_words and b.get('streamer_only') is True and camera_layer:      # captions only where the facecam's lips move (lipsync.py)
+    import lipsync
+    state[job].update(message='Checking who is talking (lip check)')
+    visible_words,lip=lipsync.streamer_only(visible_words,src,start,end,rects[0],DATA)
    ass,srt=write_captions(visible_words,style,DATA,job,hook_text,caption_pos,hook_y,width,height,b.get('caption_anim') or 'highlight',b)
    if visible_words:
     (DATA/(job+'.vtt')).write_text(subtitles.write_track(subtitles.parse_track((DATA/srt).read_text(encoding='utf-8'),allow_overlap=True),'vtt',allow_overlap=True),encoding='utf-8')
@@ -254,7 +259,7 @@ def start_export(b,job=None):
      if r.returncode==0:break
     if r.returncode==0:break
    if r.returncode:raise RuntimeError(r.stderr[-900:])
-   finished={'status':'done','file':job,'meta':probe(out),'encoder':encoder[1],'caption_words':len(visible_words),'srt':f'/text/{job}/srt' if visible_words else None}
+   finished={'status':'done','file':job,'meta':probe(out),'encoder':encoder[1],'caption_words':len(visible_words),'srt':f'/text/{job}/srt' if visible_words else None,'lip_check':lip or None}
    (DATA/(job+'.json')).write_text(json.dumps({'source':id,'settings':{**b,**saved_text,'words':words},'result':finished},indent=2),encoding='utf-8')
    state[job]=finished
   except Exception as e:
@@ -676,6 +681,7 @@ def start_make(b, previous=None):
     body={'id':sid2,'start':start,'end':end,'layout':layout_use,'top':(top_h if isinstance(top_h,(int,float)) and .2<=top_h<=.5 else .32),'captions':True,'caption_style':style,'language':language,'hook':(' '.join(to_hinglish(w) for w in c.get('hook','').split()) if lang=='hinglish' else c.get('hook','')),
           'aspect':b.get('aspect','vertical'),'resolution':b.get('resolution',1080),'fps':b.get('fps',0),'title':c.get('title',''),'viral_score':min(99,c.get('score') or 0),'viral_parts':c.get('parts') or {},'post_caption':post_text(c),'punch_words':c.get('highlight_words') or [],'hashtags':c.get('hashtags') or [],'description':c.get('description',''),'batch_id':job,'source_url':url,'cam':cam_use,'game':game_use,'features':c.get('features'),'weights_used':W,'moment_profile':profile,'focus_brief':focus_brief,'focus_match':c.get('focus_match'),'visual_review':c.get('visual_review')}
     if game_name:body['game_name']=game_name
+    if flags.get('streamer_only'):body['streamer_only']=True       # saved with the clip, so editor re-renders keep it
     full_words=yt_words or checkpoint.get('source_info',{}).get('words') or []
     context_words=[]
     for w in full_words:

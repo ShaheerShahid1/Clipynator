@@ -86,6 +86,24 @@ class Anims(unittest.TestCase):
         ev, _ = self.render('highlight')
         self.assertEqual(len(ev), 8)
 
+class EditorPreview(unittest.TestCase):
+    """captions.preview() feeds the editor; it must describe what write() burns in."""
+    def test_lines_match_the_export(self):
+        import tempfile
+        ws = words('wait chat how do you destroy the tapes it is too late we got to go')
+        for style in ('karaoke', 'bold', 'mrbeast', 'oneword', 'pill'):
+            with tempfile.TemporaryDirectory() as d:
+                _, srt = captions.write(ws, style, Path(d), 'x')
+                lines = [l for l in (Path(d) / srt).read_text(encoding='utf-8').splitlines() if l and '-->' not in l and not l.isdigit()]
+            spec = captions.preview(ws, style)
+            self.assertEqual([' '.join(ws[i]['text'] for i in g) for g in spec['groups']], lines, style)
+
+    def test_colours_font_and_case_come_from_the_style(self):
+        spec = captions.preview(words('a b c'), 'mrbeast')
+        self.assertEqual((spec['font'], spec['rest'], spec['active'], spec['case']), ('Luckiest Guy', '#FFFF00', '#FF6600', 'upper'))
+        spec = captions.preview(words('a b c'), 'karaoke', appearance={'caption_color': '#123456', 'caption_font': 'Anton'})
+        self.assertEqual((spec['font'], spec['rest']), ('Anton', '#123456'))
+
 class Nukta(unittest.TestCase):
     def test_youtube_precomposed_nukta_letters(self):
         import translit

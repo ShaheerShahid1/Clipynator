@@ -237,15 +237,41 @@
   }
   function drawCaption() {
     const cap = $('ed-cap'); if (!st.captions || tab === 'framing') { cap.innerHTML = ''; cap.style.display = 'none'; return; }
-    const rw = rel(st.pieces), idx = rw.findIndex(w => vt >= w.start && vt < w.end);
-    const [, base, hi] = STYLES[st.caption_style] || STYLES.karaoke;
-    cap.style.display = ''; cap.style.top = clamp(100 * st.caption_y / 1920, 15, 92) + '%';
-    const capFont = st.caption_font || STYLE_FONT[st.caption_style];
-    cap.style.fontFamily = capFont ? '"' + capFont + '",sans-serif' : '';
-    cap.style.fontSize = ((st.caption_size || 58) / 58) * 0.95 + 'em';
-    if (idx < 0) { cap.innerHTML = '<span class="ghost">⇕ drag captions</span>'; return; }
-    const per = Number(st.caption_max_words) || (st.caption_style === 'oneword' ? 1 : 3), from = idx - (idx % per);
-    cap.innerHTML = rw.slice(from, from + per).map((w, i) => '<span style="' + base + ';' + (st.caption_color ? 'color:' + st.caption_color + ';' : '') + (from + i === idx ? hi + ';' + (st.caption_active ? 'color:' + st.caption_active : '') : '') + '">' + esc(w.text) + '</span>').join(' ');
+    // The look comes from the server (/captions/preview = the code that burns the captions in), so the preview matches the export:
+    // same line grouping, font, size, colours, outline and position. It is fetched again only when a caption setting changes.
+    const rw = rel(st.pieces);
+    const want = JSON.stringify([st.caption_style, st.caption_font, st.caption_size, st.caption_color, st.caption_active, st.caption_outline,
+      st.caption_max_words, st.caption_y, st.layout, st.top, rw.map(w => [w.start, w.end, w.text])]);
+    if (want !== capWant) { capWant = want; fetchCapSpec(rw); }
+    const sp = capSpec, stage = $('ed-stage'), k = stage.getBoundingClientRect().height / 1920;
+    cap.style.display = ''; cap.style.top = clamp(100 * (sp ? sp.y : st.caption_y) / 1920, 15, 92) + '%';
+    const g = sp && sp.groups.find(gr => rw[gr[0]] && vt >= rw[gr[0]].start && vt < rw[gr[gr.length - 1]].end);
+    if (!sp || !g) { cap.innerHTML = '<span class="ghost">⇕ drag captions</span>'; cap.removeAttribute('style'); cap.style.top = clamp(100 * (sp ? sp.y : st.caption_y) / 1920, 15, 92) + '%'; return; }
+    const shadow = sp.shadow ? (sp.shadow * k).toFixed(1) + 'px ' + (sp.shadow * k).toFixed(1) + 'px 0 ' + hexA(sp.shadow_color, sp.shadow_opacity) : 'none';
+    Object.assign(cap.style, { fontFamily: '"' + sp.font + '",sans-serif', fontSize: (sp.size * k).toFixed(1) + 'px', fontWeight: sp.bold ? '700' : '400', lineHeight: '1.15',
+      webkitTextStroke: sp.outline ? (sp.outline * 2 * k).toFixed(1) + 'px ' + sp.outline_color : '0', paintOrder: 'stroke fill', textShadow: shadow,
+      background: sp.boxed ? sp.boxed : 'transparent', borderRadius: sp.boxed ? (14 * k).toFixed(1) + 'px' : '' });
+    const cs = t => sp.case === 'upper' ? t.toUpperCase() : sp.case === 'lower' ? t.toLowerCase() : t;
+    const on = g.findIndex((i, n) => vt >= rw[i].start && (n + 1 >= g.length || vt < rw[g[n + 1]].start));
+    cap.innerHTML = g.map((i, n) => {
+      const lit = sp.highlight && n === on;
+      const css = 'color:' + (lit && !sp.pill ? sp.active : lit && sp.pill ? sp.pill_text : sp.rest) +
+        (lit && sp.pill ? ';background:' + sp.pill + ';border-radius:999px;padding:0 .25em;-webkit-text-stroke:0' : '');
+      return '<span style="' + css + '">' + esc(cs(rw[i].text)) + '</span>';
+    }).join(' ');
+  }
+  let capSpec = null, capWant = '', capTimer = 0;
+  const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + (a == null ? 1 : a) + ')'; };
+  function fetchCapSpec(rw) {
+    clearTimeout(capTimer);
+    capTimer = setTimeout(async () => {
+      const s = (info && info.settings) || {};
+      const body = { words: rw.map(w => ({ start: w.start, end: w.end, text: w.text })), duration: Math.max(1, ...rw.map(w => w.end)), caption_style: st.caption_style,
+        caption_anim: s.caption_anim || 'highlight', caption_y: st.caption_y, layout: st.layout, top: st.top };
+      for (const key of CAPTION_BRAND_KEYS) if (st[key] !== '' && st[key] != null) body[key] = st[key];
+      try { capSpec = await req('/captions/preview', body); } catch (e) { capSpec = null; }
+      drawCaption();
+    }, 120);
   }
   function wireStage() {
     const stage = $('ed-stage');

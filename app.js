@@ -249,6 +249,7 @@ $('top').addEventListener('input',()=>loadNativeLayouts().catch(e=>status(e.mess
 loadNativeLayouts().catch(e=>status(e.message));
 
 async function openSavedClip(file){
+ if(window.openInEditor){window.openInEditor(file);return;}      // "Edit clip" opens the Clip editor; the old in-page editor on Create clips stays as the fallback
  const saved=await request('/clips/'+file+'/edit'),s=saved.settings;
  if(saved.file&&saved.file!==file){swapEditedCards([{previous:file,file:saved.file}]);file=saved.file;}
  document.querySelector('[data-view=editor]').click();

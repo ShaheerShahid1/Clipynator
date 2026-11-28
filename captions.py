@@ -226,6 +226,71 @@ def hook_lines(hook,width=17,max_lines=3):
 BS=chr(92)
 ANIMS=('highlight','pop_in','pop_in_line','one_by_one','build_up','full_line')
 
+# ---- editor preview: the same groups, colours, font, size and outline write() burns in, as plain values the browser can draw.
+# The editor used to guess each style in CSS and drifted from the export (other colours, Impact instead of Montserrat, fixed size).
+# libass sizes a font by its full line height, CSS by the em: cap height at libass size 100 (measured from real renders, bold Arial
+# as the styles use it) against the font's own cap height per em converts one to the other.
+LIBASS_CAP100={'Arial':65,'Montserrat Black':46,'Montserrat ExtraBold':46,'Poppins Black':40,'Poppins ExtraBold':40,'Poppins SemiBold':40,
+               'Anton':49,'Bebas Neue':55,'Bangers':43,'Luckiest Guy':59,'Archivo Black':52}
+_CSS_CAP={}
+
+def _css_cap(font):
+    """Cap height per em of `font` (what CSS sizes by); 0.72 when the font file is not found."""
+    if font not in _CSS_CAP:
+        ratio=.72
+        try:
+            from PIL import ImageFont
+            files={}
+            for f in FONTS_SRC.glob('*.ttf'):
+                fam,sty=ImageFont.truetype(str(f),20).getname();files[fam if sty=='Regular' else f'{fam} {sty}']=f
+            path=files.get(font) or (Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arialbd.ttf' if font=='Arial' else None)
+            if path:
+                box=ImageFont.truetype(str(path),1000).getbbox('H');ratio=(box[3]-box[1])/1000
+        except (OSError,ImportError,ValueError):pass
+        _CSS_CAP[font]=ratio
+    return _CSS_CAP[font]
+
+def _hex(ass_colour):
+    """'&H00BBGGRR&' (alpha first, 00 = solid) -> ('#RRGGBB', opacity)."""
+    m=re.search(r'&H([0-9A-Fa-f]{2})?([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})',str(ass_colour))
+    if not m:return '#000000',1.0
+    a,b,g,r=m.groups();return '#'+r+g+b,round(1-int(a or '00',16)/255,2)
+
+def _last(tags,name,default=None):
+    found=re.findall(BS+BS+name+r'(&H[0-9A-Fa-f]+&|[\d.]+)',tags)
+    return found[-1] if found else default
+
+def preview(words,style,anim='highlight',appearance=None,position=1450):
+    """What write() would draw for these words, for the editor: sizes in pixels of a 1080x1920 frame."""
+    from brands import appearance as validate_appearance,ass_color
+    custom=validate_appearance(appearance or {})
+    flags=STYLE_FLAGS.get(style,{})
+    if flags.get('anim') and anim=='highlight':anim=flags['anim']
+    rest,active,extra,size,_pop=(('&H00FFFFFF&','&H00FFFFFF&',BS+'bord3',58,0) if style=='clean' else STYLES[style])
+    rest=ass_color(custom['caption_color']) if 'caption_color' in custom else rest
+    active=ass_color(custom['caption_active']) if 'caption_active' in custom else active
+    if 'caption_outline' in custom:extra+=BS+'3c'+ass_color(custom['caption_outline'])
+    font=custom.get('caption_font') or STYLE_FONTS.get(style,'Arial')
+    libass_size=custom.get('caption_size',size)*FONT_SCALE.get(font,1)
+    font_size=custom.get('caption_size',STYLES.get(style,('','','',58,0))[3])
+    groups=group_words(words,max_words=flags.get('max_words') or custom.get('caption_max_words',DEFAULT_WORDS),max_chars=int((1080-100)/(font_size*0.62)))
+    index={id(w):i for i,w in enumerate(words)}
+    boxed=flags.get('style')=='Boxed'
+    outline=_hex(_last(extra,'3c','&H00100B18&'))
+    shadow=_hex(_last(extra,'4c','&H99000000&'))
+    pill=_hex(_last(flags.get('active_tags',''),'3c','')) if style=='pill' else None
+    cap=LIBASS_CAP100.get(font)
+    css_size=libass_size*cap/100/_css_cap(font) if cap else libass_size*.8      # a system font nobody measured: close enough
+    return {'font':font,'bold':font not in BUNDLED_FONTS,'size':round(css_size,1),
+            'rest':_hex(rest)[0],'active':_hex(active)[0],
+            'outline':0 if boxed else float(_last(extra,'bord',5)),'outline_color':outline[0],
+            'shadow':0 if boxed else float(_last(extra,'shad',2)),'shadow_color':shadow[0],'shadow_opacity':shadow[1],
+            'case':'lower' if (style=='clean' or flags.get('lower')) else 'mixed' if flags.get('mixed') else 'upper',
+            'highlight':not (anim=='full_line' or (style=='clean' and anim=='highlight' and 'caption_active' not in custom)),
+            'boxed':_hex(_last(extra,'3c','&H00181018&'))[0] if boxed else None,
+            'pill':pill[0] if pill else None,'pill_text':_hex(_last(flags.get('active_tags',''),'1c',''))[0] if pill else None,
+            'y':position,'groups':[[index[id(w)] for w in g] for g in groups if g]}
+
 def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,height=1920,anim='highlight',appearance=None):
     from brands import appearance as validate_appearance,ass_color
     custom=validate_appearance(appearance or {})

@@ -83,6 +83,18 @@ def cover_image(id:str):
 def assets(name:str):
  if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio.js','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','theme.css'):raise HTTPException(404)
  return FileResponse(ROOT/name)
+@app.post('/captions/preview')
+def caption_preview(b:dict):
+ """Editor preview: the caption groups and look the export will burn in (captions.preview), placed like start_export places them."""
+ style=b.get('caption_style') or captions.DEFAULT_STYLE
+ if style not in captions.STYLE_NAMES:raise HTTPException(400,'Choose a valid caption style.')
+ try:
+  words=subtitles.validate_words(b.get('words') or [],float(b.get('duration') or 3600))
+  top=float(b.get('top',.32));y=int(b.get('caption_y',1450))
+  layout=b.get('layout','stack') if b.get('layout','stack') in {x[0] for x in CATALOG} else 'stack'
+  y=round(text_positions(layout,top if .2<=top<=.5 else .32,y if 400<=y<=1750 else 1450)['caption_y'])
+  return captions.preview(words,style,b.get('caption_anim') or 'highlight',b,y)
+ except (ValueError,KeyError,TypeError,OverflowError) as e:raise HTTPException(400,str(e)[:200])
 @app.get('/fonts/{name}')
 def font_file(name:str):
  p=captions.FONTS_SRC/name

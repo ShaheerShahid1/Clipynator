@@ -98,7 +98,10 @@
       '<label class="ed-chk"><input type="checkbox" id="ed-safe-on"> Safe area</label></div></div>' +
       '<div class="ed-side panel"><div class="ed-tabs" id="ed-tabs"></div><div class="ed-pane" id="ed-pane"></div>' +
       '<div class="ed-export"><label class="ed-chk"><input type="radio" name="ed-scope" value="one" checked> Only this clip</label><label class="ed-chk"><input type="radio" name="ed-scope" value="video"> All clips of this video <small id="ed-count"></small></label>' +
-      '<button class="mini-btn primary" id="ed-export" disabled>Export changes</button><button class="mini-btn" id="ed-reset" disabled>Reset</button><button class="mini-btn" id="ed-export-tracks" hidden>Download editing tracks</button><button class="mini-btn" id="ed-reaction-gif" disabled>Reaction GIF</button></div></div></div>' +
+      '<label class="ed-chk" id="ed-scope-creator" hidden><input type="radio" name="ed-scope" value="creator"> All of <b class="ed-cname"></b>\'s clips <small id="ed-ccount"></small></label>' +
+      '<button class="mini-btn primary" id="ed-export" disabled>Export changes</button><button class="mini-btn" id="ed-reset" disabled>Reset</button><button class="mini-btn" id="ed-export-tracks" hidden>Download editing tracks</button><button class="mini-btn" id="ed-reaction-gif" disabled>Reaction GIF</button>' +
+      '<div class="ed-creator" id="ed-creator" hidden><button type="button" class="mini-btn" id="ed-save-style">💾 Save this look as <b class="ed-cname"></b>\'s style</button>' +
+      '<small class="muted">Their upcoming clips (live and Create clips) use it. To change their existing clips too, pick “All of <span class="ed-cname"></span>\'s clips” and Export.</small></div></div></div></div>' +
       '<div class="panel ed-tl"><div class="ed-tools"><button type="button" class="mini-btn" id="ed-split">✂ Split</button><button type="button" class="mini-btn" data-pa="dup">⧉ Duplicate</button><button type="button" class="mini-btn" data-pa="left">◀</button><button type="button" class="mini-btn" data-pa="right">▶</button><button type="button" class="mini-btn warn" data-pa="drop">🗑 Remove</button><span class="muted" id="ed-tl-note"></span></div>' +
       '<div class="ed-tools ed-timing-tools"><label class="ed-chk"><input type="checkbox" id="ed-snap" checked> Snap to words</label><button type="button" id="ed-in" class="mini-btn">Set in</button><button type="button" id="ed-out" class="mini-btn">Set out</button></div>' +
       '<div class="ed-track"><span>Clip</span><div class="ed-lane" id="ed-lane"></div></div><div class="ed-track"><span>Words</span><div class="ed-lane ed-capl" id="ed-capl"></div></div></div>' +
@@ -113,6 +116,7 @@
     $('ed-undo').onclick = () => jump(undo, redo); $('ed-redo').onclick = () => jump(redo, undo);
     $('ed-reset').onclick = () => commit(() => { st = JSON.parse(original); });
     $('ed-safe-on').onchange = e => { $('ed-safe').hidden = !e.target.checked; };
+    $('ed-save-style').onclick = () => saveStyle().catch(e => note('✗ ' + e.message));
     $('ed-export').onclick = exportNow; $('ed-export-tracks').onclick = exportTracks; $('ed-play').onclick = togglePlay;
     $('ed-reaction-gif').onclick = async () => {
       if (!file) return;
@@ -187,6 +191,11 @@
     const v = $('ed-src'); v.src = '/media/' + base.id; v.muted = false;
     vt = 0; playing = false; curPiece = 0; $('ed-play').textContent = '▶';
     $('ed-count').textContent = info.video_clips > 1 ? '(' + info.video_clips + ')' : '';
+    const who = info.creator;
+    $('ed-scope-creator').hidden = $('ed-creator').hidden = !who;
+    document.querySelectorAll('.ed-cname').forEach(x => { x.textContent = who ? who.name : ''; });
+    $('ed-ccount').textContent = who ? '(' + who.clips + ')' : '';
+    if (!who && document.querySelector('input[name=ed-scope][value=creator]').checked) document.querySelector('input[name=ed-scope][value=one]').checked = true;
     note(''); loadList();
     v.onloadeddata = () => { seekTo(0); afterChange(); };
     v.onseeked = () => { if (!playing) { paint(); if (tab === 'framing') drawFrame(); } };
@@ -605,6 +614,18 @@
       button.disabled = false;
     }
   }
+  // the clip's look as its creator's saved style (creators.py OPT_KEYS); ?only=1 so the Create-clips screen is not mixed in
+  const STYLE_KEYS_FOR_CREATOR = ['caption_style', 'caption_font', 'caption_size', 'caption_color', 'caption_active', 'caption_outline', 'caption_max_words',
+    'resolution', 'fps', 'layout', 'aspect', 'hook_enabled', 'hook_style', 'fade_inout', 'top', 'cam', 'game',
+    'cam_brightness', 'cam_contrast', 'cam_saturation', 'cam_clarity'];
+  async function saveStyle(quiet) {
+    if (!st || !info || !info.creator) return;
+    const opts = { cam_auto: false };
+    STYLE_KEYS_FOR_CREATOR.forEach(k => { if (st[k] !== undefined && st[k] !== '') opts[k] = st[k]; });
+    await req('/creators/' + info.creator.id + '/layout?only=1', opts);
+    if (!quiet) note('✓ Saved as ' + info.creator.name + '\'s style. Their upcoming clips use it.');
+  }
+
   async function exportNow() {
     if (!st || !dirty()) return;
     const scope = (document.querySelector('input[name=ed-scope]:checked') || {}).value || 'one', changes = {};
@@ -627,6 +648,7 @@
     exporting = true; updateButtons();
     try {
       const { job, clips: n } = await req('/clips/reedit', body);
+      if (scope === 'creator' && info.creator) saveStyle(true).catch(() => {});      // all their clips changed: upcoming ones match
       try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
       original = snap();                                    // what was sent is now "saved": no leftover unsaved-changes state
       busy.add(anchor);

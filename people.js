@@ -26,7 +26,7 @@
       s.hidden = false;
       render();
     });
-    document.querySelectorAll('[data-view]').forEach(n => { if (n !== b) n.addEventListener('click', () => { s.hidden = true; }); });
+    document.addEventListener('click', e => { const n = e.target.closest('.nav'); if (n && n !== b) { s.hidden = true; b.classList.remove('active'); } }, true);      // any other page, the Editor too (Edit style opens it)
   }
 
   async function render() {

@@ -141,13 +141,25 @@ def attach(app,data,state,probe,export,save):
     app.reedit_metadata=metadata
     app.reedit_groups=group_map
 
+    def creator_info(settings):
+        """{'id','name','clips': [files]} of the saved creator this clip belongs to (Creators page), else None."""
+        try:
+            import creators
+            c=creators.creator_of(creators.read_store(data),settings)
+            if not c:return None
+            hidden=orphaned_copies(data)
+            return {'id':c['id'],'name':c.get('display_name') or c['name'],'clips':[f for f in creators.clips_of(data,c['id']) if f not in hidden]}
+        except Exception:return None
+
     @app.get('/clips/{file}/edit')
     def editor(file:str):
         file=latest_file(data,file);record=read_record(data,file);settings=record['settings'];source=record['source']
+        who=creator_info(settings)
         if not source.isalnum() or not (data/(source+'.mp4')).exists():
             raise HTTPException(409,'Original source is unavailable. Restore it to edit this clip without downloading again.')
         return {'file':file,'settings':{**settings,'words':saved_words(data,file,record)},
-                'source':{'id':source,**probe(data/(source+'.mp4'))},'origin':(lambda o:{'id':o,**probe(data/(o+'.mp4'))} if o and o.isalnum() and (data/(o+'.mp4')).exists() else None)(settings.get('origin_id')),'video_clips':len(video_files(file,record)),**metadata(file,record)}
+                'source':{'id':source,**probe(data/(source+'.mp4'))},'origin':(lambda o:{'id':o,**probe(data/(o+'.mp4'))} if o and o.isalnum() and (data/(o+'.mp4')).exists() else None)(settings.get('origin_id')),'video_clips':len(video_files(file,record)),
+                'creator':{'id':who['id'],'name':who['name'],'clips':len(who['clips'])} if who else None,**metadata(file,record)}
 
     @app.post('/clips/reedit')
     def apply(body:dict):
@@ -160,6 +172,10 @@ def attach(app,data,state,probe,export,save):
         if files is None:
             files=[anchor]
             if body.get('scope')=='video':files=video_files(anchor,base,groups)
+            elif body.get('scope')=='creator':      # every clip of this clip's creator (Creators page)
+                who=creator_info(base['settings'])
+                if not who:raise HTTPException(400,'This clip is not from a saved creator. Add them on the Creators page first.')
+                files=list(dict.fromkeys([anchor]+who['clips']))[:100]
         if not isinstance(files,list) or not files or len(files)>100 or any(not isinstance(x,str) for x in files):
             raise HTTPException(400,'Select between 1 and 100 saved clips.')
         files=list(dict.fromkeys(latest_file(data,f) for f in files));prepared=[]

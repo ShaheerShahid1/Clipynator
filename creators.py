@@ -23,7 +23,7 @@ ERROR_COOLDOWN = 300         # after a failed start, wait 5 minutes
 from styling import KEYS as STYLE_KEYS
 from brands import KEYS as BRAND_KEYS
 from hooks import KEYS as HOOK_KEYS
-OPT_KEYS = ('aspect','resolution','fps','layout', 'cam', 'game', 'top', 'caption_style', 'language', 'clip_every')+STYLE_KEYS+BRAND_KEYS+HOOK_KEYS
+OPT_KEYS = ('aspect','resolution','fps','layout', 'cam', 'cam_auto', 'game', 'top', 'caption_style', 'language', 'clip_every')+STYLE_KEYS+BRAND_KEYS+HOOK_KEYS
 
 
 def parse_creator(text):
@@ -119,6 +119,36 @@ def profile(c):
     order = [k for k, _, _ in LINKS]
     return {'id': c['id'], 'name': c.get('display_name') or c['name'], 'aliases': list(c.get('aliases') or []),
             'links': {k: links[k] for k in order if links.get(k)}}
+
+
+def creator_of(rows, settings):
+    """The saved creator a clip belongs to: the live session that made it, else its video's channel link / name."""
+    cid = settings.get('creator')
+    if cid:
+        for c in rows:
+            if c['id'] == cid:
+                return c
+    return match(rows, settings.get('source_url') or '', settings.get('uploader') or '')
+
+
+def clips_of(data, cid):
+    """Every finished, current clip of one creator, newest first."""
+    rows, out = read_store(data), []
+    for f in Path(data).glob('*.json'):
+        if f.name.endswith(('.state.json', '.words.json', '.request.json', '.resume.json')):
+            continue
+        try:
+            j = json.loads(f.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(j, dict) or j.get('superseded_by') or (j.get('result') or {}).get('status') != 'done':
+            continue
+        if not (Path(data) / (f.stem + '.mp4')).is_file():
+            continue
+        c = creator_of(rows, j.get('settings') or {})
+        if c and c['id'] == cid:
+            out.append((f.stat().st_mtime, f.stem))
+    return [file for _, file in sorted(out, reverse=True)]
 
 
 def profile_for(data, url='', uploader=''):
@@ -336,6 +366,16 @@ def attach(app, data, live, start_live):
             c.update(p)
             save(rows)
         return {'ok': True, 'profile': profile(c)}
+
+    @app.get('/creators/{cid}/latest-clip')
+    def creators_latest(cid: str):
+        """Their newest clip: Edit style opens it in the Clip editor so you set the style on their real stream."""
+        with lock:
+            find(load(), cid)
+        import reedit
+        hidden = reedit.orphaned_copies(Path(data))
+        files = [f for f in clips_of(data, cid) if f not in hidden]
+        return {'file': files[0] if files else None, 'clips': len(files)}
 
     @app.post('/creators/{cid}/check')
     def creators_check(cid: str):

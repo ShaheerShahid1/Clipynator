@@ -57,6 +57,24 @@ class SavedClipEdits(unittest.TestCase):
         self.assertIn('superseded_by',json.loads((self.data/'a.json').read_text()))
         self.assertNotIn('superseded_by',json.loads((self.data/'c.json').read_text()))
 
+    def test_creator_wide_edit_changes_every_clip_of_that_creator(self):
+        # a and b: one video of acie; c: another acie video found by its channel name; nothing else
+        for name,up in (('a','acie'),('b','acie'),('c','Acie')):
+            rec=json.loads((self.data/(name+'.json')).read_text());rec['settings']['uploader']=up
+            (self.data/(name+'.json')).write_text(json.dumps(rec))
+        (self.data/'creators.store').write_text(json.dumps([{'id':'k1','platform':'twitch','ref':'acie','name':'acie',
+            'url':'https://twitch.tv/acie','display_name':'Acie'}]))
+        info=self.endpoints['/clips/{file}/edit']('a')
+        self.assertEqual((info['creator']['name'],info['creator']['clips']),('Acie',3))
+        result=self.endpoints['/clips/reedit']({'file':'a','scope':'creator','changes':{'caption_style':'clean'}})
+        self.wait(result['job'])
+        self.assertEqual(sorted(s['title'] for s in self.submitted),['a','b','c'])
+        self.assertTrue(all(s['caption_style']=='clean' for s in self.submitted))
+
+    def test_creator_scope_needs_a_saved_creator(self):
+        with self.assertRaises(HTTPException):
+            self.endpoints['/clips/reedit']({'file':'a','scope':'creator','changes':{'caption_style':'clean'}})
+
     def test_second_apply_while_the_first_runs_is_refused(self):
         # an Apply clicked again before the first finished re-edited the same clips twice: every clip got duplicated
         self.gate=threading.Event()

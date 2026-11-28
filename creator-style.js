@@ -85,12 +85,17 @@
     } catch (e) { note('✗ ' + e.message); }
   }
 
-  window.editCreatorStyle = c => {
-    editing = { id: c.id, name: c.name }; matched = null;
+  // Edit style: open their newest clip in the Clip editor (their real stream in the preview); with no clips yet, Create clips
+  window.editCreatorStyle = async c => {
+    try {
+      const r = await request('/creators/' + c.id + '/latest-clip');
+      if (r.file && window.openInEditor) { window.openInEditor(r.file); return; }
+    } catch (e) { /* fall back to Create clips */ }
+    editing = { id: c.id, name: c.display_name || c.name }; c = { ...c, name: c.display_name || c.name }; matched = null;
     document.querySelector('[data-view=editor]')?.click();
     if (c.opts) apply(c.opts);
     banner('<b>✏ Editing ' + esc(c.name) + "'s style</b><span>Pick the layout, draw the facecam box, choose captions and the hook below." +
-      (typeof id !== 'undefined' && id ? '' : ' Paste one of their videos to see the frame while you set the facecam.') + '</span>' +
+      (typeof id !== 'undefined' && id ? '' : ' No clips from them yet: paste one of their videos to see their stream while you set the facecam.') + '</span>' +
       '<div class="kd-row"><button type="button" class="primary" data-cs="save">Save to ' + esc(c.name) + '</button>' +
       '<button type="button" class="mini-btn" data-cs="done">Done</button><span class="muted" id="cs-note"></span></div>');
     window.scrollTo({ top: 0, behavior: 'smooth' });

@@ -67,6 +67,24 @@ def live_target(creator):
     return None
 
 
+def match(rows, url='', uploader=''):
+    """The saved creator a video belongs to: by the channel in the link (twitch.tv/name, youtube.com/@name), else by the
+    video's channel / uploader name. None when it is nobody on the list."""
+    u = (url or '').lower()
+    for c in rows:
+        ref = c['ref'].lower()
+        if c['platform'] == 'twitch' and re.search(r'twitch\.tv/' + re.escape(ref) + r'(?:/|$|\?)', u):
+            return c
+        if c['platform'] == 'youtube' and 'youtu' in u and ('/' + ref + '/' in u + '/' or '/' + ref + '?' in u):
+            return c
+    who = re.sub(r'[^a-z0-9]', '', (uploader or '').lower())
+    if who:
+        for c in rows:
+            if who in (re.sub(r'[^a-z0-9]', '', c['name'].lower()), re.sub(r'[^a-z0-9]', '', c['ref'].split('/')[-1].lower())):
+                return c
+    return None
+
+
 def read_store(data):
     path = Path(data) / 'creators.store'
     try:
@@ -244,6 +262,26 @@ def attach(app, data, live, start_live):
             c['opts'] = opts_from(b, c.get('opts'))
             save(rows)
         return {'ok': True}
+
+    @app.get('/creators/match')
+    def creators_match(url: str = ''):
+        """Which saved creator a pasted video is from, with their saved style, so Create clips can use it."""
+        rows = load()
+        c = match(rows, url)
+        if not c and url.startswith(('http://', 'https://')):
+            try:          # a plain video link: ask for its channel (Get preview usually fetched it already)
+                import prefetch, ytdl
+                info, _ = prefetch.get(url, wait=0)
+                if not info:
+                    prefetch.start(url, lambda o: ytdl.YDL({'noplaylist': True, 'quiet': True, 'no_warnings': True, 'socket_timeout': 20, **o}))
+                    info, _ = prefetch.get(url, wait=25)
+                if info:
+                    c = match(rows, '', info.get('channel') or info.get('uploader') or '')
+            except Exception:      # noqa: BLE001 - no match is fine
+                c = None
+        if not c or not c.get('opts'):
+            return {}
+        return {'creator': {'id': c['id'], 'name': c['name']}, 'opts': c['opts']}
 
     @app.post('/creators/{cid}/check')
     def creators_check(cid: str):

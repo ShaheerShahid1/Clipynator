@@ -134,3 +134,8 @@ html body .up-badge.tt:hover{background:rgba(37,244,238,.22)}
 html body .tt-send{margin:6px 0 10px}
 html body .tt-more summary{cursor:pointer;color:var(--muted);font:600 13px var(--font);margin:6px 0}
 html body .up-badge.tt[title^="In your"]{opacity:.8;border-style:dashed}
+/* per-creator style (creator-style.js) */
+html body .creator-style{color:var(--muted);font-size:12.5px;margin:2px 0 8px}
+html body .creator-banner{display:flex;flex-direction:column;gap:4px;background:var(--accent-soft);border:1px solid var(--accent);border-radius:12px;padding:10px 14px;margin:0 0 14px}
+html body .creator-banner span{color:var(--muted);font-size:13px}
+html body .creator-banner .kd-row{margin-top:4px}

@@ -366,10 +366,11 @@ async function loadCreators(force){
   cb.onchange=async()=>{try {await request('/creators/'+c.id+'/auto',{auto:cb.checked});await loadCreators(true);}
     catch(error){cb.checked=!!c.auto;$('creator-note').textContent=error.message;}};
   lab.append(cb,document.createTextNode('Auto-clip when live'));top.append(nm,pl,chipFor(c),lab);
+  const sty=document.createElement('div');sty.className='creator-style';sty.textContent=window.creatorStyleText?creatorStyleText(c.opts):'';
   const acts=document.createElement('div');acts.className='creator-actions';
   const mk=(txt,fn)=>{const b=document.createElement('button');b.className='secondary';b.textContent=txt;b.onclick=()=>fn(b).catch(e=>{$('creator-note').textContent='⚠ '+e.message;});acts.append(b);return b;};
   mk('Check now',async b=>{b.disabled=true;$('creator-note').textContent='Checking '+c.name+'…';const x=await request('/creators/'+c.id+'/check',{});$('creator-note').textContent=c.name+(x.live?' is live right now.':' is not live right now.');await loadCreators(true);});
-  mk('Use my current layout',async()=>{await request('/creators/'+c.id+'/layout',creatorOpts());$('creator-note').textContent='Saved your current layout, facecam boxes and caption style for '+c.name+'.';});
+  mk('Edit style',async()=>{window.editCreatorStyle&&window.editCreatorStyle(c);});
   const cadence=document.createElement('select');
   cadence.setAttribute('aria-label','Automatic clip interval for '+c.name);
   [[0,'Chat spikes only'],[2,'Also every 2 min'],[5,'Also every 5 min'],[10,'Also every 10 min'],[15,'Also every 15 min']].forEach(([value,label])=>{
@@ -378,7 +379,7 @@ async function loadCreators(force){
   const savedCadence=String(c.opts?.clip_every||0);
   cadence.value=savedCadence;
   cadence.onchange=async()=>{
-    try {await request('/creators/'+c.id+'/layout',{clip_every:Number(cadence.value)});$('creator-note').textContent='Clip interval saved for the next live session.';await loadCreators(true);}
+    try {await request('/creators/'+c.id+'/layout?only=1',{clip_every:Number(cadence.value)});      /* ?only=1: just the interval, the saved style stays */$('creator-note').textContent='Clip interval saved for the next live session.';await loadCreators(true);}
     catch(error){cadence.value=savedCadence;$('creator-note').textContent=error.message;}
   };
   acts.append(cadence);
@@ -387,7 +388,7 @@ async function loadCreators(force){
   const det=document.createElement('details');det.className='creator-feed';const sm=document.createElement('summary');sm.textContent='Clips from '+c.name+' ('+c.clips+')';const grid=document.createElement('div');grid.className='make-grid';
   det.append(sm,grid);det.open=creatorFeedOpen.has(c.id);if(det.open)fillCreatorFeed(c.id,grid).catch(()=>{});
   det.ontoggle=()=>{if(det.open){creatorFeedOpen.add(c.id);fillCreatorFeed(c.id,grid).catch(()=>{});}else creatorFeedOpen.delete(c.id);};
-  row.append(top,acts,det);host.append(row);}
+  row.append(top,sty,acts,det);host.append(row);}
 }
 function showLiveControls() {
   document.querySelector('[data-view=editor]').click();

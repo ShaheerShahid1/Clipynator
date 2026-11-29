@@ -77,7 +77,7 @@ class Registry(unittest.TestCase):
         self.assertEqual(call.call_count, 1)                               # one channels.list call, ever
         self.assertEqual(call.call_args[0][2], 'youtube')                  # with the old tokens
         self.assertEqual(first, second)
-        self.assertEqual(first, {'default': 'UCold', 'channels': [{'id': 'UCold', 'name': 'Old Channel', 'default': True, 'own_app': False, 'sign_in': False}], 'reconnect': False})
+        self.assertEqual(first, {'default': 'UCold', 'channels': [{'id': 'UCold', 'name': 'Old Channel', 'default': True, 'own_app': False, 'sign_in': False, 'expired': False}], 'reconnect': False})
         saved = json.loads((Path(self.d) / 'youtube_channels.json').read_text(encoding='utf-8'))
         self.assertEqual(saved['channels'], [{'id': 'UCold', 'name': 'Old Channel', 'key': 'youtube'}])
         self.assertNotIn('token', json.dumps(saved))                       # no tokens in the file
@@ -482,6 +482,26 @@ class OwnGoogleApp(unittest.TestCase):
             yc.begin_sign_in(self.d, None, NEW['client_id'], NEW['client_secret'])
             yc.begin_sign_in(self.d)                                       # a sign-in without a new app replaces it
             self.assertNotIn('youtube:new', v.apps)
+
+    def test_a_dead_sign_in_shows_sign_in_again_and_a_new_sign_in_clears_it(self):
+        stale_b = {'access_token': 'old-b', 'refresh_token': 'rb', 'expires_at': 0, 'app': 'youtube:UCb'}
+        with self.vault(youtube__UCb=stale_b),                 mock.patch.object(social_accounts, 'exchange', side_effect=social_accounts.Reconnect('declined')):
+            with self.assertRaises(social_accounts.Reconnect):              # e.g. a Testing-mode app after 7 days
+                social_accounts.access_token('youtube:UCb')
+        b = next(c for c in yc.listing(self.d)['channels'] if c['id'] == 'UCb')
+        self.assertEqual((b['sign_in'], b['expired']), (True, True))
+        with self.assertRaises(ValueError) as caught:
+            yc.check_ready(self.d, 'UCb')
+        self.assertIn("Google no longer accepts B's sign-in", str(caught.exception))
+        a = next(c for c in yc.listing(self.d)['channels'] if c['id'] == 'UCa')
+        self.assertEqual(a['sign_in'], False)                               # the other channel is untouched
+        sent = []
+        with self.vault() as v:
+            self.finish(yc.begin_sign_in(self.d, 'UCb')['url'], 'UCb', 'B', sent)
+        self.assertEqual(sent[0]['client_id'], OWN_B['client_id'])          # through its own app
+        b = next(c for c in yc.listing(self.d)['channels'] if c['id'] == 'UCb')
+        self.assertEqual((b['sign_in'], b['expired']), (False, False))
+        yc.check_ready(self.d, 'UCb')
 
     def test_removing_a_channel_deletes_its_own_app(self):
         with self.vault() as v:

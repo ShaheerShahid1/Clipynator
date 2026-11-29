@@ -128,10 +128,11 @@
       return '<div class="yt-chan' + (ch.default ? ' on' : '') + '"><span class="yt-chan-name">▶ ' + esc(ch.name) + '</span>' +
         (ch.default ? '<span class="yt-def">Default</span>' : '') + (ch.own_app ? '<span class="yt-own">Own Google app</span>' : '') +
         (ch.sign_in ? '<span class="st-pill warn">Sign in again</span>' : '') +
-        (ON_PC ? '<span class="yt-chan-act">' + (ch.sign_in ? '<button type="button" class="mt-link yt-signin" data-ap="ytsignin"' + data + '>Sign in again</button>' : '') +
+        (ON_PC ? '<span class="yt-chan-act"><button type="button" class="mt-link' + (ch.sign_in ? ' yt-signin' : '') + '" data-ap="ytsignin"' + data + '>Sign in again</button>' +
           (ch.default ? '' : '<button type="button" class="mt-link" data-ap="ytdefault"' + data + '>Make default</button>') +
           '<button type="button" class="mt-link" data-ap="ytremove"' + data + '>Remove</button></span>' +
-          (ch.sign_in ? '<small class="st-warn yt-why">' + esc(ch.name) + ' now uses ' + (ch.own_app ? 'its own Google app' : 'the main Google app') + '. Its sign-in belonged to the other app, so uploads wait until you press Sign in again.</small>' : '') +
+          (ch.sign_in ? '<small class="st-warn yt-why">' + (ch.expired ? 'Google no longer accepts the sign-in of ' + esc(ch.name) + ' (it expired or was revoked). Uploads wait until you press Sign in again.'
+            : esc(ch.name) + ' now uses ' + (ch.own_app ? 'its own Google app' : 'the main Google app') + '. Its sign-in belonged to the other app, so uploads wait until you press Sign in again.') + '</small>' : '') +
           '<details class="yt-app"><summary>' + (ch.own_app ? 'Change its own Google app' : 'Use its own Google app') + '</summary>' +
           appFields('Its own Google app gives this channel its own daily upload limit (API quota). After saving, sign this channel in again.') +
           '<div class="kd-row"><button type="button" class="primary" data-ap="ytappset"' + data + '>Save</button>' +

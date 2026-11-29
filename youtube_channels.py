@@ -31,6 +31,7 @@ UNKNOWN = 'unknown'          # `legacy` when the channel of the old single conne
 NEW_APP = 'youtube:new'      # the Google app typed in for a channel being added, until its sign-in says which channel it is
 SWITCHED = '-'               # `app` after the channel's Google app was set or changed: no sign-in through it yet
 NEW_APP_TTL = 600            # an unfinished "with a new Google app" sign-in: its app is forgotten after this many seconds
+EXPIRED = "Google no longer accepts {name}'s sign-in (it expired or was revoked). Sign in to it again in Settings > Accounts (YouTube)."
 SIGN_IN = '{name} now uses a different Google app. Sign in to it again in Settings > Accounts (YouTube).'
 UNSURE = "Couldn't confirm your current YouTube channel. Try again in a few minutes."
 RETRY = 600                 # a failed one-time migration is tried again after 10 minutes, not on every screen refresh
@@ -55,7 +56,7 @@ def read(data):
         if isinstance(c, dict) and c.get('id') and not any(x['id'] == str(c['id']) for x in chans):
             cid = str(c['id'])
             chans.append({'id': cid, 'name': str(c.get('name') or cid), 'key': str(c.get('key') or LEGACY_KEY + ':' + cid),
-                          'own_app': c.get('own_app') is True, 'app': str(c.get('app') or LEGACY_KEY)})
+                          'own_app': c.get('own_app') is True, 'app': str(c.get('app') or LEGACY_KEY), 'dead': c.get('dead') is True})
     ids = [c['id'] for c in chans]
     default = raw.get('default') if raw.get('default') in ids else (ids[0] if ids else None)
     return {'default': default, 'legacy': raw.get('legacy') or None, 'channels': chans, 'old_dead': raw.get('old_dead') is True}
@@ -67,7 +68,8 @@ def write(data, reg):
     out = {'default': reg.get('default'), 'legacy': reg.get('legacy'),
            'channels': [{**{k: c[k] for k in ('id', 'name', 'key')},
                          **({'own_app': True} if c.get('own_app') else {}),
-                         **({'app': c['app']} if c.get('app', LEGACY_KEY) != LEGACY_KEY else {})} for c in reg['channels']]}
+                         **({'app': c['app']} if c.get('app', LEGACY_KEY) != LEGACY_KEY else {}),
+                         **({'dead': True} if c.get('dead') else {})} for c in reg['channels']]}
     if reg.get('old_dead'):
         out['old_dead'] = True
     tmp.write_text(json.dumps(out, indent=1), encoding='utf-8')
@@ -89,8 +91,21 @@ def expected_app(c):
 
 
 def needs_sign_in(c):
-    """Its tokens came from another app than the one it uses now (its app was switched): sign in again first."""
-    return c.get('app', LEGACY_KEY) != expected_app(c)
+    """Sign in again first: its sign-in is dead (renewal refused: revoked or expired), or its tokens came from another app
+    than the one it uses now (its app was switched)."""
+    return bool(c.get('dead')) or c.get('app', LEGACY_KEY) != expected_app(c)
+
+
+def mark_dead(data, key):
+    """Google refused to renew the sign-in stored under credential-store key `key`: show that channel as Sign in again."""
+    if data is None:
+        return
+    with _lock:
+        reg = read(data)
+        c = next((x for x in reg['channels'] if x['key'] == key), None)
+        if c and not c.get('dead'):
+            c['dead'] = True
+            write(data, reg)
 
 
 def app_of(data, cid):
@@ -112,6 +127,8 @@ def app_label(data, app):
 def check_ready(data, cid):
     """Refuse an upload to a channel that must sign in again (its Google app was switched)."""
     c = find(read(data), cid)
+    if c and c.get('dead'):
+        raise ValueError(EXPIRED.format(name=c['name']))
     if c and needs_sign_in(c):
         raise ValueError(SIGN_IN.format(name=c['name']))
 
@@ -205,7 +222,7 @@ def listing(data):
     expire_new_app()
     reg = migrate(data)
     return {'default': reg['default'], 'channels': [{'id': c['id'], 'name': c['name'], 'default': c['id'] == reg['default'],
-                                                     'own_app': c['own_app'], 'sign_in': needs_sign_in(c)}
+                                                     'own_app': c['own_app'], 'sign_in': needs_sign_in(c), 'expired': bool(c.get('dead'))}
                                                     for c in reg['channels']],
             'reconnect': not reg['channels'] and reg['old_dead']}     # the old sign-in is dead: show Connect again
 
@@ -282,6 +299,7 @@ def connected(data, tokens, app=None, target=None):
             app = own_key(ch['id'])
             c['own_app'] = True
         c['app'] = app                           # the refresh token belongs to this app: renewals must use it
+        c['dead'] = False
         social_accounts.vault(c['key'], {**tokens, 'app': app})
         write(data, reg)
     return ch

@@ -999,7 +999,7 @@ def attach(app, data):
 
     def _apps_answer(listing):
         """Channel list for the app: whether each channel has its own Google app, never the app's ID or secret."""
-        return {'default': listing['default'], 'channels': [{k: c[k] for k in ('id', 'name', 'default', 'own_app', 'sign_in')}
+        return {'default': listing['default'], 'channels': [{k: c[k] for k in ('id', 'name', 'default', 'own_app', 'sign_in', 'expired')}
                                                             for c in listing['channels']]}
 
     @app.post('/autopost/channels/app')

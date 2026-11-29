@@ -170,6 +170,16 @@ def access_token(platform):
     platform,key=_key(platform)
     env=os.getenv("NEONCLIPPING_"+platform.upper()+"_TOKEN")
     if env:return env
+    try:
+        return _renewed(platform,key)
+    except Reconnect:
+        if platform=="youtube":                  # Settings shows that channel as "Sign in again" (outside the token lock)
+            import youtube_channels
+            youtube_channels.mark_dead(DATA,key)
+        raise
+
+
+def _renewed(platform,key):
     with lock:
         record=vault(key)
         if not record.get("access_token"):raise ValueError("Connect your account first.")

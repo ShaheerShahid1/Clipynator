@@ -100,7 +100,7 @@
     const c = (d._channels || []).find(x => x.id === d.dataset.channel);
     const today = s.apps && c && c.today != null ? c.today : s.today;
     $('up-status').innerHTML = !s.connected ? '● YouTube is not connected yet. Open <b>Settings → Accounts</b> to connect it.'
-      : c && c.sign_in ? '● ' + esc(c.name) + ' now uses a different Google app. Sign it in again in <b>Settings → Accounts</b>.'
+      : c && c.sign_in ? '● ' + esc(c.name) + (c.expired ? '\'s sign-in expired.' : ' now uses a different Google app.') + ' Sign it in again in <b>Settings → Accounts</b>.'
       : '● Connected to YouTube · ' + today + ' uploaded today' + (s.apps && c ? ' on ' + (c.own_app ? esc(c.name) + '\'s own Google app' : 'the main Google app') : '') + ' (daily limit ' + s.cap + ')';
     $('up-status').style.color = s.connected && !(c && c.sign_in) ? 'var(--ok)' : 'var(--warn)';
   }

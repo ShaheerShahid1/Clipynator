@@ -13,11 +13,13 @@ from brands import KEYS as BRAND_KEYS,appearance
 from hooks import KEYS as HOOK_KEYS,settings as hook_settings
 from clip_effects import KEYS as CLIP_EFFECTS_KEYS
 import caption_look
+import hype
 CHANGE_KEYS = CHANGE_KEYS | set(STYLE_KEYS)
 CHANGE_KEYS = CHANGE_KEYS | set(BRAND_KEYS)
 CHANGE_KEYS = CHANGE_KEYS | set(HOOK_KEYS)
 CHANGE_KEYS = CHANGE_KEYS | set(CLIP_EFFECTS_KEYS)
 CHANGE_KEYS = CHANGE_KEYS | set(caption_look.KEYS)
+CHANGE_KEYS = CHANGE_KEYS | set(hype.KEYS)
 
 def trim_words(words, shift, length):
     """Move subtitle word times for a clip that now starts `shift` seconds later (negative = earlier) and lasts `length` seconds.
@@ -193,6 +195,7 @@ def attach(app,data,state,probe,export,save):
         for file in files:
             record=read_record(data,file);settings=dict(record['settings'])
             settings.update(changes)
+            if trim is not None or body.get('segments') is not None:settings.pop('hype_span',None)   # cut: auto Hype cues are placed again
             # Each clip keeps its own transcript, title, hook and timing in a batch.
             if len(files)>1:
                 for key in ('title','hook','post_caption'):settings[key]=record['settings'].get(key,'')

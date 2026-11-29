@@ -3,7 +3,8 @@ import math
 import camfx
 import frames
 import headings
-KEYS=('hook_duration','hook_background','hook_enabled','fade_inout','hook_style')+camfx.KEYS+frames.KEYS+headings.KEYS
+import hype
+KEYS=('hook_duration','hook_background','hook_enabled','fade_inout','hook_style')+camfx.KEYS+frames.KEYS+headings.KEYS+hype.STYLE_KEYS
 STYLES=headings.OLD_LOOKS+headings.NEW_LOOKS
 DEFAULT_STYLE='impact'
 def style(body):
@@ -53,7 +54,7 @@ def enabled(body):
 def settings(body):
     value=body.get('hook_duration',8);duration=float(8 if value in (None,'') else value)
     if not math.isfinite(duration) or not 2<=duration<=60:raise ValueError('Hook duration must be 2–60 seconds.')
-    enabled(body);fade_on(body);style(body);camfx.settings(body);frames.settings(body);headings.settings(body)
+    enabled(body);fade_on(body);style(body);camfx.settings(body);frames.settings(body);headings.settings(body);hype.settings(body)
     background=body.get('hook_background',True)
     if not isinstance(background,bool):raise ValueError('Hook background must be on or off.')
     return duration,background

@@ -40,7 +40,7 @@
         '<label class="rb-chk"><input type="checkbox" data-cb="captions"' + (cur('captions') ? ' checked' : '') + '> Captions on</label>';
       pane.querySelectorAll('canvas[data-demo]').forEach(c => { const x = c.getContext('2d'); x.fillStyle = '#0a0a0f'; x.fillRect(0, 0, c.width, c.height); if (window.NeonCaption) window.NeonCaption.draw(x, { style: c.dataset.demo, words: ['YOUR', 'STORY'], active: 1, cx: c.width / 2, cy: c.height / 2, fs: 17, maxW: c.width - 10 }); });
     } else if (tab === 'layout') {
-      pane.innerHTML = '<div class="rb-lays">' + LAYOUTS.map(([k, n]) => '<button type="button" class="rb-lay' + (curLayout() === k ? ' on' : '') + '" data-layout="' + k + '">' + layoutSvg(k) + '<small>' + n + '</small></button>').join('') + '</div>';
+      pane.innerHTML = '<div class="rb-lays">' + LAYOUTS.map(([k, n]) => '<button type="button" class="rb-lay' + (curLayout() === k ? ' on' : '') + '" data-layout="' + k + '">' + layoutSvg(k) + '<small>' + n + '</small></button>').join('') + '</div>' + (window.FrameFields && FrameFields.chips ? FrameFields.chips() : '');
     } else if (tab === 'heading') {
       pane.innerHTML = '<label class="rb-chk"><input type="checkbox" data-cb="hook-enabled"' + (cur('hook-enabled') ? ' checked' : '') + '> Opening heading</label>' +
         '<input id="rb-hook" class="rb-text" maxlength="65" placeholder="Opening line" value="' + esc(cur('hook')) + '">' +
@@ -112,6 +112,7 @@
       const t = e.target; let b;
       if (t.closest('#rb-make')) { const m = $('make'); if (m) { m.click(); setTimeout(refresh, 800); } return; }
       if ((b = t.closest('[data-tab]'))) { tab = b.dataset.tab; drawPane(); return; }
+      if (window.FrameFields && FrameFields.rbEvent && FrameFields.rbEvent(t)) { drawPane(); return; }
       if ((b = t.closest('[data-style]'))) { press('.caption-choice[data-style="' + b.dataset.style + '"]'); }
       else if ((b = t.closest('[data-layout]'))) { press('.choice[data-layout="' + b.dataset.layout + '"]'); }
       else if ((b = t.closest('[data-pos]'))) setField('caption-y', b.dataset.pos);

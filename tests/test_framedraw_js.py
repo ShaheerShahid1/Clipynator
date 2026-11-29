@@ -15,6 +15,10 @@ import layouts  # noqa: E402
 NODE = shutil.which('node') or 'C:/Program Files/nodejs/node.exe'
 PRELUDE = ("const fs=require('fs'),vm=require('vm');const ctx={window:{},document:{}};vm.createContext(ctx);"
            "vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),ctx);const F=ctx.window.FrameDraw;")
+# a 2D context that records fill() / fillText() calls (with globalAlpha / shadowBlur at that moment)
+REC_CTX = ("const calls=[];const rec=new Proxy({globalAlpha:1,shadowBlur:0},{get(t,k){if(k in t)return t[k];"
+           "return (...a)=>{if(k==='fill'||k==='fillText')calls.push([k,a[0],t.globalAlpha,t.shadowBlur]);"
+           "return {width:10,addColorStop(){}};};},set(t,k,v){t[k]=v;return true;}});")
 SIZES = ((1080, 1920), (1080, 1080), (1920, 1080), (1080, 1350), (1080, 1440))
 TOPS = (.2, .32, .37, .5)
 
@@ -77,7 +81,7 @@ class FrameDrawJs(unittest.TestCase):
         self.assertEqual(st['frame_style'], 'live')
         self.assertTrue(st['frame_live'])
         self.assertEqual(st['frame_thickness'], 7)
-        self.assertEqual(st['frame_name_text'], 'Foltyn')
+        self.assertEqual(st['frame_name_text'], '')            # never auto-stored: the export and preview fall back to the creator
         self.assertEqual((st['frame_c1'], st['frame_c2']), ('#FF5B2E', '#FFB020'))
         self.assertEqual(st['frame_name_pos'], 'corner')
         self.assertIsNotNone(frames.settings(st))
@@ -116,7 +120,61 @@ class FrameDrawJs(unittest.TestCase):
         self.assertEqual(got[3], 'gold')
         self.assertEqual(got[4], {'frame_style': 'none'})
         self.assertIsNotNone(frames.settings(got[2]))
-        self.assertEqual(node('console.log(JSON.stringify(typeof ctx.window.FrameFields()))'.replace('ctx.window.FrameFields()', 'ctx.window.FrameFields()')), 'object')
+        self.assertEqual(node('console.log(JSON.stringify(typeof ctx.window.FrameFields()))'), 'object')
+
+    def test_frame_fields_never_invent_a_name(self):
+        stub = ('const els={};["fr-style","fr-c1","fr-c2"].forEach(i=>els[i]={value:i==="fr-style"?"none":"#000000"});'
+                'ctx.document.getElementById=i=>els[i]||null;const FF=ctx.window.FrameFields;')
+        got = node(stub + 'FF.load({frame_style:"neon"});const a=FF();FF.load({frame_style:"neon",frame_name_text:"Neo"});'
+                   'console.log(JSON.stringify([a.frame_name_text,FF().frame_name_text]));')
+        self.assertEqual(got, ['', 'Neo'])
+
+    def test_preview_draws_the_creator_name_fallback(self):
+        got = node(REC_CTX + 'const st={layout:"stack"};F.load(st,{frame_style:"glass",frame_name:true},{creator:{name:"Foltyn"}});'
+                   'F.paint(rec,st,{},0,540,960,()=>{});console.log(JSON.stringify(calls.filter(c=>c[0]==="fillText").map(c=>c[1])));')
+        self.assertEqual(got, ['Foltyn'])
+
+    def test_hud_with_live_has_no_rec(self):
+        code = (REC_CTX + 'const b={x:20,y:20,w:200,h:120,r:6,circle:false},f=Object.assign({},F.DEFAULTS,{frame_style:"hud"});'
+                'F.drawFrame(rec,f,b,0,1,"");const a=calls.filter(c=>c[0]==="fillText").map(c=>c[1]);calls.length=0;'
+                'F.drawFrame(rec,Object.assign({},f,{frame_live:true}),b,0,1,"");'
+                'console.log(JSON.stringify([a,calls.filter(c=>c[0]==="fillText").map(c=>c[1])]));')
+        plain, live = node(code)
+        self.assertEqual(plain, ['REC'])
+        self.assertEqual(live, ['LIVE'])
+
+    def test_glow_fill_draws_the_shape_once(self):
+        got = node(REC_CTX + 'const n=()=>calls.filter(c=>c[0]==="fill").length;F.fillGlow(rec,()=>{},"#fff",[[8,"#fff"]]);const a=n();'
+                   'F.fillGlow(rec,()=>{},"#fff",[[0,"#fff"]]);const b=n()-a;F.fillGlow(rec,()=>{},"#fff",null);const c=n()-a-b;'
+                   'console.log(JSON.stringify([a,b,c]));')
+        self.assertEqual(got, [1, 1, 1])        # a glow pass already fills the shape; no glow: one plain fill
+
+    def test_pair_swatches_beat_the_theme(self):
+        html = node('console.log(JSON.stringify(F.pane({layout:"stack",frame_style:"neon"},{})));')
+        self.assertIn('style="--pair:linear-gradient(90deg,#39f3ff 50%,#9b5cff 50%)"', html)
+        src = (ROOT / 'framedraw.js').read_text(encoding='utf-8')
+        self.assertIn('html body .fr-pane .fr-pair{background:var(--pair)!important', src)      # beats `html body button{...!important}`
+
+    def test_right_bar_frame_chips(self):
+        stub = ('const els={};["fr-style","fr-c1","fr-c2"].forEach(i=>els[i]={value:i==="fr-style"?"none":"#39f3ff"});'
+                'ctx.document.getElementById=i=>els[i]||null;const FF=ctx.window.FrameFields;'
+                'const tgt=(attr,val)=>({dataset:{[attr]:val},closest(s){return s.includes(attr==="frchip"?"data-frchip":"data-frcol")?this:null;}});')
+        got = node(stub + 'const none=FF.chips();const hit=FF.rbEvent(tgt("frchip","gold"));const pick=els["fr-style"].value,gold=FF.chips();'
+                   'const miss=FF.rbEvent({closest(){return null;}});console.log(JSON.stringify([none,hit,pick,gold,miss,FF().frame_style]));')
+        none, hit, pick, gold, miss, style = got
+        self.assertEqual(none.count('data-frchip='), 10)
+        self.assertIn('rb-chip on" data-frchip="none"', none)
+        self.assertNotIn('data-frcol', none)
+        self.assertTrue(hit)
+        self.assertEqual(pick, 'gold')
+        self.assertIn('rb-chip on" data-frchip="gold"', gold)
+        self.assertEqual(gold.count('data-frcol='), 2)
+        self.assertFalse(miss)
+        self.assertEqual(style, 'gold')
+        self.assertEqual(node('ctx.document.getElementById=()=>null;console.log(JSON.stringify(ctx.window.FrameFields.chips()));'), '')
+        rb = (ROOT / 'right-bar.js').read_text(encoding='utf-8')
+        self.assertIn('FrameFields.chips()', rb)
+        self.assertIn('FrameFields.rbEvent(', rb)
 
     def test_frame_field_hooks_present(self):
         extras = (ROOT / 'extras.js').read_text(encoding='utf-8')
@@ -125,7 +183,7 @@ class FrameDrawJs(unittest.TestCase):
         self.assertIn("' frame'", (ROOT / 'creator-style.js').read_text(encoding='utf-8'))
 
     def test_scripts_parse(self):
-        for name in ('framedraw.js', 'editor.js', 'extras.js', 'creator-style.js'):
+        for name in ('framedraw.js', 'editor.js', 'extras.js', 'creator-style.js', 'right-bar.js'):
             out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)
             self.assertEqual(out.returncode, 0, out.stderr)
 

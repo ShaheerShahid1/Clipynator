@@ -94,6 +94,7 @@
       '.fr-look.on{border-color:#ff6a3d;box-shadow:0 0 0 1px #ff6a3d}.fr-look small{color:#9a9ea8;font-size:10px;font-weight:400;text-align:center}' +
       '.fr-mini{display:block;width:38px;height:24px;border-radius:5px;background:#2a2e37;margin:4px;box-sizing:border-box}' +
       '.fr-pair{width:26px;height:26px;border-radius:50%;border:2px solid #26292f;cursor:pointer;padding:0}.fr-pair.on{border-color:#fff;box-shadow:0 0 0 2px #ff6a3d}' +
+      'html body .fr-pane .fr-pair{background:var(--pair)!important;border-color:#26292f!important}html body .fr-pane .fr-pair.on{border-color:#fff!important}' +
       '.fr-range{display:grid;grid-template-columns:84px 1fr 40px;align-items:center;gap:8px;font-size:13px}.fr-range input{accent-color:#ff6a3d;width:100%}.fr-range output{color:#9a9ea8;font-size:12px}' +
       '.fr-hint{color:#9a9ea8;font-size:11px;margin:-4px 0 0 92px}.fr-note{border:1px solid #ff6a3d66;background:#ff6a3d14;border-radius:10px;padding:8px 10px;font-size:13px;margin:0}';
     document.head.appendChild(s);
@@ -126,7 +127,7 @@
     h += '<h4>Facecam frame</h4><div class="fr-grid">' + LOOKS.map(([k, n, d]) => '<button type="button" class="fr-look' + (style === k ? ' on' : '') + '" data-frs="' + k + '"><i class="fr-mini" style="' + mini(k, c1, c2) + '"></i>' + n + '<small>' + d + '</small></button>').join('') + '</div>';
     if (style !== 'none') {
       h += '<h4>Colours</h4><div class="ed-sw"><input type="color" class="ed-cp" data-frk="frame_c1" value="' + c1 + '" title="Main colour"><input type="color" class="ed-cp" data-frk="frame_c2" value="' + c2 + '" title="Second colour">' +
-        PAIRS.map(([n, a, b]) => '<button type="button" class="fr-pair' + (a === c1 && b === c2 ? ' on' : '') + '" data-frpair="' + a + ',' + b + '" title="' + n + '" aria-label="' + n + ' colours" style="background:linear-gradient(90deg,' + a + ' 50%,' + b + ' 50%)"></button>').join('') + '</div>' +
+        PAIRS.map(([n, a, b]) => '<button type="button" class="fr-pair' + (a === c1 && b === c2 ? ' on' : '') + '" data-frpair="' + a + ',' + b + '" title="' + n + '" aria-label="' + n + ' colours" style="--pair:linear-gradient(90deg,' + a + ' 50%,' + b + ' 50%)"></button>').join('') + '</div>' +
         '<h4>Look</h4>' + range('frame_thickness', 'Thickness', f) + range('frame_glow', 'Glow', f) + range('frame_radius', 'Roundness', f) +
         '<small class="fr-hint">not used by HUD or circle</small>' + range('frame_speed', 'Speed', f) +
         '<h4>Extras</h4><label class="ed-chk"><input type="checkbox" data-frk="frame_name"' + (f.frame_name ? ' checked' : '') + '> Name tag</label>' +
@@ -146,7 +147,6 @@
         commit(() => {
           if (s !== 'none') {
             KEYS.forEach(k => { if (st[k] === undefined || st[k] === null) st[k] = DEFAULTS[k]; });
-            if (!st.frame_name_text) st.frame_name_text = creatorName.slice(0, 30);
           }
           st.frame_style = s;
           if (s === 'live') st.frame_live = true;
@@ -204,13 +204,16 @@
   }
   function clipOutside(ctx, b) { ctx.beginPath(); ctx.rect(-1e5, -1e5, 2e5, 2e5); shape(ctx, b, 0); ctx.clip('evenodd'); }
   function clipInside(ctx, b) { ctx.beginPath(); shape(ctx, b, 0); ctx.clip(); }
-  // fill a path, first once per glow (canvas shadowBlur B = Gaussian sigma B/2, like CSS drop-shadow blur B)
+  // fill a path once per glow (canvas shadowBlur B = Gaussian sigma B/2, like CSS drop-shadow blur B); each glow pass also
+  // fills the shape, so the plain fill is only for no glow (a second fill would thicken a see-through shape)
   function fillGlow(ctx, path, fill, glows, rule) {
+    let filled = false;
     for (const [blur, color] of glows || []) {
       if (!(blur > .2)) continue;
       ctx.save(); ctx.shadowBlur = blur; ctx.shadowColor = color; ctx.fillStyle = fill; ctx.beginPath(); path(); ctx.fill(rule || 'nonzero'); ctx.restore();
+      filled = true;
     }
-    ctx.fillStyle = fill; ctx.beginPath(); path(); ctx.fill(rule || 'nonzero');
+    if (!filled) { ctx.fillStyle = fill; ctx.beginPath(); path(); ctx.fill(rule || 'nonzero'); }
   }
   // CSS linear-gradient(<deg>) over a box
   function angled(ctx, deg, x, y, w, h) {
@@ -316,7 +319,7 @@
         fillGlow(ctx, () => { ctx.rect(0, 0, arm, th); ctx.rect(0, 0, th, arm); }, c1, [[gl * .4, c1]]);
         ctx.restore();
       });
-      ctx.save(); const rec = pill(ctx, 'REC', 10, u, 'rgba(0,0,0,.6)', false, [(p * 3) % 1 < .5 ? '#FF2E4D' : null, 7, 5], .5); rec.draw(b.x + 12 * u, b.y + 12 * u); ctx.restore();
+      if (!f.frame_live) { ctx.save(); const rec = pill(ctx, 'REC', 10, u, 'rgba(0,0,0,.6)', false, [(p * 3) % 1 < .5 ? '#FF2E4D' : null, 7, 5], .5); rec.draw(b.x + 12 * u, b.y + 12 * u); ctx.restore(); }     // LIVE takes that spot
     } else if (s === 'glass') {
       ctx.save(); clipInside(ctx, b);
       const g = angled(ctx, 140, b.x, b.y, b.w, b.h); g.addColorStop(0, 'rgba(255,255,255,.22)'); g.addColorStop(.38, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(255,255,255,0)');
@@ -375,6 +378,24 @@
     set('fr-c1', (hex(carried && carried.frame_c1) || DEFAULTS.frame_c1).toLowerCase());
     set('fr-c2', (hex(carried && carried.frame_c2) || DEFAULTS.frame_c2).toLowerCase());
   };
+  // right bar (Create clips) Layout tab: "Facecam frame" chips + colours; they set the hidden #fr-style / #fr-c1 / #fr-c2
+  FrameFields.chips = function () {
+    const pick = el('fr-style'); if (!pick) return '';
+    const style = pick.value || 'none', chip = (k, n) => '<button type="button" class="rb-chip' + (style === k ? ' on' : '') + '" data-frchip="' + k + '">' + n + '</button>';
+    const col = id => { const e = el(id); return '<input type="color" data-frcol="' + id + '" value="' + esc((e && hex(e.value) || DEFAULTS[id === 'fr-c1' ? 'frame_c1' : 'frame_c2']).toLowerCase()) + '" title="' + (id === 'fr-c1' ? 'Main' : 'Second') + ' frame colour">'; };
+    return '<h4>Facecam frame</h4><div class="rb-row">' + LOOKS.map(([k, n]) => chip(k, n)).join('') + '</div>' +
+      (style !== 'none' ? '<div class="rb-row">' + col('fr-c1') + col('fr-c2') + '</div>' : '');
+  };
+  FrameFields.rbEvent = function (t) {      // a click in the right bar: true when it picked a frame (the caller redraws)
+    const b = t && typeof t.closest === 'function' && t.closest('[data-frchip]'), pick = el('fr-style');
+    if (!b || !pick) return false;
+    pick.value = b.dataset.frchip;
+    return true;
+  };
+  if (typeof document.addEventListener === 'function') document.addEventListener('input', e => {
+    const c = e.target && e.target.closest && e.target.closest('[data-frcol]'), dst = c && el(c.dataset.frcol), v = c && hex(c.value);
+    if (dst && v) dst.value = v.toLowerCase();
+  });
   function injectRow() {
     const reset = el('st-reset');
     if (!reset || el('fr-style')) return;
@@ -390,5 +411,5 @@
   }
 
   window.FrameFields = FrameFields;
-  window.FrameDraw = { KEYS, DEFAULTS, geometry, load, changes, pane, event, paint, drawFrame };
+  window.FrameDraw = { KEYS, DEFAULTS, geometry, load, changes, pane, event, paint, drawFrame, fillGlow };
 })();

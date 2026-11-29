@@ -114,7 +114,10 @@
       '<label class="ed-chk" id="ed-scope-creator" hidden><input type="radio" name="ed-scope" value="creator"> All of <b class="ed-cname"></b>\'s clips <small id="ed-ccount"></small></label>' +
       '<button class="mini-btn primary" id="ed-export" disabled>Export changes</button><button class="mini-btn" id="ed-reset" disabled>Reset</button><button class="mini-btn" id="ed-export-tracks" hidden title="A ZIP with the gameplay and the facecam as separate videos plus a timeline (XML) that opens in Premiere Pro or DaVinci Resolve, to finish the clip in a pro editor">📦 Open in Premiere / Resolve</button><button class="mini-btn" id="ed-reaction-gif" disabled title="Downloads a 2.5-second GIF of the moment around the playhead (no sound), to post as a reaction on Discord or X">🎞 GIF of this moment</button>' +
       '<div class="ed-creator" id="ed-creator" hidden><button type="button" class="mini-btn" id="ed-save-style">💾 Save this look as <b class="ed-cname"></b>\'s style</button>' +
-      '<small class="muted">Their upcoming clips (live and Create clips) use it. To change their existing clips too, pick “All of <span class="ed-cname"></span>\'s clips” and Export.</small></div></div></div></div>' +
+      '<small class="muted">Their upcoming clips (live and Create clips) use it. To change their existing clips too, pick “All of <span class="ed-cname"></span>\'s clips” and Export.</small></div>' +
+      '<div class="ed-creator" id="ed-creator-pick" hidden><label class="ed-pick">💾 Save this look for <select class="ed-sel" id="ed-pick-creator" aria-label="Creator to save this look for"><option value="">choose a creator…</option></select></label>' +
+      '<button type="button" class="mini-btn" id="ed-save-pick" disabled>Save as their style</button>' +
+      '<small class="muted">This clip isn’t linked to one of your creators. Pick one: their upcoming clips (live and Create clips) use this look.</small></div></div></div></div>' +
       '<div class="panel ed-tl"><div class="ed-tools"><button type="button" class="mini-btn" id="ed-split">✂ Split</button><button type="button" class="mini-btn" data-pa="dup">⧉ Duplicate</button><button type="button" class="mini-btn" data-pa="left">◀</button><button type="button" class="mini-btn" data-pa="right">▶</button><button type="button" class="mini-btn warn" data-pa="drop">🗑 Remove</button><span class="muted" id="ed-tl-note"></span></div>' +
       '<div class="ed-tools ed-timing-tools"><label class="ed-chk"><input type="checkbox" id="ed-snap" checked> Snap to words</label><button type="button" id="ed-in" class="mini-btn">Set in</button><button type="button" id="ed-out" class="mini-btn">Set out</button></div>' +
       '<div class="ed-track"><span>Clip</span><div class="ed-lane" id="ed-lane"></div></div><div class="ed-track"><span>Words</span><div class="ed-lane ed-capl" id="ed-capl"></div></div></div>' +
@@ -130,6 +133,11 @@
     $('ed-reset').onclick = () => commit(() => { st = JSON.parse(original); });
     $('ed-safe-on').onchange = e => { $('ed-safe').hidden = !e.target.checked; };
     $('ed-save-style').onclick = () => saveStyle().catch(e => note('✗ ' + e.message));
+    $('ed-pick-creator').onchange = e => { $('ed-save-pick').disabled = !e.target.value; };
+    $('ed-save-pick').onclick = () => {
+      const sel = $('ed-pick-creator'), opt = sel.options[sel.selectedIndex];
+      if (sel.value) saveStyle(false, { id: sel.value, name: opt.textContent }).catch(e => note('✗ ' + e.message));
+    };
     $('ed-export').onclick = exportNow; $('ed-export-tracks').onclick = exportTracks; $('ed-play').onclick = togglePlay;
     $('ed-reaction-gif').onclick = async () => {
       if (!file) return;
@@ -212,6 +220,8 @@
     $('ed-count').textContent = info.video_clips > 1 ? '(' + info.video_clips + ')' : '';
     const who = info.creator;
     $('ed-scope-creator').hidden = $('ed-creator').hidden = !who;
+    $('ed-creator-pick').hidden = !!who;
+    if (!who) fillCreatorPick();
     document.querySelectorAll('.ed-cname').forEach(x => { x.textContent = who ? who.name : ''; });
     $('ed-ccount').textContent = who ? '(' + who.clips + ')' : '';
     if (!who && document.querySelector('input[name=ed-scope][value=creator]').checked) document.querySelector('input[name=ed-scope][value=one]').checked = true;
@@ -845,14 +855,25 @@
   const STYLE_KEYS_FOR_CREATOR = ['caption_style', 'caption_font', 'caption_size', 'caption_color', 'caption_active', 'caption_outline', 'caption_max_words',
     'resolution', 'fps', 'layout', 'aspect', 'hook_enabled', 'hook_style', 'fade_inout', 'top', 'cam', 'game',
     'cam_brightness', 'cam_contrast', 'cam_saturation', 'cam_clarity', ...LOOK_KEYS];
-  async function saveStyle(quiet) {
-    if (!st || !info || !info.creator) return;
+  // a clip from a channel that isn't one of the saved creators (a fan or re-upload channel): pick whose style to save
+  let creatorRows = null;
+  async function fillCreatorPick() {
+    const sel = $('ed-pick-creator'), keep = sel.value;
+    try { if (!creatorRows) creatorRows = ((await req('/creators')).creators || []).map(c => ({ id: c.id, name: c.display_name || c.name })); }
+    catch (e) { return; }
+    sel.innerHTML = '<option value="">choose a creator…</option>' + creatorRows.map(c => '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>').join('');
+    sel.value = creatorRows.some(c => c.id === keep) ? keep : '';
+    $('ed-save-pick').disabled = !sel.value;
+  }
+  async function saveStyle(quiet, target) {
+    const who = target || (info && info.creator);
+    if (!st || !who) return;
     const opts = { cam_auto: false };
     if (window.FrameDraw) Object.assign(opts, FrameDraw.changes(st));
     STYLE_KEYS_FOR_CREATOR.forEach(k => { if (st[k] !== undefined && st[k] !== '') opts[k] = st[k]; });
     if (!opts.caption_shadow) opts.caption_shadow = 'off';      // creator styles saved from now on carry the no-shadow default
-    await req('/creators/' + info.creator.id + '/layout?only=1', opts);
-    if (!quiet) note('✓ Saved as ' + info.creator.name + '\'s style. Their upcoming clips use it.');
+    await req('/creators/' + who.id + '/layout?only=1', opts);
+    if (!quiet) note('✓ Saved as ' + who.name + '\'s style. Their upcoming clips use it.');
   }
 
   async function exportNow() {

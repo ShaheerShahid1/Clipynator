@@ -34,7 +34,7 @@ def text_positions(name, top=.32, caption_y=1450, width=1080, height=1920):
     if caption_y==1450 and cam and cam['y']>900*height/1920:position=min(position,cam['y']-120*height/1920)
     return {'hook_y':round(hook_y),'caption_y':round(position)}
 
-def geometry(name, top=.32, width=1080, height=1920):
+def geometry(name, top=.32, width=1080, height=1920, card=False):
     if name not in {x[0] for x in CATALOG}:raise ValueError('Choose a valid layout.')
     top=float(top)
     if not math.isfinite(top) or not .2<=top<=.5:raise ValueError('Face size must be between 20% and 50%.')
@@ -42,6 +42,12 @@ def geometry(name, top=.32, width=1080, height=1920):
     full={'source':'full','x':0,'y':0,'w':width,'h':height};game={**full,'source':'game'}
     if name=='blur':return {'mode':'blur','layers':[],'width':width,'height':height}
     if name in ('fill','game'):layers=[full if name=='fill' else game]
+    elif card and name in ('stack','bottom','side'):
+        # Floating card: gameplay fills the frame, the cam sits inset by a margin on top of it.
+        m=int(width*.04)//2*2
+        if name=='side':box=(m,m,int(top*width)//2*2-2*m,height-2*m)
+        else:box=(m,m if name=='stack' else height-h+m,width-2*m,h-2*m)
+        layers=[game,{'source':'cam','x':box[0],'y':box[1],'w':box[2],'h':box[3]}]
     elif name in ('stack','bottom'):
         cam={'source':'cam','x':0,'y':0 if name=='stack' else height-h,'w':width,'h':h}
         layers=[{**game,'y':h if name=='stack' else 0,'h':height-h},cam]
@@ -76,8 +82,8 @@ def is_default_cam(cam):
         return False
 
 
-def render_graph(name, rects, top=.32, width=1080, height=1920, cam_fx=''):
-    spec = geometry(name, top, width, height)
+def render_graph(name, rects, top=.32, width=1080, height=1920, cam_fx='', frame=None):
+    spec = geometry(name, top, width, height, card=bool(frame and frame.get('card')))
     if spec['mode'] == 'blur':
         bw,bh=max(2,width//8*2),max(2,height//8*2)
         return f'[0:v]split=2[b][f];[b]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},boxblur=8:2,scale={width}:{height}[bg];[f]scale={width}:{height}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[base]'
@@ -94,7 +100,10 @@ def render_graph(name, rects, top=.32, width=1080, height=1920, cam_fx=''):
         if layer.get('circle'):
             mask = ",format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(pow(X-W/2,2)+pow(Y-H/2,2),pow(min(W,H)/2,2)),255,0)'"
         look = cam_fx if layer['source'] == 'cam' else ''
-        parts.append(source+crop+f'scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1'+look+mask+f'[p{i}]')
+        chain = source+crop+f'scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1'+look+mask
+        if frame and frame.get('radius',0)>0 and layer['source']=='cam' and not layer.get('circle'):
+            parts.append(chain+f',format=yuv420p[pc{i}];[pc{i}][fmask]alphamerge[p{i}]')
+        else:parts.append(chain+f'[p{i}]')
     first = layers[0]
     parts.append(f"[p0]pad={width}:{height}:{first['x']}:{first['y']}:black[b0]")
     for i, layer in enumerate(layers[1:],1):

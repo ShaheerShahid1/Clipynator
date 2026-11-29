@@ -76,6 +76,7 @@ __pycache__/
 !editor.js
 !editor.css
 !capdraw.js
+!framedraw.js
 !library.js
 !modes.js
 !modes.css

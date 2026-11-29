@@ -15,6 +15,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import layouts
+
 KEYS = ('template', 'tpl_name', 'tpl_handle', 'bg_mode', 'bg_color', 'bg_color2', 'bg_image', 'bg_dim', 'bg_blur', 'padding', 'radius',
         'watermark_image', 'watermark_pos', 'watermark_size', 'watermark_opacity', 'credit', 'outro_text', 'outro_seconds',
         'music', 'music_volume', 'music_peak', 'music_riser', 'caption_anim')
@@ -127,6 +129,7 @@ class Plan:
         self.next_input = 1
         self.data = getattr(self, 'data', None)
         self.job = getattr(self, 'job', 'style')
+        self.frame = getattr(self, 'frame', None)
 
     # ---- ffmpeg inputs
     def add_input(self, args):
@@ -137,7 +140,8 @@ class Plan:
 
     @property
     def active(self):
-        return any((self.template != 'none', self.bg_mode, self.padding > 0, self.watermark, self.music, self.credit, self.outro_text))
+        return any((self.template != 'none', self.bg_mode, self.padding > 0, self.watermark, self.music, self.credit, self.outro_text,
+                    self.frame and self.template == 'none'))
 
     # ---- video graph
     def graph(self, base_graph, src, width, height, duration):
@@ -149,8 +153,11 @@ class Plan:
         g = base_graph
         if self.template != 'none':
             g = self._template_graph(width, height)
-        elif self.bg_mode or self.padding > 0:
-            g = base_graph.replace('[base]', '[lay]') + ';' + self._card_graph(width, height, fps, duration)
+        else:
+            if self.frame:
+                g = self._frame_graph(g, width, height)     # before the card, so the frame scales with it
+            if self.bg_mode or self.padding > 0:
+                g = g.replace('[base]', '[lay]') + ';' + self._card_graph(width, height, fps, duration)
         if self.watermark:
             idx = self.add_input(['-loop', '1', '-framerate', f'{fps:.3f}', '-i', str(self.watermark)])
             w = max(16, int(width * self.watermark_size / 100) // 2 * 2)
@@ -162,6 +169,28 @@ class Plan:
             g += (f';[{idx}:v]scale={w}:-2,format=rgba,colorchannelmixer=aa={self.watermark_opacity:.2f}[wm]'
                   f';[base][wm]overlay={xs[side]}:{y}:shortest=1[base2];[base2]null[base]')
         return g
+
+    def _frame_graph(self, g, W, H):
+        """Overlay the cached facecam frame clip on the last [base]; also feeds the [fmask] the layout graph's rounded cam uses."""
+        import frames
+        cam = next((layer for layer in layouts.geometry(self.layout, self.top, W, H, card=frames.card(self.frame, self.layout))['layers']
+                    if layer['source'] == 'cam'), None)
+        if cam is None:
+            return g
+        lf = frames.layout_frame(self.frame, self.layout, W)
+        if lf and lf['radius'] > 0 and not cam.get('circle'):     # same test as layouts.render_graph, which consumes [fmask]
+            w, h = cam['w'], cam['h']
+            r = min(lf['radius'], w // 2, h // 2)                  # clamped like frames._Geo, so cam and frame meet exactly
+            idx = self.add_input(['-loop', '1', '-framerate', f'{self.fps:.3f}', '-i', str(self._mask_png(w, h, r))])
+            g += f';[{idx}:v]format=gray,scale={w}:{h}[fmask]'
+        layer = frames.render(self.frame, cam, W, H, self.out_fps or round(self.fps), self.data, self.name_text)
+        if layer.still:
+            i = self.add_input(['-loop', '1', '-framerate', f'{self.fps:.3f}', '-i', str(layer.path)])
+        else:
+            i = self.add_input(['-stream_loop', '-1', '-i', str(layer.path)])
+        head, tail = g.rsplit('[base]', 1)
+        return (head + '[frbase]' + tail +
+                f';[{i}:v]format=rgba[frlayer];[frbase][frlayer]overlay={layer.x}:{layer.y}:shortest=1[base]')
 
     def _round(self, src, w, h, r, dst):
         """Graph piece that rounds the corners of [src] (w x h) into [dst]. Uses a cached mask PNG, so it is cheap per frame."""
@@ -366,6 +395,18 @@ def plan(body, data):
         music_riser=number(body.get('music_riser'), 4, 1, 15, 'Riser length'),
         tpl_name=body.get('tpl_name'), tpl_handle=body.get('tpl_handle'), hook=body.get('hook', ''),
     )
+    import frames                       # here, not at the top: frames imports styling
+    spec['frame'] = frames.settings(body)
+    if spec['frame']:
+        try:
+            top = float(body.get('top', .32))
+        except (TypeError, ValueError):
+            raise ValueError('Face size must be between 20% and 50%.')
+        try:
+            out_fps = int(body.get('fps') or 0)
+        except (TypeError, ValueError):
+            raise ValueError('Choose a supported frame rate.')
+        spec.update(layout=str(body.get('layout') or 'stack'), top=top, out_fps=out_fps, name_text=frames.name_for(body, data))
     if spec['watermark_pos'] not in WM_POS:
         raise ValueError('Watermark position must be tl, tr, bl or br.')
     for key, field, kind in (('bg_image', 'bg_image', 'image'), ('watermark', 'watermark_image', 'image'), ('music', 'music', 'audio')):

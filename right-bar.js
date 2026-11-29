@@ -49,7 +49,7 @@
         (L ? '<button type="button" class="rb-more" data-clmore>All caption options ↓</button>' : '');
       pane.querySelectorAll('canvas[data-demo]').forEach(c => { const x = c.getContext('2d'); x.fillStyle = '#0a0a0f'; x.fillRect(0, 0, c.width, c.height); if (window.NeonCaption) window.NeonCaption.draw(x, { style: c.dataset.demo, words: ['YOUR', 'STORY'], active: 1, cx: c.width / 2, cy: c.height / 2, fs: 17, maxW: c.width - 10 }); });
     } else if (tab === 'layout') {
-      pane.innerHTML = '<div class="rb-lays">' + LAYOUTS.map(([k, n]) => '<button type="button" class="rb-lay' + (curLayout() === k ? ' on' : '') + '" data-layout="' + k + '">' + layoutSvg(k) + '<small>' + n + '</small></button>').join('') + '</div>';
+      pane.innerHTML = '<div class="rb-lays">' + LAYOUTS.map(([k, n]) => '<button type="button" class="rb-lay' + (curLayout() === k ? ' on' : '') + '" data-layout="' + k + '">' + layoutSvg(k) + '<small>' + n + '</small></button>').join('') + '</div>' + (window.FrameFields && FrameFields.chips ? FrameFields.chips() : '');
     } else if (tab === 'heading') {
       pane.innerHTML = '<label class="rb-chk"><input type="checkbox" data-cb="hook-enabled"' + (cur('hook-enabled') ? ' checked' : '') + '> Opening heading</label>' +
         '<input id="rb-hook" class="rb-text" maxlength="65" placeholder="Opening line" value="' + esc(cur('hook')) + '">' +
@@ -127,6 +127,7 @@
       if (L && t.closest('[data-clretry]')) { L.retry(); return; }
       if (L && t.closest('[data-clmore]')) { L.reveal(); return; }
       if (L && (b = t.closest('[data-rbcl]'))) { const i = b.dataset.rbcl.indexOf(':'); L.choose(b.dataset.rbcl.slice(0, i), b.dataset.rbcl.slice(i + 1)); return; }
+      if (window.FrameFields && FrameFields.rbEvent && FrameFields.rbEvent(t)) { drawPane(); return; }
       if ((b = t.closest('[data-style]'))) { press('.caption-choice[data-style="' + b.dataset.style + '"]'); }
       else if ((b = t.closest('[data-layout]'))) { press('.choice[data-layout="' + b.dataset.layout + '"]'); }
       else if ((b = t.closest('[data-pos]'))) setField('caption-y', b.dataset.pos);

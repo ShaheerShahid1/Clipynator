@@ -33,6 +33,7 @@
   // only what is switched on (Make / export), so plain exports stay exactly as before
   function styleFields() {
     const v = raw(), o = {};
+    if (window.FrameFields) Object.assign(o, window.FrameFields());
     if (v.template !== 'none') { o.template = v.template; o.tpl_name = v.tpl_name; o.tpl_handle = v.tpl_handle; }
     if (v.bg_mode) { o.bg_mode = v.bg_mode; o.bg_color = v.bg_color; o.bg_color2 = v.bg_color2; o.bg_dim = v.bg_dim; if (v.bg_mode === 'image' && v.bg_image) o.bg_image = v.bg_image; }
     if (v.padding > 0) { o.padding = v.padding; o.radius = v.radius; } else if (v.radius > 0 && v.bg_mode) { o.radius = v.radius; }
@@ -64,6 +65,7 @@
     lookLoaded.clear(); lookTouched.clear();
     for (const key of CAPTION_LOOK_KEYS) if (s[key] !== undefined && s[key] !== null && s[key] !== '') lookLoaded.add(key);
     fillStyleFields(s);
+    if (window.FrameFields) window.FrameFields.load(s);
   }
   function fillStyleFields(s) {
     for (const key of CAPTION_LOOK_KEYS) { const el = $('cl-' + key); if (el) el.value = s[key] === undefined || s[key] === null ? '' : s[key]; }

@@ -19,6 +19,7 @@
     if (o.caption_font) bits.push(o.caption_font);
     if (o.hook_enabled === false) bits.push('no hook'); else if (o.hook_style) bits.push(cap(o.hook_style) + ' hook');
     if (o.bg_mode) bits.push(cap(o.bg_mode) + ' background');
+    if (o.frame_style && o.frame_style !== 'none') bits.push(cap(o.frame_style) + ' frame');
     if (o.aspect && o.aspect !== 'vertical') bits.push(cap(o.aspect));
     return 'Style: ' + bits.join(' · ');
   };

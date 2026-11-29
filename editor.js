@@ -123,7 +123,7 @@
       '<div class="ed-gloss-add"><input id="ed-gl-from" placeholder="Written as (pulis)" maxlength="60"><span>→</span><input id="ed-gl-to" placeholder="Should be (police)" maxlength="60"><button type="button" class="mini-btn" id="ed-gl-add">Add</button></div></div></div>' +
       '<video id="ed-src" preload="auto" playsinline style="display:none"></video>';
     $('library-view').after(sec);
-    $('ed-tabs').innerHTML = [['captions', 'Captions'], ['framing', 'Framing'], ['audio', 'Audio'], ['effects', 'Effects']].map(([k, n]) => '<button type="button" data-tab="' + k + '">' + n + '</button>').join('');
+    $('ed-tabs').innerHTML = [['captions', 'Captions'], ['framing', 'Framing'], ['frame', 'Frame'], ['audio', 'Audio'], ['effects', 'Effects']].map(([k, n]) => '<button type="button" data-tab="' + k + '">' + n + '</button>').join('');
     $('ed-tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; drawPane(); paint(); } };
     $('ed-sort').onclick = () => { sortBest = !sortBest; $('ed-sort').textContent = 'Sort: ' + (sortBest ? 'best first' : 'newest'); loadList(); };
     $('ed-undo').onclick = () => jump(undo, redo); $('ed-redo').onclick = () => jump(redo, undo);
@@ -194,6 +194,7 @@
       effect_cues: (s.effect_cues || []).map(cue => ({ ...cue })),
       pieces: (s.segments && s.segments.length ? s.segments : [{ start: Number(s.start || 0), end: Number(s.end || 0) }]).map(p => ({ start: Number(p.start), end: Number(p.end) })), words: [], base: base.duration || 0,
     };
+    if (window.FrameDraw) FrameDraw.load(st, s, info);
     const seen = new Set();
     (s.words || []).forEach(w => { let off = 0; for (const p of st.pieces) { const l = p.end - p.start; if (w.start < off + l) { const a = p.start + (w.start - off), b = p.start + (Math.min(w.end, off + l) - off), k = a.toFixed(2) + w.text; if (!seen.has(k)) { seen.add(k); st.words.push({ a, b, text: w.text }); } break; } off += l; } });
     for (const word of s.context_words || []) {
@@ -250,7 +251,7 @@
   function paint() {
     const c = $('ed-canvas'); if (!c || !st) return; const v = $('ed-src'), ctx = c.getContext('2d'), W = c.width, H = c.height, full = { x: 0, y: 0, w: 1, h: 1 };
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-    if (v.readyState >= 2 && v.videoWidth) {
+    if (v.readyState >= 2 && v.videoWidth && !(window.FrameDraw && FrameDraw.paint(ctx, st, v, vt, W, H, cover))) {
       const top = clamp(st.top, .2, .5) * H, L = st.layout, cam = st.cam, game = st.game, ar = (cam.h * v.videoHeight) / Math.max(1, cam.w * v.videoWidth);
       if (L === 'stack') { cover(ctx, v, cam, 0, 0, W, top); cover(ctx, v, game, 0, top, W, H - top); }
       else if (L === 'bottom') { cover(ctx, v, game, 0, 0, W, H - top); cover(ctx, v, cam, 0, H - top, W, top); }
@@ -632,6 +633,7 @@
         '<h4>Shape</h4><div class="ed-row">' + ASPECTS.map(([k, n]) => chip('data-aspect="' + k + '"', n, st.aspect === k)).join('') + '</div>' +
         '<h4>Export for</h4><div class="ed-row">' + PRESETS.map(([k, n]) => chip('data-preset="' + k + '"', n, st.preset === k)).join('') + '</div><p class="muted">' + presetNote() + '</p>';
       drawFrame();
+    } else if (tab === 'frame' && window.FrameDraw) { pane.innerHTML = FrameDraw.pane(st, info);
     } else if (tab === 'audio') {
       pane.innerHTML = '<h4>Volume</h4><div class="ed-row">' + VOLUMES.map(([n, v]) => chip('data-vol="' + v + '"', (v === 0 ? '🔇 ' : '🔊 ') + n, st.voice_volume === v)).join('') + '</div>' +
         '<label class="ed-chk"><input type="checkbox" data-key="fade_inout"' + (st.fade_inout ? ' checked' : '') + '> Fade in and out</label>';
@@ -681,6 +683,7 @@
 
   function onClick(e) {
     if (!st) return;
+    if (window.FrameDraw && FrameDraw.event(e, st, commit)) return;
     const q = sel2 => e.target.closest(sel2); let b;
     if ((b = q('.ed-grp > summary'))) { const d = b.parentElement; if (d.open) openGroups.delete(d.dataset.grp); else openGroups.add(d.dataset.grp); saveGroups(); return; }
     if ((b = q('[data-cpreset]'))) applyPreset(b.dataset.cpreset);
@@ -723,6 +726,7 @@
   }
   function onChange(e) {
     if (!st) return; const t = e.target;
+    if (window.FrameDraw && FrameDraw.event(e, st, commit)) return;
     if (t.id === 'ed-brand-profile') {
       const profile = Object.hasOwn(captionProfiles, t.value) ? captionProfiles[t.value] : null;
       if (profile) {
@@ -844,6 +848,7 @@
   async function saveStyle(quiet) {
     if (!st || !info || !info.creator) return;
     const opts = { cam_auto: false };
+    if (window.FrameDraw) Object.assign(opts, FrameDraw.changes(st));
     STYLE_KEYS_FOR_CREATOR.forEach(k => { if (st[k] !== undefined && st[k] !== '') opts[k] = st[k]; });
     if (!opts.caption_shadow) opts.caption_shadow = 'off';      // creator styles saved from now on carry the no-shadow default
     await req('/creators/' + info.creator.id + '/layout?only=1', opts);
@@ -874,6 +879,7 @@
     // The job runs in the background (tasks.js tray); the editor stays free for other clips. Only this clip stays locked until
     // its new version is ready, and the server refuses a second Apply on clips that are still being updated.
     const anchor = file, label = (info && info.settings && info.settings.title) || 'clip';
+    if (window.FrameDraw) Object.assign(changes, FrameDraw.changes(st));
     exporting = true; updateButtons();
     try {
       const { job, clips: n } = await req('/clips/reedit', body);

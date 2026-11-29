@@ -273,6 +273,18 @@ def _last(tags,name,default=None):
     found=re.findall(BS+BS+name+r'(&H[0-9A-Fa-f]+&|[\d.]+)',tags)
     return found[-1] if found else default
 
+def _fit(group_text,font,size,appearance,width,pop,anim='highlight',two=1):
+    """Shrink percent (100 = untouched) that keeps a caption group inside the safe width; group_text is the list of cased words. Shared by write() and preview()."""
+    look=appearance or {}
+    try:cw=float(look['caption_width']) if 60<=float(look.get('caption_width') or 0)<=92 else None
+    except (TypeError,ValueError):cw=None
+    safe_px=cw/100*width if cw else width-100*width/1080
+    grow=caption_look.POP_GROW if (bool(pop) or anim in ('pop_in','one_by_one') or look.get('caption_hl')=='scale') else 1.0
+    brk=_break(list(group_text)) if two>1 else None
+    if brk:return min(caption_look.fit_scale(' '.join(group_text[:brk]),font,size,safe_px,grow,floor=25),
+                      caption_look.fit_scale(' '.join(group_text[brk:]),font,size,safe_px,grow,floor=25))
+    return caption_look.fit_scale(' '.join(group_text),font,size,safe_px,grow,floor=25)
+
 def preview(words,style,anim='highlight',appearance=None,position=1450):
     """What write() would draw for these words, for the editor: sizes in pixels of a 1080x1920 frame."""
     from brands import appearance as validate_appearance,ass_color
@@ -286,7 +298,11 @@ def preview(words,style,anim='highlight',appearance=None,position=1450):
     font=custom.get('caption_font') or STYLE_FONTS.get(style,'Arial')
     libass_size=custom.get('caption_size',size)*FONT_SCALE.get(font,1)
     font_size=custom.get('caption_size',STYLES.get(style,('','','',58,0))[3])
-    groups=group_words(words,max_words=flags.get('max_words') or custom.get('caption_max_words',DEFAULT_WORDS),max_chars=int((1080-100)/(font_size*0.62)))
+    try:nk=caption_look.validate(appearance or {})
+    except ValueError:nk={}
+    two=2 if nk.get('caption_lines')==2 else 1
+    if 'caption_reveal' in nk:anim='build_up' if nk['caption_reveal']=='spoken' else 'highlight'
+    groups=group_words(words,max_words=(flags.get('max_words') or custom.get('caption_max_words',DEFAULT_WORDS))*two,max_chars=int((1080-100)/(font_size*0.62))*two)
     index={id(w):i for i,w in enumerate(words)}
     boxed=flags.get('style')=='Boxed'
     outline=_hex(_last(extra,'3c','&H00100B18&'))
@@ -294,15 +310,27 @@ def preview(words,style,anim='highlight',appearance=None,position=1450):
     pill=_hex(_last(flags.get('active_tags',''),'3c','')) if style=='pill' else None
     cap=LIBASS_CAP100.get(font)
     css_size=libass_size*cap/100/_css_cap(font) if cap else libass_size*.8      # a system font nobody measured: close enough
+    case='lower' if (style=='clean' or flags.get('lower')) else 'mixed' if flags.get('mixed') else 'upper'
+    if 'caption_case' in nk:case={'upper':'upper','lower':'lower','normal':'mixed'}[nk['caption_case']]
+    cs={'upper':lambda v:v.upper(),'lower':lambda v:v.lower(),'mixed':lambda v:v}[case]
+    fsize=round(custom.get('caption_size',size)*FONT_SCALE.get(font,1))
+    scales=[_fit([cs(safe(w['text'])) for w in g],font,fsize,appearance,1080,_pop,anim,two) for g in groups if g]
+    try:cw=float((appearance or {}).get('caption_width'));cw=cw if 60<=cw<=92 else None
+    except (TypeError,ValueError):cw=None
+    safe_width=round(cw/100*1080) if cw else 980
+    soft_default=nk.get('caption_shadow') or 'style'
     return {'font':font,'bold':font not in BUNDLED_FONTS,'size':round(css_size,1),
             'rest':_hex(rest)[0],'active':_hex(active)[0],
             'outline':0 if boxed else float(_last(extra,'bord',5)),'outline_color':outline[0],
             'shadow':0 if boxed else float(_last(extra,'shad',2)),'shadow_color':shadow[0],'shadow_opacity':shadow[1],
-            'case':'lower' if (style=='clean' or flags.get('lower')) else 'mixed' if flags.get('mixed') else 'upper',
+            'case':case,
             'highlight':not (anim=='full_line' or (style=='clean' and anim=='highlight' and 'caption_active' not in custom)),
             'boxed':_hex(_last(extra,'3c','&H00181018&'))[0] if boxed else None,
             'pill':pill[0] if pill else None,'pill_text':_hex(_last(flags.get('active_tags',''),'1c',''))[0] if pill else None,
-            'y':position,'groups':[[index[id(w)] for w in g] for g in groups if g]}
+            'y':position,'groups':[[index[id(w)] for w in g] for g in groups if g],'scale':scales,'safe_width':safe_width,
+            'outline_w':nk.get('caption_outline_w',float(_last(extra,'bord',5))),'shadow_mode':soft_default,'shadow_d':nk.get('caption_shadow_d',4),
+            'bg':nk.get('caption_bg','none'),'bg_color':nk.get('caption_bg_c','#000000'),'bg_alpha':nk.get('caption_bg_a',80),
+            'hl':nk.get('caption_hl','color'),'anim_in':nk.get('caption_in','style'),'reveal':nk.get('caption_reveal','spoken' if anim in ('build_up','pop_in','one_by_one') else 'line'),'lines':two}
 
 def _break(cased):
     """Index of the word that starts line 2: the word boundary nearest the middle (by characters); None for a single word."""
@@ -480,19 +508,10 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
             if nk['caption_shadow']=='hard':extra+=BS+'shad'+str(d)+BS+'4a&H00&'+BS+'4c'+(ass_color(custom['caption_outline']) if 'caption_outline' in custom else _last(extra,'3c','&H00100B18&'))
             else:extra+=BS+'shad0'+BS+'4a&HFF&'
         ev_style=flags.get('style','Main');at=flags.get('active_tags','');rt=flags.get('rest_tags','')
-        # Fit: libass does not wrap (WrapStyle 2), so a line wider than the safe width is shrunk with scx/scy; lines that fit stay untouched
-        look=appearance or {}
-        try:cw=float(look['caption_width']) if 60<=float(look.get('caption_width') or 0)<=92 else None
-        except (TypeError,ValueError):cw=None
-        safe_px=cw/100*width if cw else width-100*width/1080
-        cased_line=' '.join(cs(safe(w['text'])) for w in group)
-        grows=bool(pop) or anim in ('pop_in','one_by_one') or look.get('caption_hl')=='scale'
-        fit=caption_look.fit_scale(cased_line,font,size,safe_px,caption_look.POP_GROW if grows else 1.0,floor=25)
-        brk=_break([cs(safe(w['text'])) for w in group]) if two>1 else None
-        if brk:
-            cw_=[cs(safe(w['text'])) for w in group]
-            fit=min(caption_look.fit_scale(' '.join(cw_[:brk]),font,size,safe_px,caption_look.POP_GROW if grows else 1.0,floor=25),
-                    caption_look.fit_scale(' '.join(cw_[brk:]),font,size,safe_px,caption_look.POP_GROW if grows else 1.0,floor=25))
+        # Fit: libass does not wrap (WrapStyle 2), so a line wider than the safe width is shrunk with scx/scy; lines that fit stay untouched
+        cw_=[cs(safe(w['text'])) for w in group]
+        fit=_fit(cw_,font,size,appearance,width,pop,anim,two)
+        brk=_break(cw_) if two>1 else None
         sc=lambda v:str(round(v*fit/100))
         pos=(BS+'fscx'+str(fit)+BS+'fscy'+str(fit) if fit<100 else '')+BS+'pos('+str(width//2)+','+str(position)+')'+BS+'fs'+str(size)+extra
         if fancy:

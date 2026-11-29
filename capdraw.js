@@ -16,6 +16,7 @@
     hormozi: { w: 900, upper: true, fill: '#fff', stroke: '#000', sw: .12, active: { fill: '#3DDC84' } },
     mrbeast: { w: 900, upper: true, fill: '#fff', stroke: '#000', sw: .24, active: { fill: '#FF3D3D' } },
     clean: { w: 500, fill: '#fff', shadow: 'rgba(0,0,0,.7)', active: { w: 800 } },
+    softneon: { w: 800, upper: true, fill: '#E9FBFF', stroke: '#0A2A44', sw: .08, active: { fill: '#39F3FF', glow: '#39F3FF' } },
   };
   function rr(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 

@@ -8,6 +8,11 @@
     'caption_font','caption_size','caption_color','caption_active','caption_outline','caption_max_words','hook_duration','hook_background','hook_enabled','fade_inout','hook_style','cam_contrast','cam_brightness','cam_saturation','cam_clarity',
     'caption_lines','caption_case','caption_width','caption_outline_w','caption_shadow','caption_shadow_d','caption_bg','caption_bg_c','caption_bg_a','caption_hl','caption_in','caption_reveal'];
   const CAPTION_LOOK_KEYS = STYLE_KEYS.slice(-12);
+  const LOOK_NUM = new Set(['caption_lines', 'caption_width', 'caption_outline_w', 'caption_shadow_d', 'caption_bg_a']);
+  // The caption look keys a re-edit of the opened saved clip sends: the ones that clip already has plus the ones changed here since
+  // it was loaded. Anything else stays off the re-edit, so an old clip keeps its style's look (and its shadow).
+  const lookLoaded = new Set(), lookTouched = new Set();
+  const lookValue = key => { const el = $('cl-' + key); if (!el || el.value === '') return ''; return LOOK_NUM.has(key) ? Number(el.value) : el.value; };
   const BRAND_KEYS=['caption_font','caption_size','caption_color','caption_active','caption_outline','caption_max_words'];
   const assets = { bg_image: '', watermark_image: '', music: '' };
 
@@ -38,21 +43,30 @@
     if (v.caption_anim && v.caption_anim !== 'highlight') o.caption_anim = v.caption_anim;
     for(const key of BRAND_KEYS){const value=$('brand-'+key)?.value;if(value)o[key]=['caption_size','caption_max_words'].includes(key)?Number(value):value;}
     o.hook_duration=Number($('hook-duration')?.value||8);o.hook_background=$('hook-background')?.checked!==false;o.hook_enabled=$('hook-enabled')?.checked!==false;o.fade_inout=!!$('fade-inout')?.checked;o.hook_style=$('hook-style')?.value||'impact';['contrast','brightness','saturation','clarity'].forEach(k=>{const el=$('cam-'+k);if(el)o['cam_'+k]=Number(el.value);});
-    o.caption_shadow = 'off';
-    for (const key of CAPTION_LOOK_KEYS) { const el = $('cl-' + key); if (el && el.value !== '') o[key] = el.type === 'range' || el.type === 'number' ? Number(el.value) : el.value; }
+    o.caption_shadow = 'off';      // styleFields() is for NEW clips (Make, export, live, a creator look saved here): no shadow unless chosen
+    for (const key of CAPTION_LOOK_KEYS) { const value = lookValue(key); if (value !== '') o[key] = value; }
     return o;
   }
-  // every key, '' when off: used when editing saved clips so a switched-off option really turns off
+  // every key, '' when off: used when editing saved clips so a switched-off option really turns off.
+  // The caption look keys are the exception: only the ones the clip has or that were changed here (no new-clip shadow default).
   function styleState() {
     const on = styleFields(), s = {};
-    // the caption look keys only travel with a re-edit when their page inputs exist: an old clip keeps its look (and gets no shadow default)
-    for (const k of STYLE_KEYS) if (!CAPTION_LOOK_KEYS.includes(k) || $('cl-' + k)) s[k] = on[k] === undefined ? (k === 'template' ? 'none' : k === 'caption_anim' ? 'highlight' : '') : on[k];
+    for (const k of STYLE_KEYS) {
+      if (CAPTION_LOOK_KEYS.includes(k)) { if ($('cl-' + k) && (lookLoaded.has(k) || lookTouched.has(k))) s[k] = lookValue(k); continue; }
+      s[k] = on[k] === undefined ? (k === 'template' ? 'none' : k === 'caption_anim' ? 'highlight' : '') : on[k];
+    }
     return s;
   }
   function setRange(id, outId, value, scale) { if ($(id)) $(id).value = value; if ($(outId)) $(outId).textContent = Math.round(Number($(id).value) * (scale || 1)); }
+  // put a saved clip's or a creator's settings on the screen; a caption look key they lack stays unset ('' = the style's own look)
   function loadStyleFields(s) {
     s = s || {};
-    for (const key of CAPTION_LOOK_KEYS) { const el = $('cl-' + key); if (el) el.value = s[key] === undefined || s[key] === null ? (key === 'caption_shadow' ? 'off' : '') : s[key]; }
+    lookLoaded.clear(); lookTouched.clear();
+    for (const key of CAPTION_LOOK_KEYS) if (s[key] !== undefined && s[key] !== null && s[key] !== '') lookLoaded.add(key);
+    fillStyleFields(s);
+  }
+  function fillStyleFields(s) {
+    for (const key of CAPTION_LOOK_KEYS) { const el = $('cl-' + key); if (el) el.value = s[key] === undefined || s[key] === null ? '' : s[key]; }
     $('st-template').value = s.template || 'none'; $('st-tpl-name').value = s.tpl_name || ''; $('st-tpl-handle').value = s.tpl_handle || '';
     $('st-bg-mode').value = s.bg_mode || 'none'; if (s.bg_color) $('st-bg-color').value = s.bg_color; if (s.bg_color2) $('st-bg-color2').value = s.bg_color2;
     setRange('st-padding', 'st-padding-o', s.padding || 0); setRange('st-radius', 'st-radius-o', s.radius || 0);
@@ -74,6 +88,7 @@
     if($('fade-inout'))$('fade-inout').checked=!!s.fade_inout;
     if($('hook-style'))$('hook-style').value=s.hook_style||'impact';
     ['contrast','brightness','saturation','clarity'].forEach(k=>{const el=$('cam-'+k);if(el&&s['cam_'+k]!==undefined&&s['cam_'+k]!==null){el.value=s['cam_'+k];el.dispatchEvent(new Event('input'));}});
+    lookChanged();
   }
 
   // ---- uploads (logo, wallpaper, music)
@@ -93,9 +108,222 @@
   hook('st-music-file', e => { const f = e.target.files[0]; if (f) uploadAsset(f, 'audio', $('st-music-name'), 'music'); });
   [['st-padding', 'st-padding-o', 1], ['st-radius', 'st-radius-o', 1], ['st-bg-dim', 'st-dim-o', 1], ['st-wm-size', 'st-wm-size-o', 1], ['st-wm-opacity', 'st-wm-op-o', 1], ['st-music-vol', 'st-mv-o', 1], ['st-music-peak', 'st-mp-o', 1]]
     .forEach(([i, o]) => { const el = $(i); if (el) el.addEventListener('input', () => { $(o).textContent = el.value; }); });
-  if ($('st-reset')) $('st-reset').onclick = () => loadStyleFields({});
+  // Reset keeps which look keys the opened saved clip had, so applying it afterwards really clears them on that clip
+  if ($('st-reset')) $('st-reset').onclick = () => {
+    for (const key of CAPTION_LOOK_KEYS) if (lookValue(key) !== '') lookTouched.add(key);
+    fillStyleFields({});
+    lookNote('✓ All style options reset, including the caption look.');
+  };
   window.loadStyleFields = loadStyleFields;      // creator-style.js puts a creator's saved style on the screen
   window.styleFields = styleFields;
+
+  // ---- caption look ("Caption look" in the captions panel, step 04, and the right bar's Caption tab): the Editor's presets and groups, for new clips.
+  // The cl-<key> hidden inputs hold the values ('' = not set: the caption style's own look); the brand-* inputs (same panel) hold the
+  // colours and words per line, and `style` (app.js) the base caption style, so a preset fills in all three.
+  const PRESET_NAMES = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['bold', 'Bold pop'], ['boxed', 'Boxed line'], ['clean', 'Clean'], ['softneon', 'Soft neon'], ['comic', 'Comic']];
+  const PRESET_FONT = { karaoke: 'Poppins Black', tiktok: 'Poppins ExtraBold', pill: 'Poppins ExtraBold', hormozi: 'Montserrat Black', boxed: 'Poppins ExtraBold', clean: 'Poppins SemiBold', softneon: 'Poppins ExtraBold', comic: 'Bangers' };
+  const SWATCHES = ['#FFFFFF', '#FFE14A', '#FF3D6E', '#4FF0FF', '#3DDC84', '#FF8A00', '#A66BFF', '#000000'];
+  const STYLE_OPT = ['', 'Style', 'The caption style\'s own look'];
+  const LOOK_CHOICES = {
+    caption_lines: [STYLE_OPT, ['1', '1'], ['2', '2']],
+    caption_case: [STYLE_OPT, ['upper', 'UPPER'], ['normal', 'Normal'], ['lower', 'lower']],
+    caption_hl: [STYLE_OPT, ['color', 'Colour'], ['pill', 'Pill'], ['under', 'Underline'], ['scale', 'Bigger']],
+    caption_bg: [STYLE_OPT, ['none', 'None'], ['line', 'Bar behind line'], ['word', 'Box per word']],
+    caption_in: [['', 'Style', 'The caption style\'s own motion'], ['pop', 'Pop'], ['bounce', 'Bounce'], ['fade', 'Fade'], ['slide', 'Slide line'], ['none', 'Instant']],
+    caption_reveal: [STYLE_OPT, ['line', 'Whole line, spoken word lit'], ['spoken', 'One by one, as spoken']],
+  };
+  // [min, max, shown while not set, unit, name]; the "shown" values are the Editor's fallbacks
+  const LOOK_SLIDERS = { caption_width: [60, 92, 91, '%', 'Max width'], caption_outline_w: [0, 10, 5, '', 'Outline width'], caption_shadow_d: [0, 10, 4, '', 'Shadow distance'], caption_bg_a: [20, 100, 75, '%', 'Background opacity'] };
+  const LOOK_LABEL = { caption_lines: 'Lines', caption_case: 'Letters', caption_width: 'Max width', caption_outline_w: 'Outline', caption_shadow: 'Shadow', caption_shadow_d: 'Shadow distance',
+    caption_bg: 'Background', caption_bg_c: 'Background colour', caption_bg_a: 'Background opacity', caption_hl: 'Spoken word shows as', caption_in: 'Words appear', caption_reveal: 'Show words' };
+  const COLOUR_LABEL = { 'brand-caption_color': 'Text colour', 'brand-caption_active': 'Spoken word colour', 'brand-caption_outline': 'Outline colour', 'cl-caption_bg_c': 'Background colour' };
+  const lookListeners = [];
+  const openLook = new Set(['presets']);
+  try { const saved = JSON.parse(localStorage.getItem('neon-cl-groups') || 'null'); if (Array.isArray(saved)) { openLook.clear(); saved.forEach(g => openLook.add(String(g))); } } catch (e) { /* the default: Presets open */ }
+  let lookPresets = null, presetsFailed = false, lastNote = '', applying = false;
+  const escLook = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const same = (a, b) => String(a == null ? '' : a).toUpperCase() === String(b == null ? '' : b).toUpperCase();
+  const brandValue = key => { const el = $('brand-' + key); return el ? el.value : ''; };
+  const pageStyle = () => { try { return typeof style === 'string' ? style : ''; } catch (e) { return ''; } };
+  const editingSaved = () => { try { return typeof editingClip !== 'undefined' && !!editingClip; } catch (e) { return false; } };
+  // what a choice shows: the value set here; an unset shadow shows Off, because a new clip gets no shadow (a re-edited saved clip keeps its style's)
+  const shown = key => { const v = lookValue(key); return v === '' && key === 'caption_shadow' && !editingSaved() ? 'off' : v; };
+  const shadowChoices = () => (editingSaved() ? [['', 'Style', 'This clip\'s caption style shadow']] : []).concat([['off', 'Off'], ['soft', 'Soft'], ['hard', 'Hard']]);
+  const choicesOf = key => key === 'caption_shadow' ? shadowChoices() : LOOK_CHOICES[key] || [];
+  const choiceLabel = (key, v) => { const f = choicesOf(key).find(x => same(x[0], v)); return f ? f[1] : String(v); };
+  const presetName = name => (PRESET_NAMES.find(x => x[0] === name) || [, name])[1];
+  const currentOf = key => key === 'caption_style' ? pageStyle() : BRAND_KEYS.includes(key) ? brandValue(key) : CAPTION_LOOK_KEYS.includes(key) ? lookValue(key) : '';
+  const presetOn = name => { const p = lookPresets && lookPresets[name]; return !!p && Object.entries(p).every(([k, v]) => same(currentOf(k), v)); };
+  const matchedPreset = () => PRESET_NAMES.find(([k]) => presetOn(k));
+  const useNote = () => editingSaved() ? ' Apply the edit to update the saved clip.' : ' New clips use it.';
+  function setLook(key, value) {
+    const el = $('cl-' + key); if (!el) return;
+    el.value = value === '' || value === null || value === undefined ? '' : String(value);
+    lookTouched.add(key);
+  }
+  function lookNote(text, bad) {
+    lastNote = text;
+    for (const id of ['cl-note', 'rb-cl-note']) {
+      const el = $(id); if (!el) continue;
+      el.textContent = text;
+      if (el.classList) { el.classList.toggle('err', !!bad); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+    }
+  }
+  function lookChanged() {
+    renderLook();
+    for (const fn of lookListeners) { try { fn(); } catch (e) { console.warn('caption look listener', e); } }
+  }
+  function chooseLook(key, value) {
+    if (same(shown(key), value)) { lookNote('Already ' + (value === '' ? 'the caption style\'s own look' : choiceLabel(key, value)) + '.'); return false; }
+    setLook(key, value); lookChanged();
+    lookNote('✓ ' + LOOK_LABEL[key] + ': ' + (value === '' ? 'the caption style\'s own look' : choiceLabel(key, value)) + '.' + useNote());
+    return true;
+  }
+  function applyPreset(name) {
+    const p = lookPresets && lookPresets[name];
+    if (!p) { lookNote(presetsFailed ? 'Caption presets could not load. Press Try again.' : 'Caption presets are still loading. Try again in a moment.', true); return false; }
+    const choice = document.querySelector('.caption-choice[data-style="' + p.caption_style + '"]');
+    applying = true;
+    try { if (choice) choice.click(); else { try { style = p.caption_style; } catch (e) { /* no Create clips page */ } } } finally { applying = false; }
+    for (const key of BRAND_KEYS) if (key in p) { const el = $('brand-' + key); if (el) el.value = p[key]; }
+    for (const key of CAPTION_LOOK_KEYS) if (key in p) setLook(key, p[key]);
+    const caps = $('captions'), turnedOn = !!caps && !caps.checked;
+    if (turnedOn) { caps.checked = true; caps.dispatchEvent(new Event('change', { bubbles: true })); }
+    lookChanged();
+    document.querySelectorAll('[data-clp="' + name + '"]').forEach(t => { t.classList.add('just'); setTimeout(() => t.classList.remove('just'), 900); });
+    lookNote('✓ ' + presetName(name) + ' preset applied' + (turnedOn ? ' and captions turned on' : '') + '. Change any option to adjust it.' + useNote());
+    return true;
+  }
+  function clearLook() {
+    const set = CAPTION_LOOK_KEYS.filter(k => lookValue(k) !== '');
+    if (!set.length) { lookNote('Already the caption style\'s own look.'); return; }
+    set.forEach(k => setLook(k, ''));
+    lookChanged();
+    lookNote('✓ Look options cleared: the caption style\'s own look is used' + (editingSaved() ? '. Apply the edit to update the saved clip.' : ', with no shadow on new clips.'));
+  }
+  // a small sample of a preset: its font, colours, outline, shadow, background and how the spoken word shows (as the Editor draws it)
+  function presetDemo(p) {
+    const cs = t => p.caption_case === 'upper' ? t.toUpperCase() : p.caption_case === 'lower' ? t.toLowerCase() : t, ow = Number(p.caption_outline_w) || 0;
+    const base = ['font-family:\'' + (PRESET_FONT[p.caption_style] || 'Poppins Black') + '\',sans-serif', 'color:' + p.caption_color,
+      ow && p.caption_bg !== 'line' ? '-webkit-text-stroke:' + Math.min(2.4, ow * .34).toFixed(2) + 'px ' + p.caption_outline : '', 'paint-order:stroke fill',
+      p.caption_shadow === 'hard' ? 'text-shadow:1.5px 1.5px 0 ' + p.caption_outline : p.caption_shadow === 'soft' ? 'text-shadow:0 2px 4px rgba(0,0,0,.75)' : ''].filter(Boolean).join(';');
+    const hi = { color: 'color:' + p.caption_active, pill: 'color:#000;background:' + p.caption_active + ';border-radius:5px;padding:0 3px;-webkit-text-stroke:0',
+      under: 'color:' + p.caption_active + ';box-shadow:inset 0 -2px ' + p.caption_active, scale: 'color:' + p.caption_active + ';display:inline-block;transform:scale(1.15)' }[p.caption_hl] || '';
+    const words = '<span style="' + escLook(base) + '">' + escLook(cs('So')) + ' </span><span style="' + escLook(base + ';' + hi) + '">' + escLook(cs('good')) + '</span>';
+    return '<span class="demo"' + (p.caption_bg === 'line' ? ' style="background:rgba(0,0,0,.75);padding:1px 6px;border-radius:3px"' : '') + '>' + words + '</span>';
+  }
+  function presetTiles() {
+    if (!lookPresets) return presetsFailed ? '<p class="muted">Caption presets could not load. <button type="button" class="mini-btn" data-clretry>Try again</button></p>' : '<p class="muted">Loading caption presets…</p>';
+    return '<div class="ed-styles ed-presets">' + PRESET_NAMES.filter(([k]) => lookPresets[k]).map(([k, name]) => { const on = presetOn(k);
+      return '<button type="button" class="ed-style ed-preset' + (on ? ' on' : '') + '" data-clp="' + k + '" aria-pressed="' + on + '" title="Use the ' + escLook(name) + ' look">' + presetDemo(lookPresets[k]) + '<small>' + escLook(name) + '</small></button>'; }).join('') + '</div>';
+  }
+  // the same controls as the Editor's Captions tab: segmented choices, sliders and colour swatches
+  const lookSeg = (key, cur, opts, attr) => '<div class="ed-seg" role="group" aria-label="' + escLook(LOOK_LABEL[key] || key) + '">' + opts.map(([v, label, title]) => '<button type="button" ' +
+    (attr ? attr + '="' + escLook(v) + '"' : 'data-cl="' + key + '" data-v="' + escLook(v) + '"') + (same(cur, v) ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + (title ? ' title="' + escLook(title) + '"' : '') + '>' + label + '</button>').join('') + '</div>';
+  const lookField = (label, body, off) => '<div class="ed-field' + (off ? ' off' : '') + '"><span>' + label + '</span><div class="ed-ctl">' + body + '</div></div>';
+  function lookSlider(key, off) {
+    const [min, max, fallback, unit, name] = LOOK_SLIDERS[key], v = lookValue(key), n = v === '' ? fallback : v;
+    return '<div class="ed-range"><input type="range" data-clr="' + key + '" min="' + min + '" max="' + max + '" step="1" value="' + n + '"' + (off ? ' disabled' : '') + ' aria-label="' + name + '"><output>' + n + unit + (v === '' ? '<small> auto</small>' : '') + '</output></div>';
+  }
+  function lookSwatches(target, cur) {
+    return '<div class="ed-sw">' + SWATCHES.map(c => '<i role="button" tabindex="0" class="ed-swatch' + (same(cur, c) ? ' on' : '') + '" data-clc="' + target + ':' + c + '" style="background:' + c + '" aria-label="' + c + '" aria-pressed="' + same(cur, c) + '"></i>').join('') +
+      '<input type="color" class="ed-cp" data-clpick="' + target + '" value="' + escLook(/^#[0-9A-F]{6}$/i.test(cur) ? cur.toLowerCase() : '#ffffff') + '" title="Any colour" aria-label="' + COLOUR_LABEL[target] + ': any colour"></div>';
+  }
+  const lookDot = c => '<i class="ed-dot" style="background:' + escLook(c) + '"></i>';
+  const lookGroup = (id, title, summary, body) => '<details class="ed-grp" data-grp="' + id + '"' + (openLook.has(id) ? ' open' : '') + '><summary><b>' + title + '</b><span class="ed-sum">' + summary + '</span></summary><div class="ed-grp-body">' + body + '</div></details>';
+  function renderLook() {
+    const box = $('cl-groups'); if (!box) return;
+    const words = brandValue('caption_max_words'), lines = lookValue('caption_lines'), width = lookValue('caption_width'), ow = lookValue('caption_outline_w');
+    const shadow = shown('caption_shadow'), bg = lookValue('caption_bg'), bgOn = bg === 'line' || bg === 'word', shadowOn = shadow === 'soft' || shadow === 'hard';
+    const matched = matchedPreset(), anySet = CAPTION_LOOK_KEYS.some(k => lookValue(k) !== '');
+    const presets = presetTiles() + '<div class="cl-actions"><p class="ed-hint">A preset fills in the options below; change any of them after.</p>' +
+      '<button type="button" class="mini-btn" data-clclear title="Clear every option below">Use the style\'s own look</button></div>';
+    const text = lookField('Words per line', lookSeg('caption_max_words', words, [1, 2, 3, 4, 5, 6].map(v => [String(v), String(v)]).concat([['', 'Auto', 'The caption style\'s own number']]), 'data-clw')) +
+      lookField('Lines', lookSeg('caption_lines', lines, choicesOf('caption_lines'))) +
+      lookField('Letters', lookSeg('caption_case', lookValue('caption_case'), choicesOf('caption_case'))) +
+      lookField('Max width', lookSlider('caption_width'));
+    const colour = lookField('Text', lookSwatches('brand-caption_color', brandValue('caption_color'))) + lookField('Spoken word', lookSwatches('brand-caption_active', brandValue('caption_active'))) +
+      lookField('Spoken word shows as', lookSeg('caption_hl', lookValue('caption_hl'), choicesOf('caption_hl')));
+    const edges = lookField('Outline', lookSlider('caption_outline_w')) + lookField('Outline colour', lookSwatches('brand-caption_outline', brandValue('caption_outline'))) +
+      lookField('Shadow', lookSeg('caption_shadow', shadow, choicesOf('caption_shadow'))) + lookField('Shadow distance', lookSlider('caption_shadow_d', !shadowOn), !shadowOn);
+    const back = lookField('Background', lookSeg('caption_bg', bg, choicesOf('caption_bg'))) + lookField('Colour', lookSwatches('cl-caption_bg_c', lookValue('caption_bg_c') || '#000000'), !bgOn) +
+      lookField('Opacity', lookSlider('caption_bg_a', !bgOn), !bgOn);
+    const motion = lookField('Words appear', lookSeg('caption_in', lookValue('caption_in'), choicesOf('caption_in'))) + lookField('Show words', lookSeg('caption_reveal', lookValue('caption_reveal'), choicesOf('caption_reveal')));
+    const styleWord = v => v === '' ? 'style' : v;
+    box.innerHTML =
+      lookGroup('presets', 'Presets', matched ? escLook(matched[1]) : anySet ? 'Custom look' : 'None picked', presets) +
+      lookGroup('text', 'Text', escLook([(words || 'Auto') + ' words', lines === '' ? 'style lines' : lines + (lines === 1 ? ' line' : ' lines'), lookValue('caption_case') === '' ? 'style letters' : choiceLabel('caption_case', lookValue('caption_case')),
+        width === '' ? 'auto width' : width + '% wide'].join(' · ')), text) +
+      lookGroup('colour', 'Colour', (brandValue('caption_color') ? lookDot(brandValue('caption_color')) : '') + (brandValue('caption_active') ? lookDot(brandValue('caption_active')) : '') +
+        ' Spoken word: ' + escLook(styleWord(lookValue('caption_hl') === '' ? '' : choiceLabel('caption_hl', lookValue('caption_hl')).toLowerCase())), colour) +
+      lookGroup('edges', 'Edges &amp; shadow', escLook('Outline ' + (ow === '' ? 'auto' : ow) + ' · Shadow ' + (shadow === '' ? 'style' : shadow + (shadowOn ? ' ' + (lookValue('caption_shadow_d') === '' ? 'auto' : lookValue('caption_shadow_d')) : ''))), edges) +
+      lookGroup('background', 'Background', bg === '' ? 'Style' : bg === 'none' ? 'None' : lookDot(lookValue('caption_bg_c') || '#000000') + ' ' + escLook(choiceLabel('caption_bg', bg)) + ' · ' + escLook(lookValue('caption_bg_a') === '' ? 'auto' : lookValue('caption_bg_a') + '%'), back) +
+      lookGroup('motion', 'Motion', escLook((lookValue('caption_in') === '' ? 'Style motion' : choiceLabel('caption_in', lookValue('caption_in'))) + ' · ' +
+        ({ spoken: 'one by one', line: 'whole line' }[lookValue('caption_reveal')] || 'style reveal')), motion);
+  }
+  function pickColour(target, c) {
+    const el = $(target); if (!el) return;
+    const fallback = target === 'cl-caption_bg_c' ? '#000000' : '', cur = el.value || fallback;
+    if (same(cur, c) && !el.value) { lookNote('Already ' + c + '.'); return; }
+    const value = same(cur, c) ? '' : c.toUpperCase();      // pressing the chosen colour again goes back to the style's colour
+    if (target.startsWith('cl-')) setLook(target.slice(3), value); else el.value = value;
+    lookChanged();
+    lookNote('✓ ' + COLOUR_LABEL[target] + ': ' + (value || 'the caption style\'s own colour') + '.' + useNote());
+  }
+  async function loadLookPresets() {
+    presetsFailed = false; lookChanged();
+    try { const r = await fetch('/captions/presets'); if (!r.ok) throw new Error('presets'); lookPresets = await r.json(); }
+    catch (e) { presetsFailed = true; }
+    lookChanged();
+  }
+  window.captionLook = {
+    presetTiles, applyPreset, choose: chooseLook, shown, choices: choicesOf, label: choiceLabel, note: () => lastNote, matched: () => matchedPreset(),
+    onChange: fn => { lookListeners.push(fn); }, retry: loadLookPresets,
+    reveal() {
+      const b = $('cl-block'); if (!b) return;
+      // composer.js puts the captions panel behind Advanced > "Captions & heading": open that tab first
+      const tab = document.querySelector('#adv .tab[data-key="captions"]'); if (tab && !tab.classList.contains('on')) tab.click();
+      b.scrollIntoView({ behavior: 'smooth', block: 'start' }); b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); },
+  };
+  const groups = $('cl-groups');
+  if (groups) {
+    groups.addEventListener('click', e => {
+      const t = e.target; let b;
+      if ((b = t.closest('.ed-grp > summary'))) {
+        const d = b.parentElement; if (d.open) openLook.delete(d.dataset.grp); else openLook.add(d.dataset.grp);
+        try { localStorage.setItem('neon-cl-groups', JSON.stringify([...openLook])); } catch (x) { /* not remembered */ }
+        return;
+      }
+      if ((b = t.closest('[data-clp]'))) applyPreset(b.dataset.clp);
+      else if ((b = t.closest('[data-clretry]'))) loadLookPresets();
+      else if (t.closest('[data-clclear]')) clearLook();
+      else if ((b = t.closest('button[data-cl]'))) chooseLook(b.dataset.cl, b.dataset.v);
+      else if ((b = t.closest('[data-clw]'))) {
+        const el = $('brand-caption_max_words'), v = b.dataset.clw; if (!el) return;
+        if (same(el.value, v)) { lookNote('Already ' + (v ? v + ' words per line' : 'the style\'s own number of words') + '.'); return; }
+        el.value = v; lookChanged(); lookNote('✓ Words per line: ' + (v || 'the caption style\'s own number') + '.' + useNote());
+      }
+      else if ((b = t.closest('[data-clc]'))) { const i = b.dataset.clc.lastIndexOf(':'); pickColour(b.dataset.clc.slice(0, i), b.dataset.clc.slice(i + 1)); }
+    });
+    groups.addEventListener('keydown', e => { const s = e.target.closest && e.target.closest('[data-clc]'); if (s && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); s.click(); } });
+    // sliders and colour pickers: the value follows the pointer; letting go redraws the group summaries and confirms
+    groups.addEventListener('input', e => {
+      const t = e.target;
+      if (t.dataset.clr) { setLook(t.dataset.clr, Number(t.value)); const out = t.parentElement.querySelector('output'); if (out) out.textContent = t.value + LOOK_SLIDERS[t.dataset.clr][3]; }
+      else if (t.dataset.clpick) { const value = t.value.toUpperCase(); if (t.dataset.clpick.startsWith('cl-')) setLook(t.dataset.clpick.slice(3), value); else { const el = $(t.dataset.clpick); if (el) el.value = value; } t.closest('.ed-sw')?.querySelectorAll('.ed-swatch.on').forEach(s => s.classList.remove('on')); }
+    });
+    groups.addEventListener('change', e => {
+      const t = e.target;
+      if (t.dataset.clr) { lookChanged(); lookNote('✓ ' + LOOK_LABEL[t.dataset.clr] + ': ' + t.value + LOOK_SLIDERS[t.dataset.clr][3] + '.' + useNote()); }
+      else if (t.dataset.clpick) { lookChanged(); lookNote('✓ ' + COLOUR_LABEL[t.dataset.clpick] + ': ' + t.value.toUpperCase() + '.' + useNote()); }
+    });
+    // keep the highlights true when the base style or the step 04 caption fields change elsewhere on the page
+    document.addEventListener('click', e => { if (!applying && e.target.closest && e.target.closest('.caption-choice,.caption-brand button')) setTimeout(lookChanged, 0); });
+    let typing = 0;
+    document.addEventListener('input', e => { if (e.target.id && e.target.id.startsWith('brand-')) { clearTimeout(typing); typing = setTimeout(lookChanged, 250); } });
+    document.addEventListener('change', e => { if (e.target.id === 'brand-profiles') setTimeout(lookChanged, 0); });
+    loadLookPresets();
+  }
 
   // ---- caption animation + SRT/ASS import (added to the "Give it a voice" panel next to the language picker)
   if($('mode')){const panel=document.createElement('details');panel.className='caption-brand';panel.innerHTML='<summary>Tell the AI what you want (topic, time, style)</summary><p class="muted">Write it plainly: a topic, a time (<b>1:35:00</b>, <b>10:00-12:00</b>, <b>end mein</b>, <b>shuru mein</b>) and a style (<b>funny</b>, <b>chase</b>, <b>reaction</b>). Write <b>only a time</b> (<b>1:35:00</b> or <b>1:35:00 to 1:36:00</b>) and exactly that clip is made. Add words (funny, chase) and the times become hints that add points and extra moments. A topic guides ranking. Required and excluded phrases are hard transcript filters; fewer clips may match.</p><label>Transcript focus<textarea id="focus-brief" rows="2" maxlength="800" placeholder="Funny moments first, police chase near the end, more from around 1:35:00…"></textarea></label><label>Must mention at least one phrase<input id="focus-include" placeholder="brand name, product name (comma-separated)"></label><label>Exclude passages mentioning<input id="focus-exclude" placeholder="sponsor, subscribe (comma-separated)"></label>';$('mode').closest('label').parentNode.append(panel);}

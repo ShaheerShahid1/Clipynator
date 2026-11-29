@@ -4,13 +4,13 @@
   const $ = id => document.getElementById(id);
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const get = async path => { const r = await fetch(path); if (!r.ok) throw new Error('x'); return r.json(); };
-  const STYLES = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['oneword', 'One word'], ['cine', 'Cinematic'], ['boxed', 'Boxed'], ['outlined', 'Outlined'], ['comic', 'Comic'], ['gta', 'GTA Neon'], ['bold', 'Impact'], ['hormozi', 'Hormozi'], ['mrbeast', 'MrBeast'], ['clean', 'Clean']];
+  const STYLES = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['oneword', 'One word'], ['cine', 'Cinematic'], ['boxed', 'Boxed'], ['outlined', 'Outlined'], ['comic', 'Comic'], ['gta', 'GTA Neon'], ['bold', 'Impact'], ['hormozi', 'Hormozi'], ['mrbeast', 'MrBeast'], ['clean', 'Clean'], ['softneon', 'Soft neon']];
   const LAYOUTS = [['stack', 'Face + game'], ['bottom', 'Game + face'], ['blur', 'Blurred'], ['fill', 'Fill'], ['game', 'Game only'], ['pip_tl', 'Cam ↖'], ['pip_tr', 'Cam ↗'], ['pip_bl', 'Cam ↙'], ['pip_br', 'Cam ↘'], ['circle', 'Circle'], ['side', 'Side by side']];
   const HEADINGS = [['impact', 'Impact'], ['neon', 'Neon'], ['banner', 'Banner'], ['box', 'Box']];
   const POS = [['Top', 520], ['Middle', 950], ['Bottom', 1450]];
   const QUAL = [['720p', '720'], ['1080p', '1080'], ['4K', '2160']];
   const ASPECT = [['9:16', 'vertical'], ['1:1', 'square'], ['4:5', 'portrait'], ['3:4', 'threefour'], ['16:9', 'landscape']];
-  let tab = 'caption', open = true;
+  let tab = 'caption', open = true, baseOpen = false;
 
   function setField(id, value) {
     const el = $(id); if (!el) return;
@@ -35,9 +35,17 @@
     const pane = $('rb-pane'); if (!pane) return;
     document.querySelectorAll('#rb-tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     if (tab === 'caption') {
-      pane.innerHTML = '<div class="rb-styles">' + STYLES.map(([k, n]) => '<button type="button" class="rb-style' + (curStyle() === k ? ' on' : '') + '" data-style="' + k + '"><canvas width="132" height="46" data-demo="' + k + '"></canvas><small>' + n + '</small></button>').join('') + '</div>' +
+      // presets and the main look choices (caption look: extras.js); every other option is in "Caption look" in the captions panel
+      const L = window.captionLook, base = (STYLES.find(([k]) => k === curStyle()) || [, curStyle()])[1];
+      const look = (key, opts) => '<div class="rb-row" role="group" aria-label="' + key.replace('caption_', '') + '">' + opts.map(([v, n]) => chip('data-rbcl="' + key + ':' + v + '" aria-pressed="' + (L.shown(key) === v) + '"', n, L.shown(key) === v)).join('') + '</div>';
+      pane.innerHTML = (L ? '<h4>Presets</h4><div class="rb-presets">' + L.presetTiles() + '</div><p class="rb-note" id="rb-cl-note" role="status" aria-live="polite">' + esc(L.note()) + '</p>' +
+          '<h4>Shadow</h4>' + look('caption_shadow', L.choices('caption_shadow')) +
+          '<h4>Background</h4>' + look('caption_bg', [['', 'Style'], ['none', 'None'], ['line', 'Bar'], ['word', 'Word box']]) : '') +
+        '<details class="rb-grp"' + (baseOpen ? ' open' : '') + '><summary><b>Base style</b><span>' + esc(base) + '</span></summary>' +
+        '<div class="rb-styles">' + STYLES.map(([k, n]) => '<button type="button" class="rb-style' + (curStyle() === k ? ' on' : '') + '" data-style="' + k + '"><canvas width="132" height="46" data-demo="' + k + '"></canvas><small>' + n + '</small></button>').join('') + '</div></details>' +
         '<h4>Position</h4><div class="rb-row">' + POS.map(([n, v]) => chip('data-pos="' + v + '"', n, Math.abs(Number(cur('caption-y')) - v) < 200 && !(v === 1450 && Number(cur('caption-y')) < 1200) && !(v === 520 && Number(cur('caption-y')) > 700))).join('') + '</div>' +
-        '<label class="rb-chk"><input type="checkbox" data-cb="captions"' + (cur('captions') ? ' checked' : '') + '> Captions on</label>';
+        '<label class="rb-chk"><input type="checkbox" data-cb="captions"' + (cur('captions') ? ' checked' : '') + '> Captions on</label>' +
+        (L ? '<button type="button" class="rb-more" data-clmore>All caption options ↓</button>' : '');
       pane.querySelectorAll('canvas[data-demo]').forEach(c => { const x = c.getContext('2d'); x.fillStyle = '#0a0a0f'; x.fillRect(0, 0, c.width, c.height); if (window.NeonCaption) window.NeonCaption.draw(x, { style: c.dataset.demo, words: ['YOUR', 'STORY'], active: 1, cx: c.width / 2, cy: c.height / 2, fs: 17, maxW: c.width - 10 }); });
     } else if (tab === 'layout') {
       pane.innerHTML = '<div class="rb-lays">' + LAYOUTS.map(([k, n]) => '<button type="button" class="rb-lay' + (curLayout() === k ? ' on' : '') + '" data-layout="' + k + '">' + layoutSvg(k) + '<small>' + n + '</small></button>').join('') + '</div>';
@@ -112,6 +120,12 @@
       const t = e.target; let b;
       if (t.closest('#rb-make')) { const m = $('make'); if (m) { m.click(); setTimeout(refresh, 800); } return; }
       if ((b = t.closest('[data-tab]'))) { tab = b.dataset.tab; drawPane(); return; }
+      if ((b = t.closest('.rb-grp > summary'))) { baseOpen = !b.parentElement.open; return; }
+      const L = window.captionLook;
+      if (L && (b = t.closest('[data-clp]'))) { L.applyPreset(b.dataset.clp); return; }      // its change listener redraws this pane
+      if (L && t.closest('[data-clretry]')) { L.retry(); return; }
+      if (L && t.closest('[data-clmore]')) { L.reveal(); return; }
+      if (L && (b = t.closest('[data-rbcl]'))) { const i = b.dataset.rbcl.indexOf(':'); L.choose(b.dataset.rbcl.slice(0, i), b.dataset.rbcl.slice(i + 1)); return; }
       if ((b = t.closest('[data-style]'))) { press('.caption-choice[data-style="' + b.dataset.style + '"]'); }
       else if ((b = t.closest('[data-layout]'))) { press('.choice[data-layout="' + b.dataset.layout + '"]'); }
       else if ((b = t.closest('[data-pos]'))) setField('caption-y', b.dataset.pos);
@@ -124,6 +138,7 @@
     });
     bar.addEventListener('change', e => { const cb = e.target.closest('[data-cb]'); if (cb) { setField(cb.dataset.cb, cb.checked); } });
     bar.addEventListener('input', e => { if (e.target.id === 'rb-hook') setField('hook', e.target.value); });
+    if (window.captionLook) window.captionLook.onChange(() => { if (tab === 'caption') drawPane(); });
     drawPane(); mirror(); refresh(); setInterval(refresh, 2000);
     setInterval(() => { const e = $('rb-empty'); if (e) { try { e.style.display = (typeof sourceW !== 'undefined' && sourceW) ? 'none' : ''; } catch (x) { /* ignore */ } } }, 700);
   }

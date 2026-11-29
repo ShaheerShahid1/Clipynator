@@ -40,3 +40,42 @@ body.rb-open .right-bar{transform:none}
 .rb-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#ff6a3d,#ff8e6b);transition:width .5s}
 .rb-bar i.indet{width:40%;animation:rbslide 1.3s ease-in-out infinite}
 @keyframes rbslide{0%{margin-left:-40%}100%{margin-left:100%}}
+/* Create clips caption look: step 05 "Caption look" block and the right bar's presets (controls reuse editor.css's ed-* classes).
+   The page's "html body button{...!important}" rules would hide every selected state, so the selected rules here match that weight with ids. */
+#cl-block{margin:6px 0 18px;padding:14px;border:1px solid #2c3038;border-radius:14px;background:#111317}
+#cl-block.flash{animation:cl-ring 1.1s ease-out}
+@keyframes cl-ring{0%{box-shadow:0 0 0 2px #ff6a3d}100%{box-shadow:0 0 0 2px #ff6a3d00}}
+.cl-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.cl-head h3{margin:0;font-size:15px}
+#cl-block .cl-intro{margin:6px 0 10px;font-size:12px}
+.cl-note,.rb-note{font-size:12px;color:#3ddc84;min-height:1em}
+.cl-note.err,.rb-note.err{color:#ffb020}
+.cl-note.flash,.rb-note.flash{animation:cl-note .9s ease-out}
+@keyframes cl-note{0%{opacity:.2;transform:translateY(2px)}100%{opacity:1;transform:none}}
+#cl-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:8px;align-items:start}
+#cl-groups>[data-grp=presets]{grid-column:1/-1}
+#cl-block .ed-swatch,#right-bar .ed-swatch{width:20px;height:20px}
+.cl-actions{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:2px}
+html body :is(#cl-block,#right-bar) .ed-seg button{background:transparent!important;border:0!important;color:#c9ced8!important}
+html body :is(#cl-block,#right-bar) .ed-seg button:hover{background:#1c1e23!important;color:#fff!important}
+html body :is(#cl-block,#right-bar) .ed-seg button.on{background:#ff6a3d!important;color:#fff!important;font-weight:700}
+html body :is(#cl-block,#right-bar) .ed-preset{border:1px solid #2c3038!important;background:#0b0c0e!important}
+html body :is(#cl-block,#right-bar) .ed-preset.on{border-color:#ff6a3d!important;background:#1f1410!important;box-shadow:0 0 0 1px #ff6a3d}
+html body :is(#cl-block,#right-bar) .ed-preset.on.just{animation:ed-applied .9s ease-out}
+#right-bar .ed-presets{grid-template-columns:repeat(2,1fr);gap:6px}
+#right-bar .ed-preset{padding:8px 4px 6px}
+.rb-note{margin:0;font-size:11px}
+.rb-grp{border:1px solid #26292f;border-radius:10px;background:#121317}
+.rb-grp>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;font-size:12px;border-radius:9px}
+.rb-grp>summary::-webkit-details-marker{display:none}
+.rb-grp>summary:hover{background:#17191e}
+.rb-grp>summary b{font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:#d6d9e0}
+.rb-grp>summary span{margin-left:auto;color:#9a9ea8}
+.rb-grp>summary::after{content:'';width:6px;height:6px;border-right:2px solid #8a8f99;border-bottom:2px solid #8a8f99;transform:rotate(-45deg);transition:transform .15s}
+.rb-grp[open]>summary::after{transform:rotate(45deg)}
+.rb-grp .rb-styles{padding:0 6px 6px}
+html body #right-bar .rb-more{background:transparent!important;border:1px dashed #3a3e47!important;color:#c9ced8!important;border-radius:10px;padding:7px 10px;font-size:12px;text-align:left}
+html body #right-bar .rb-more:hover{border-color:#ff6a3d!important;color:#fff!important}
+html body #right-bar :is(.rb-chip,.rb-lay,.rb-style).on{border-color:#ff6a3d!important;box-shadow:0 0 0 1px #ff6a3d}
+html body #right-bar .rb-chip.on{background:#ff6a3d!important;color:#fff!important;font-weight:700}
+html body #right-bar .rb-tabs button.on{border-color:#ff6a3d!important;color:#ff6a3d!important;background:#1c1e23!important}

@@ -187,25 +187,66 @@ def pick(lib, tags, famous, seed, used=()):
     return None
 
 
+# Auto music by the clip's mood (hype.mood): the owner's mood folders in data/sounds/music, compared ignoring case.
+MOOD_FOLDERS = {'funny': ('Funny', 'Happy'), 'shock': ('Dark Vibe', 'Weird-Mysterious', 'Energetic'),
+                'wholesome': ('Emotional', 'Happy', 'Inspiring'), None: ('General Energetic', 'Energetic', 'BEST')}
+
+
+def _is_track(path):
+    return path.is_file() and not path.name.startswith('.') and path.suffix.lower() in hype.MUSIC_EXT
+
+
 def music_tracks(data):
+    """Music files relative to data/sounds/music: 'file.mp3' at the top and 'Mood/file.mp3' one folder deep, sorted."""
     folder = sounds_dir(data) / 'music'
     if not folder.is_dir():
         return []
-    return sorted(p.name for p in folder.iterdir() if p.is_file() and p.suffix.lower() in hype.MUSIC_EXT)
+    out = []
+    for p in folder.iterdir():
+        if p.is_dir() and not p.name.startswith('.'):
+            out.extend(f'{p.name}/{q.name}' for q in p.iterdir() if _is_track(q))
+        elif _is_track(p):
+            out.append(p.name)
+    return sorted(out)
 
 
-def music_for(data, choice, seed):
-    """None for 'none' or nothing usable; 'auto' picks a track by seed; a name is used only when it exists and plays."""
+def _music_path(data, name):
+    """The track's path when `name` is a valid relative track name that stays inside data/sounds/music and exists, else None."""
+    if not hype.music_name(name):
+        return None
+    folder = sounds_dir(data) / 'music'
+    try:
+        root = folder.resolve()
+        (root / name).resolve().relative_to(root)
+    except (OSError, ValueError):
+        return None
+    path = folder / name
+    return path if path.is_file() else None
+
+
+def _first_usable(folder, tracks, seed):
+    """The track at the seed's place, or the next one after it that plays (only as many probes as needed)."""
+    start = _index(seed, len(tracks)) if tracks else 0
+    for k in range(len(tracks)):
+        path = folder / tracks[(start + k) % len(tracks)]
+        if usable(path):
+            return path
+    return None
+
+
+def music_for(data, choice, seed, mood=None):
+    """None for 'none' or nothing usable. 'auto' picks by seed from the mood's folders (MOOD_FOLDERS; unknown mood = None),
+    else from every track; a named track ('file.mp3' or 'Mood/file.mp3') is used only when it exists under music/ and plays."""
     if choice == 'none' or not isinstance(choice, str):
         return None
     folder = sounds_dir(data) / 'music'
     if choice == 'auto':
-        tracks = [t for t in music_tracks(data) if usable(folder / t)]
-        return folder / tracks[_index(seed, len(tracks))] if tracks else None
-    if choice not in music_tracks(data):
-        return None
-    path = folder / choice
-    return path if usable(path) else None
+        tracks = music_tracks(data)
+        wanted = {f.lower() for f in MOOD_FOLDERS.get(mood if isinstance(mood, str) else None, MOOD_FOLDERS[None])}
+        mooded = [t for t in tracks if '/' in t and t.split('/', 1)[0].lower() in wanted]
+        return _first_usable(folder, mooded, seed) or _first_usable(folder, tracks, seed)
+    path = _music_path(data, choice)
+    return path if path is not None and usable(path) else None
 
 
 def path_of(data, file):

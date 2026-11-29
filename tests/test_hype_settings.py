@@ -78,6 +78,13 @@ class Settings(unittest.TestCase):
         self.assertEqual(got['hype_span'], 6.0)
         self.assertEqual(hype.settings({'hype': True, 'hype_end': {'text': ''}})['hype_end'], {'text': '', 'emoji': ''})
 
+    def test_music_in_mood_folder(self):
+        for name in ('Funny/Track (Remix) #2.mp3', 'Dark Vibe/x.wav', 'Night Drive.mp3', 'BEST/a&b, c.flac'):
+            with self.subTest(name=name):
+                self.assertEqual(hype.settings({'hype': True, 'hype_music': name})['hype_music'], name)
+        self.assertEqual(hype.settings({'hype': True, 'hype_music': 'none'})['hype_music'], 'none')
+        self.assertEqual(hype.settings({'hype': True})['hype_music'], 'auto')
+
     def test_cue_normalised(self):
         self.assertEqual(hype.cue({'kind': 'zoom', 'at': 1}),
                          {'kind': 'zoom', 'at': 1.0, 'dur': .87, 'sound': None, 'focus': 'middle', 'auto': False})
@@ -91,7 +98,9 @@ class Settings(unittest.TestCase):
 
     def test_rejects_bad_values(self):
         bad = [{'hype': 'yes'}, {'hype_level': 'huge'}, {'hype_famous': 1},
-               {'hype_music': '../x.mp3'}, {'hype_music': 'a/b.mp3'}, {'hype_music': 'song.exe'},
+               {'hype_music': '../x.mp3'}, {'hype_music': 'a/b/c.mp3'}, {'hype_music': 'song.exe'},
+               {'hype_music': '/x.mp3'}, {'hype_music': '\\x.mp3'}, {'hype_music': 'C:x.mp3'}, {'hype_music': 'a/../b.mp3'},
+               {'hype_music': 'Funny/'}, {'hype_music': 'Funny\\x.mp3'}, {'hype_music': 3},
                {'hype_cues': 'x'}, {'hype_cues': [{'kind': 'boom', 'at': 1}]}, {'hype_cues': [{'kind': 'zoom', 'at': -1}]},
                {'hype_cues': [{'kind': 'zoom', 'at': math.nan}]}, {'hype_cues': [{'kind': 'zoom', 'at': i} for i in range(61)]},
                {'hype_cues': [{'kind': 'zoom', 'at': 1, 'sound': '../../x.wav'}]},

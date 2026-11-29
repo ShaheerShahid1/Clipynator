@@ -156,6 +156,36 @@ class Library(Temp):
         (music / 'bad.mp3').write_text('junk')
         self.assertIsNone(hype_sounds.music_for(self.d, 'bad.mp3', 's'))
 
+    def test_music_mood_folders(self):
+        music = hype_sounds.sounds_dir(self.d) / 'music'
+        for rel in ('Funny/f1.wav', 'Funny/f2.wav', 'Dark Vibe/d (live) #2.wav', 'best/b.wav', 'top.wav', 'Funny/Deep/x.wav'):
+            (music / rel).parent.mkdir(parents=True, exist_ok=True)
+            tone(music / rel, .5)
+        (music / 'Funny' / 'notes.txt').write_text('x')
+        (music / 'Happy').mkdir()
+        (music / 'Happy' / 'junk.mp3').write_text('junk')
+        self.assertEqual(hype_sounds.music_tracks(self.d),
+                         ['Dark Vibe/d (live) #2.wav', 'Funny/f1.wav', 'Funny/f2.wav', 'Happy/junk.mp3', 'best/b.wav', 'top.wav'])
+        rel = lambda p: p.relative_to(music).as_posix()        # noqa: E731
+        funny = {rel(hype_sounds.music_for(self.d, 'auto', f's{i}', 'funny')) for i in range(30)}
+        self.assertEqual(funny, {'Funny/f1.wav', 'Funny/f2.wav'})        # Happy/junk.mp3 is not usable
+        self.assertEqual(rel(hype_sounds.music_for(self.d, 'auto', 's', 'shock')), 'Dark Vibe/d (live) #2.wav')
+        self.assertEqual(rel(hype_sounds.music_for(self.d, 'auto', 's')), 'best/b.wav')       # folder names ignore case
+        self.assertEqual(rel(hype_sounds.music_for(self.d, 'auto', 's', None)), 'best/b.wav')
+        self.assertEqual(hype_sounds.music_for(self.d, 'auto', 'q', 'funny'), hype_sounds.music_for(self.d, 'auto', 'q', 'funny'))
+        anything = {rel(hype_sounds.music_for(self.d, 'auto', f's{i}', 'wholesome')) for i in range(40)}   # only junk there: all
+        self.assertTrue(anything <= {'Dark Vibe/d (live) #2.wav', 'Funny/f1.wav', 'Funny/f2.wav', 'best/b.wav', 'top.wav'})
+        self.assertGreater(len(anything), 1)
+        self.assertEqual(rel(hype_sounds.music_for(self.d, 'Funny/f2.wav', 's', 'shock')), 'Funny/f2.wav')
+        self.assertEqual(rel(hype_sounds.music_for(self.d, 'top.wav', 's')), 'top.wav')
+        for bad in ('Funny/../top.wav', 'Funny/Deep/x.wav', 'Happy/junk.mp3', 'Funny/none.wav', '/top.wav', '..\\top.wav',
+                    'C:top.wav', 'Funny\\f1.wav', '../music/top.wav'):
+            self.assertIsNone(hype_sounds.music_for(self.d, bad, 's'), bad)
+        self.assertEqual(hype_sounds.MOOD_FOLDERS[None], ('General Energetic', 'Energetic', 'BEST'))
+        self.assertEqual(hype_sounds.MOOD_FOLDERS['funny'], ('Funny', 'Happy'))
+        self.assertEqual(hype_sounds.MOOD_FOLDERS['shock'], ('Dark Vibe', 'Weird-Mysterious', 'Energetic'))
+        self.assertEqual(hype_sounds.MOOD_FOLDERS['wholesome'], ('Emotional', 'Happy', 'Inspiring'))
+
     def test_endpoints(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient

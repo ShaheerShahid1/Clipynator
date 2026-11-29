@@ -58,6 +58,37 @@ def post_extras(out,clip_text):
     desc=re.sub(r'\s{2,}',' ',_LINKS.sub('',re.sub(r'[\x00-\x1f\x7f]+',' ',str(out.get('description') or '')))).strip()[:300]
     return {'highlight_words':words[:6],'hashtags':tags[:8],'description':desc}
 
+HYPE_ASK=('HYPE EDIT: add three more keys to the same JSON for a fast, punchy edit of this clip. '
+          '"emoji": up to 4 objects {"word": a word actually spoken in the clip, "emoji": one of 😂 💀 😭 ❤️ 🔥 🥹} for the words that deserve an emoji pop. '
+          '"ending": {"text": a 2 to 5 word ALL CAPS reaction line for the end of the clip, at most 30 characters, like "HE WAS NOT READY", "emoji": one of the same six}. '
+          '"stage": 0 to 3 ALL CAPS stage directions of at most 4 words each for actions that happen without speech (like "STARTS RECORDING"), '
+          'only when the transcript clearly implies them, else []. Never invent events.')
+
+def hype_extras(out,clip_text):
+    """The Hype edit picks from a judge/heading answer, only the valid parts: {'hype_ai':{'emoji':{word:emoji},'stage':[text]},
+    'hype_end':{'text','emoji'}} (hype_end left out when unusable). Emoji words must really be spoken in the clip. Never raises."""
+    import re,hype,styling
+    result={'hype_ai':{'emoji':{},'stage':[]}}
+    try:
+        out=out if isinstance(out,dict) else {}
+        spoken={re.sub(r'[^\wऀ-ॿ]','',w.lower()) for w in clip_text.split()}
+        picks={}
+        raw=out.get('emoji')
+        items=raw if isinstance(raw,list) else [{'word':k,'emoji':v} for k,v in raw.items()] if isinstance(raw,dict) else []
+        for item in items:
+            if not isinstance(item,dict):continue
+            key=re.sub(r'[^\wऀ-ॿ]','',str(item.get('word','')).lower())
+            if key and key in spoken and key not in picks and item.get('emoji') in hype.EMOJI and len(picks)<4:picks[key]=item['emoji']
+        ai=hype.sanitize_ai({'emoji':picks,'stage':out.get('stage') if isinstance(out.get('stage'),list) else []})
+        result['hype_ai']={'emoji':ai['emoji'],'stage':ai['stage']}
+        ending=out.get('ending')
+        if isinstance(ending,dict) and isinstance(ending.get('text'),str) and ending.get('emoji') in hype.EMOJI:
+            text=styling.text_field(ending['text'].replace('*',''),30,'ending').upper()
+            if text:result['hype_end']={'text':text,'emoji':ending['emoji']}
+    except Exception:      # noqa: BLE001 - the AI's extras never stop a clip
+        return {'hype_ai':{'emoji':{},'stage':[]}}
+    return result
+
 def _model(quality=False):
     cloud=llm.model_name()
     if cloud:return cloud          # the user switched Cloud AI on: it replaces Ollama
@@ -105,10 +136,10 @@ def who_rules(who):
     return ('\nCREATOR: the person streaming is '+str(who)[:60]+'. In the title and hook call them by this name (or their well-known short name) '
             'when the moment is about them, never "the streamer", "this streamer" or "this guy".')
 
-def _judge(model,text,brief='',game=None,who=None):
+def _judge(model,text,brief='',game=None,who=None,hype=False):
     focus=('\nTRANSCRIPT FOCUS: '+brief+'\nAlso return focus_match from 0 to 1 for relevance to this focus. Judge what is actually stated, not visual events you cannot see.') if brief else ''
     import games
-    payload=_payload(model,PROMPT.format(t=text[:3500])+games.rules(game)+who_rules(who)+focus,420)
+    payload=_payload(model,PROMPT.format(t=text[:3500])+games.rules(game)+who_rules(who)+focus+('\n'+HYPE_ASK if hype else ''),560 if hype else 420)
     out=llm.parse_json(llm.complete(model,payload))
     score=float(out.get('score',5));score=max(1,min(10,score)) if np.isfinite(score) else 5
     hook=str(out.get('hook','')).strip()[:80];evidence=str(out.get('evidence','')).strip()
@@ -124,24 +155,28 @@ def _judge(model,text,brief='',game=None,who=None):
     if relevance is not None:
         try:relevance=float(relevance);relevance=max(0,min(1,relevance)) if np.isfinite(relevance) else 0
         except (ValueError,TypeError):relevance=curation.focus_match(brief,clip_text)
-    return {**post_extras(out,clip_text),'parts':_parts(out.get('parts')),'score':score,'title':str(out.get('title',''))[:70],'hook':hook,'kind':out.get('kind') if out.get('kind') in curation.KINDS else 'other','evidence':evidence if supported else '', 'focus_match':relevance}
+    return {**post_extras(out,clip_text),'parts':_parts(out.get('parts')),'score':score,'title':str(out.get('title',''))[:70],'hook':hook,'kind':out.get('kind') if out.get('kind') in curation.KINDS else 'other','evidence':evidence if supported else '', 'focus_match':relevance,**(hype_extras(out,clip_text) if hype else {})}
 
 def _ask(model,text):
     judged=_judge(model,text)
     return judged['score'],judged['title'],judged['hook']
 
-def _heading(model,text):
+def _heading_full(model,text,hype=False):
+    """{'hook'} for one clip, plus the Hype edit picks (hype_ai, hype_end) when `hype`."""
     prompt=('Write ONE strong on-screen opening heading for this exact clip. Do not summarize it. '+HOOK_RULES+' Same language as the clip, but a Hindi clip is written in Roman letters (Hinglish), never Devanagari, with English words spelled in English. '
             'No vague they/it/this without a clear noun. Remove filler such as actually, like, just. Examples of TONE only: "Wait, this jet has an ejection seat?!", '
             '"The keys were in his pocket?!", "Why removing sound made the cut stronger". '
-            'Return JSON with hook and evidence (an exact quote from this clip).\nCLIP:\n'+text[:3500])
-    payload=_payload(model,prompt,180,.4)
+            'Return JSON with hook and evidence (an exact quote from this clip).\nCLIP:\n'+text[:3500]+('\n'+HYPE_ASK if hype else ''))
+    payload=_payload(model,prompt,320 if hype else 180,.4)
     result=llm.parse_json(llm.complete(model,payload))
     hook=str(result.get('hook','')).strip()[:80];evidence=str(result.get('evidence','')).strip()
     normalize=lambda value:' '.join(value.casefold().split())
     numbers=set(__import__('re').findall(r'\d+(?:[.,]\d+)?',hook))
     valid=evidence and normalize(evidence) in normalize(_both(text)) and curation.hook_supported(hook,_both(text)) and numbers.issubset(set(__import__('re').findall(r'\d+(?:[.,]\d+)?',text)))
-    return hook if valid else curation.extract_hook(text)
+    return {'hook':hook if valid else curation.extract_hook(text),**(hype_extras(result,text) if hype else {})}
+
+def _heading(model,text):
+    return _heading_full(model,text)['hook']
 
 RERANK=('These candidate short clips come from the same video. Each was scored alone, so their scores are not comparable. '
         'Compare them with each other and order them from the one a stranger is MOST likely to keep watching and share to the least: '
@@ -225,7 +260,7 @@ def snap(c,words,min_len,max_len,ext=None,source_end=None):
     duration=c['end']-c['start']
     words[:]=[dict(word,end=min(word['end'],duration)) for word in pool if 0<=word['start']<duration and word['end']>word['start']]
 
-def find(src,duration,count,length,report,language=None,data=None,min_len=None,motion=True,words=None,deep=False,weights=None,select=True,profile='balanced',brief='',includes=(),excludes=(),game=None,heat=None,chat=None,whole=False,rerank_on=True,fair=None,quality=None,window=None,who=None):
+def find(src,duration,count,length,report,language=None,data=None,min_len=None,motion=True,words=None,deep=False,weights=None,select=True,profile='balanced',brief='',includes=(),excludes=(),game=None,heat=None,chat=None,whole=False,rerank_on=True,fair=None,quality=None,window=None,who=None,hype=False):
     """Return up to `count` clips, best first. Always returns `count` when the source is long enough."""
     pool=(count*4+2) if deep else (count*2+1 if count<6 else count+4)
     if not words:pool=count+2 if not deep else min(pool,count*2+2)      # no free transcript: every candidate costs a speech-model pass, so read fewer
@@ -295,7 +330,8 @@ def find(src,duration,count,length,report,language=None,data=None,min_len=None,m
                 if deep and words:
                     from captions_yt import window
                     ctx='[before] '+' '.join(w['text'] for w in window(words,max(0,c['start']-15),c['start']))+' [CLIP] '+text+' [after] '+' '.join(w['text'] for w in window(words,c['end'],c['end']+15))
-                judged=_judge(model,ctx,brief,game,who);s=judged['score'];c.update(highlight_words=judged['highlight_words'],hashtags=judged['hashtags'],description=judged['description'],llm=s,title=judged['title'] or c['title'],hook=judged['hook'],kind=judged['kind'],hook_evidence=judged['evidence'],parts=judged['parts'],focus_match=judged['focus_match'],reason=f'AI {s:g}/10 · {model}');c['features']['llm']=s/10;engine='mixed transcript/activity+'+model
+                judged=_judge(model,ctx,brief,game,who,hype=hype);s=judged['score'];c.update(highlight_words=judged['highlight_words'],hashtags=judged['hashtags'],description=judged['description'],llm=s,title=judged['title'] or c['title'],hook=judged['hook'],kind=judged['kind'],hook_evidence=judged['evidence'],parts=judged['parts'],focus_match=judged['focus_match'],reason=f'AI {s:g}/10 · {model}');c['features']['llm']=s/10;engine='mixed transcript/activity+'+model
+                if hype:c.update({k:judged[k] for k in ('hype_ai','hype_end') if k in judged})
         except Exception as e:
             c['reason']+=f' (skipped reading: {str(e)[:60]})'
     clips=[c for c in clips if not c.get('excluded') and (not (includes or excludes) or (c.get('transcript') and curation.passes_filters(c['transcript'],includes,excludes)))]

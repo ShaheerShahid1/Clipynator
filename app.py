@@ -585,7 +585,7 @@ def start_make(b, previous=None):
       if beat['live'] and time.monotonic()-beat['seen']>=4:save(job,{'stage':f'Finding moments in audio · working {int(time.monotonic()-t0)}s (long videos take a few minutes)'})
     threading.Thread(target=heartbeat,daemon=True).start()
     game_name,game_tags=detect_game();chat_sig=chat_ready()
-    try:found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,scan_report,language,DATA,min_len,False,yt_words,False,W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info))
+    try:found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,scan_report,language,DATA,min_len,False,yt_words,False,W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info),hype=b.get('hype') is True)
     finally:beat['live']=False
     found=choose(found,lambda c:lowres_section(url,c))
     if not found:
@@ -598,7 +598,7 @@ def start_make(b, previous=None):
     else:sid,p=src0.stem,src0
     meta=probe(p);duration=meta['duration'];save(job,{'source_id':sid,'meta':meta,'stage':'Finding moments','phase':'analyze','progress':.1})
     game_name,game_tags=detect_game();chat_sig=chat_ready()
-    found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,lambda f,m:save(job,{'stage':m,'progress':.1+.5*f}),language,DATA,min_len,True,yt_words,mode=='deep',W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info))
+    found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,lambda f,m:save(job,{'stage':m,'progress':.1+.5*f}),language,DATA,min_len,True,yt_words,mode=='deep',W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info),hype=b.get('hype') is True)
     found=choose(found,lambda c:(p,c['start']))
     if not found:
      checkpoint_path.unlink(missing_ok=True)
@@ -654,7 +654,7 @@ def start_make(b, previous=None):
       model=smart._model(b.get('mode') in ('balanced','deep'))
       if model:
        save(job,{'stage':f'Writing opening heading {i+1}/{len(found)}'})
-       c['hook']=smart._heading(model,c['transcript'])
+       h=smart._heading_full(model,c['transcript'],b.get('hype') is True);c['hook']=h['hook'];c.update({k:h[k] for k in ('hype_ai','hype_end') if k in h})
      except Exception:pass
     if sections:
      sid2=sections[i].result();real=section_start(p,DATA/(sid2+'.mp4'),max(0,c['start']-PAD));start=max(0,c['start']-real);end=min(_dur(DATA/(sid2+'.mp4')),start+c['end']-c['start']);words=c.get('words')
@@ -729,6 +729,7 @@ def start_make(b, previous=None):
      if lang=='hinglish':text=ascii_fold(to_hinglish(text)).strip()
      if text:context_words.append({'start':max(0,a),'end':z,'text':text})
     if context_words:body['context_words']=context_words
+    if b.get('hype') is True:body.update({k:c[k] for k in ('hype_ai','hype_end') if c.get(k)})
     for k in styling.KEYS+brands.KEYS+hooks.KEYS+caption_look.KEYS:
      if b.get(k) not in (None,''):body[k]=b[k]
     body.update(caption_look.new_clip_defaults({k:body[k] for k in caption_look.KEYS if k in body}))
@@ -826,6 +827,7 @@ def live_render(sess,start,dur,why,chat_feature):
  W=learn.load_weights(DATA);viral=min(99,round(100*learn.score(feats,W)))
  body={'id':name,'start':0,'end':real,'layout':o.get('layout','blur'),'captions':want_caps,'caption_style':o.get('caption_style',captions.DEFAULT_STYLE),'language':None,'hook':hook,
        'aspect':o.get('aspect','vertical'),'resolution':o.get('resolution',1080),'fps':o.get('fps',0),'title':title,'post_caption':title,'cam':o['cam'],'game':o['game'],'top':o.get('top',.32),'words':words,'features':feats,'weights_used':W,'creator':o.get('creator')}
+ if o.get('hype') is True and chat_feature is not None:body['hype_ai']={'chat':[round(max(0.0,min(real-1.0,sess.before-3.0)),2)]}
  for k in styling.KEYS+brands.KEYS+hooks.KEYS+caption_look.KEYS:
   if o.get(k) not in (None,''):body[k]=o[k]
  body.update(caption_look.new_clip_defaults({k:body[k] for k in caption_look.KEYS if k in body},creator=bool(o.get('creator'))))
@@ -1110,6 +1112,7 @@ import bundles
 import editor_export;editor_export.attach(app,DATA,probe)
 bundles.attach(app,DATA)
 import hype_sounds;hype_sounds.attach(app,DATA)
+import hype;hype.attach(app,DATA)
 
 import jobs
 import social, social_accounts

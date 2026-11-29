@@ -48,9 +48,27 @@
     let d = $('key-dialog');
     if (!d) { d = document.createElement('dialog'); d.id = 'key-dialog'; d.className = 'key-dialog'; document.body.append(d); }
     d.innerHTML = '<div class="kd-head"><b>⚙ Settings</b><button type="button" class="mt-link" data-kd="close">✕</button></div>' +
-      '<div class="st-tabs"><button type="button" data-st="key"' + (tab !== 'shortcut' ? ' class="on"' : '') + '>🔑 AI key (free)</button><button type="button" data-st="shortcut"' + (tab === 'shortcut' ? ' class="on"' : '') + '>📌 Shortcut</button><button type="button" data-st="auto"' + (tab === 'auto' ? ' class="on"' : '') + '>⚙ Automation</button><button type="button" data-st="publish"' + (tab === 'publish' ? ' class="on"' : '') + '>📤 Auto-publish</button></div><div id="st-body"></div>';
+      '<div class="st-tabs">' + [['key', '🔑 AI key (free)'], ['shortcut', '📌 Shortcut'], ['auto', '⚙ Automation'], ['publish', '📤 Auto-publish'], ['devices', '📱 Other devices']]
+        .map(([k, label]) => '<button type="button" data-st="' + k + '"' + ((tab || 'key') === k ? ' class="on"' : '') + '>' + label + '</button>').join('') + '</div><div id="st-body"></div>';
     if (!d.open) d.showModal();
-    if (tab === 'shortcut') shortcutPane(); else if (tab === 'auto') autoPane(); else if (tab === 'publish') publishPane(); else keyDialog();
+    openPane(tab);
+  }
+  function openPane(tab) {
+    if (tab === 'shortcut') shortcutPane(); else if (tab === 'auto') autoPane(); else if (tab === 'publish') publishPane(); else if (tab === 'devices') devicesPane(); else keyDialog();
+  }
+  // ---------- Other devices: use Clipynator from a phone, tablet or laptop on the same Wi-Fi (phone.py)
+  async function devicesPane() {
+    const b = $('st-body'); b.innerHTML = 'Loading…'; let p;
+    try { p = await request('/phone/status'); } catch (e) { b.textContent = 'This is only available on the PC itself.'; return; }
+    const urls = (p.urls || []).map(u => '<b class="dv-url">' + esc(u) + '</b>').join(' or ') || '(no Wi-Fi address found)';
+    b.innerHTML = '<div class="au-card"><label class="au-sw"><input type="checkbox" id="dv-on"' + (p.enabled ? ' checked' : '') + '><b>Allow other devices on this Wi-Fi</b></label>' +
+      '<small>Open Clipynator on a phone, tablet or laptop connected to the same Wi-Fi. Keys, passwords and account connections stay on this PC.</small>' +
+      (p.restart_needed ? '<small style="color:#ffb020"><b>Restart Clipynator to apply this.</b> Windows may ask once to allow Python on private networks: choose Allow.</small>' : '') + '</div>' +
+      (p.enabled ? '<div class="au-card"><b>1. Open this address on the other device</b><div>' + urls + '</div>' +
+        '<b>2. Enter this PIN</b><div class="dv-pin" style="font:700 34px/1.2 ui-monospace,monospace;letter-spacing:.25em;color:var(--lime)">' + esc(p.pin) + '</div>' +
+        '<div class="kd-row"><button type="button" class="secondary" id="dv-newpin">New PIN</button><span class="muted">A new PIN signs every other device out.</span></div></div>' : '');
+    $('dv-on').onchange = async e => { await request('/phone/lan', { on: e.target.checked }); devicesPane(); };
+    const np = $('dv-newpin'); if (np) np.onclick = async () => { await request('/phone/newpin', {}); devicesPane(); };
   }
   // ---------- Automation: watch folder, webhook, words to avoid
   async function autoPane() {
@@ -187,7 +205,7 @@
     const apb = e.target.closest('[data-ap]'); if (apb) { publishAction(apb.dataset.ap); return; }
     if (e.target.closest('[data-sc]')) { shortcutAction(e.target.closest('[data-sc]').dataset.sc); return; }
     const f = e.target.closest('[data-feat]'); if (f && cat) { const feat = cat.features.find(x => x.key === f.dataset.feat); const def = feat.modes.includes(mode()); const next = !isOn(feat); if (next === def) delete own[feat.key]; else own[feat.key] = next; saveOwn(); draw(); return; }
-    const stt = e.target.closest('[data-st]'); if (stt) { document.querySelectorAll('.st-tabs button').forEach(x => x.classList.toggle('on', x === stt)); if (stt.dataset.st === 'shortcut') shortcutPane(); else if (stt.dataset.st === 'auto') autoPane(); else if (stt.dataset.st === 'publish') publishPane(); else keyDialog(); return; }
+    const stt = e.target.closest('[data-st]'); if (stt) { document.querySelectorAll('.st-tabs button').forEach(x => x.classList.toggle('on', x === stt)); openPane(stt.dataset.st); return; }
     const pv = e.target.closest('.kd-p[data-prov]'); if (pv) {   /* only the provider cards: the dialog itself carries data-prov too, so any click inside it used to rebuild the form (wiping the key box) */ document.querySelectorAll('.kd-p').forEach(x => x.classList.toggle('on', x === pv)); keySteps(pv.dataset.prov); return; }
     const mm = e.target.closest('[data-model]'); if (mm) { $('kd-model').value = mm.dataset.model; return; }
     const ka = e.target.closest('[data-kd]'); if (ka) keyAction(ka.dataset.kd);

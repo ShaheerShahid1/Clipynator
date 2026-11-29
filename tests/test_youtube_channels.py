@@ -10,18 +10,26 @@ import youtube_channels as yc
 
 
 class FakeVault:
-    """Stands in for the Windows credential store (service 'NeonClipping Social')."""
-    def __init__(self, **entries):
+    """Stands in for the Windows credential store: tokens (service 'NeonClipping Social') in `store`, developer apps
+    (service 'Clipynator Social App') in `apps`."""
+    def __init__(self, apps=None, **entries):
         self.store = {k.replace('__', ':'): json.dumps(v) for k, v in entries.items()}
+        self.apps = {k: json.dumps(v) for k, v in (apps or {}).items()}
+
+    def _box(self, service):
+        return {'NeonClipping Social': self.store, 'Clipynator Social App': self.apps}.get(service, {})
 
     def get(self, service, key):
-        return self.store.get(key) if service == 'NeonClipping Social' else None
+        return self._box(service).get(key)
 
     def set(self, service, key, value):
-        self.store[key] = value
+        self._box(service)[key] = value
 
     def delete(self, service, key):
-        self.store.pop(key, None)
+        self._box(service).pop(key, None)
+
+    def app(self, key):
+        return json.loads(self.apps.get(key, '{}'))
 
     def read(self, key):
         return json.loads(self.store.get(key, '{}'))
@@ -69,7 +77,7 @@ class Registry(unittest.TestCase):
         self.assertEqual(call.call_count, 1)                               # one channels.list call, ever
         self.assertEqual(call.call_args[0][2], 'youtube')                  # with the old tokens
         self.assertEqual(first, second)
-        self.assertEqual(first, {'default': 'UCold', 'channels': [{'id': 'UCold', 'name': 'Old Channel', 'default': True}], 'reconnect': False})
+        self.assertEqual(first, {'default': 'UCold', 'channels': [{'id': 'UCold', 'name': 'Old Channel', 'default': True, 'own_app': False, 'sign_in': False}], 'reconnect': False})
         saved = json.loads((Path(self.d) / 'youtube_channels.json').read_text(encoding='utf-8'))
         self.assertEqual(saved['channels'], [{'id': 'UCold', 'name': 'Old Channel', 'key': 'youtube'}])
         self.assertNotIn('token', json.dumps(saved))                       # no tokens in the file
@@ -313,6 +321,127 @@ class Housekeeping(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn('Settings > Accounts', r.json()['detail'])
         vault.assert_not_called()
+
+
+
+MAIN = {'client_id': 'main.apps.googleusercontent.com', 'client_secret': 'main-secret'}
+OWN_B = {'client_id': 'b.apps.googleusercontent.com', 'client_secret': 'b-secret'}
+NEW = {'client_id': 'new.apps.googleusercontent.com', 'client_secret': 'new-secret'}
+NO_ENV = {'NEONCLIPPING_YOUTUBE_CLIENT_ID': '', 'NEONCLIPPING_YOUTUBE_CLIENT_SECRET': '', 'NEONCLIPPING_YOUTUBE_TOKEN': ''}
+
+
+def client_of(url):
+    from urllib.parse import parse_qs, urlparse
+    q = parse_qs(urlparse(url).query)
+    return q['client_id'][0], q['state'][0], q['redirect_uri'][0]
+
+
+class OwnGoogleApp(unittest.TestCase):
+    """A channel may use its own Google app (OAuth client), mainly for its own API quota."""
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        (Path(self.d) / 'youtube_channels.json').write_text(json.dumps({'default': 'UCa', 'legacy': 'UCa', 'channels': [
+            {'id': 'UCa', 'name': 'A', 'key': 'youtube'},
+            {'id': 'UCb', 'name': 'B', 'key': 'youtube:UCb', 'own_app': True, 'app': 'youtube:UCb'}]}), encoding='utf-8')
+        for p in (mock.patch.object(social_accounts, 'DATA', self.d), mock.patch.dict('os.environ', NO_ENV)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def vault(self, **tokens):
+        return FakeVault(apps={'youtube': MAIN, 'youtube:UCb': OWN_B}, **tokens)
+
+    def finish(self, url, cid, name, captured):
+        client, state, redirect = client_of(url)
+        def exchange(endpoint, fields, method='POST'):
+            captured.append(dict(fields))
+            return live('tok-' + cid)
+        with mock.patch.object(social_accounts, 'exchange', side_effect=exchange), \
+                mock.patch('social.call', return_value=mine_answer(cid, name)):
+            return social_accounts.finish(f'{redirect}?state={state}&code=abc')
+
+    def test_sign_in_uses_the_channels_own_app_and_the_main_app_for_the_others(self):
+        with self.vault():
+            self.assertEqual(client_of(yc.begin_sign_in(self.d, 'UCb')['url'])[0], OWN_B['client_id'])
+            self.assertEqual(client_of(yc.begin_sign_in(self.d, 'UCa')['url'])[0], MAIN['client_id'])
+            self.assertEqual(client_of(yc.begin_sign_in(self.d)['url'])[0], MAIN['client_id'])
+            redirects = {client_of(yc.begin_sign_in(self.d, c)['url'])[2] for c in ('UCa', 'UCb')}
+        self.assertEqual(redirects, {'http://127.0.0.1:8770/social-callback'})          # one redirect URI for every app
+
+    def test_signing_a_channel_in_again_exchanges_the_code_with_its_own_app(self):
+        sent = []
+        with self.vault() as v:
+            self.finish(yc.begin_sign_in(self.d, 'UCb')['url'], 'UCb', 'B', sent)
+        self.assertEqual((sent[0]['client_id'], sent[0]['client_secret']), (OWN_B['client_id'], OWN_B['client_secret']))
+        self.assertEqual(v.read('youtube:UCb')['app'], 'youtube:UCb')
+
+    def test_a_new_channel_with_a_new_app(self):
+        sent = []
+        with self.vault() as v:
+            url = yc.begin_sign_in(self.d, None, NEW['client_id'], NEW['client_secret'])['url']
+            self.assertEqual(client_of(url)[0], NEW['client_id'])
+            out = self.finish(url, 'UCn', 'N', sent)
+        self.assertEqual(out['channel'], 'N')
+        self.assertEqual((sent[0]['client_id'], sent[0]['client_secret']), (NEW['client_id'], NEW['client_secret']))
+        self.assertEqual(v.app('youtube:UCn'), NEW)                     # the app now belongs to that channel
+        self.assertNotIn('youtube:new', v.apps)
+        self.assertEqual(v.read('youtube:UCn')['app'], 'youtube:UCn')
+        c = yc.find(yc.read(self.d), 'UCn')
+        self.assertEqual((c['own_app'], c['app']), (True, 'youtube:UCn'))
+        self.assertNotIn('secret', (Path(self.d) / 'youtube_channels.json').read_text(encoding='utf-8'))
+
+    def test_a_new_channel_with_the_main_app_changes_nothing(self):
+        sent = []
+        with self.vault() as v:
+            self.finish(yc.begin_sign_in(self.d)['url'], 'UCc', 'C', sent)
+        self.assertEqual(sent[0]['client_id'], MAIN['client_id'])
+        c = yc.find(yc.read(self.d), 'UCc')
+        self.assertEqual((c['own_app'], c['app'], yc.needs_sign_in(c)), (False, 'youtube', False))
+        self.assertEqual(v.read('youtube:UCc')['app'], 'youtube')
+
+    def test_renewal_uses_the_app_that_issued_the_token(self):
+        stale_b = {'access_token': 'old-b', 'refresh_token': 'rb', 'expires_at': 0, 'app': 'youtube:UCb'}
+        stale_a = {'access_token': 'old-a', 'refresh_token': 'ra', 'expires_at': 0}          # from before apps were stored
+        sent = []
+        def exchange(endpoint, fields, method='POST'):
+            sent.append(dict(fields))
+            return {'access_token': 'fresh', 'expires_at': time.time() + 3600}
+        with self.vault(youtube=stale_a, youtube__UCb=stale_b) as v, mock.patch.object(social_accounts, 'exchange', side_effect=exchange):
+            social_accounts.access_token('youtube:UCb')
+            social_accounts.access_token('youtube:UCa')
+        self.assertEqual([(s['client_id'], s['client_secret'], s['refresh_token']) for s in sent],
+                         [(OWN_B['client_id'], OWN_B['client_secret'], 'rb'), (MAIN['client_id'], MAIN['client_secret'], 'ra')])
+        self.assertEqual(v.read('youtube:UCb')['app'], 'youtube:UCb')
+
+    def test_a_missing_own_app_is_said_plainly(self):
+        stale_b = {'access_token': 'old-b', 'refresh_token': 'rb', 'expires_at': 0, 'app': 'youtube:UCb'}
+        with FakeVault(apps={'youtube': MAIN}, youtube__UCb=stale_b):
+            with self.assertRaises(ValueError) as caught:
+                social_accounts.access_token('youtube:UCb')
+        self.assertIn("own Google app is not saved", str(caught.exception))
+
+    def test_switching_the_app_asks_for_a_new_sign_in(self):
+        with self.vault() as v:
+            yc.set_app(self.d, 'UCa', NEW['client_id'], NEW['client_secret'])
+            self.assertEqual(v.app('youtube:UCa'), NEW)
+            a = next(c for c in yc.listing(self.d)['channels'] if c['id'] == 'UCa')
+            self.assertEqual((a['own_app'], a['sign_in']), (True, True))
+            with self.assertRaises(ValueError) as caught:
+                yc.check_ready(self.d, 'UCa')
+            self.assertIn('Sign in to it again', str(caught.exception))
+            self.assertEqual(client_of(yc.begin_sign_in(self.d, 'UCa')['url'])[0], NEW['client_id'])
+            self.finish(yc.begin_sign_in(self.d, 'UCa')['url'], 'UCa', 'A', [])
+            yc.check_ready(self.d, 'UCa')                                    # signed in through its own app: ready
+            yc.clear_app(self.d, 'UCa')                                      # back to the main app
+            self.assertNotIn('youtube:UCa', v.apps)
+            a = next(c for c in yc.listing(self.d)['channels'] if c['id'] == 'UCa')
+            self.assertEqual((a['own_app'], a['sign_in']), (False, True))
+
+    def test_removing_a_channel_deletes_its_own_app(self):
+        with self.vault() as v:
+            with mock.patch('social_accounts.forget'):
+                yc.remove(self.d, 'UCb')
+        self.assertNotIn('youtube:UCb', v.apps)
+        self.assertIn('youtube', v.apps)                                     # the main app stays
 
 
 if __name__ == '__main__':

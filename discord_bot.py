@@ -425,7 +425,9 @@ def _buttons(rid, disabled=False):
         if options:           # third row, with 2+ YouTube channels connected: which one Publish uploads to
             view.add_item(discord.ui.Select(custom_id=f'clip:chan:{rid}', row=2, placeholder='📺 Upload to: pick a channel',
                                             options=[discord.SelectOption(label=f"Upload to: {o['name']}"[:100], value=o['id'], emoji='📺',
-                                                                          default=o['selected']) for o in options[:25]]))
+                                                                          default=o['selected'],
+                                                                          description='Sign in again in Clipynator first' if o.get('sign_in') else None)
+                                                     for o in options[:25]]))
     return view
 
 

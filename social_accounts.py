@@ -26,17 +26,21 @@ lock=threading.RLock()
 DATA=None          # the app's data folder (set by attach): where youtube_channels.json lives
 
 
-def config(platform):
+def config(platform,app=None):
+    """(client id, client secret, redirect URI) of the developer app. `app`: the credential-store key of a YouTube channel's own
+    Google app ("youtube:<channel id>", or "youtube:new" while a channel is being added); None = the main app."""
     if platform not in PROVIDERS:raise ValueError("Unknown platform.")
     prefix="NEONCLIPPING_"+platform.upper()+"_"
-    saved=app_credentials(platform)          # entered once in Settings > Auto-publish (OS credential store)
-    client=os.getenv(prefix+"CLIENT_ID") or saved.get("client_id")
+    own=bool(app) and app!=platform
+    saved=app_credentials(app if own else platform)          # entered once in Settings > Accounts (OS credential store)
+    client=saved.get("client_id") if own else os.getenv(prefix+"CLIENT_ID") or saved.get("client_id")
     redirect=os.getenv(prefix+"REDIRECT_URI","http://127.0.0.1:"+os.getenv("NEONCLIPPING_PORT","8770")+"/social-callback")
+    if own and not client:raise ValueError("This channel's own Google app is not saved any more. Enter it again in Settings > Accounts, or use the main app.")
     if not client:raise ValueError("Set "+prefix+"CLIENT_ID for your developer app.")
     uri=urlparse(redirect)
     if uri.scheme!="https" and not (uri.scheme=="http" and uri.hostname in ("127.0.0.1","localhost")):
         raise ValueError("Register an HTTPS or loopback callback URL.")
-    return client,os.getenv(prefix+"CLIENT_SECRET") or saved.get("client_secret",""),redirect
+    return client,(saved.get("client_secret","") if own else os.getenv(prefix+"CLIENT_SECRET") or saved.get("client_secret","")),redirect
 
 
 def app_credentials(platform,value=None):
@@ -57,6 +61,16 @@ def vault(platform,value=None):
         keyring.set_password("NeonClipping Social",platform,json.dumps(value))
     except Exception:
         raise ValueError("Install keyring and unlock the OS credential store, or configure a platform token in the environment.") from None
+
+
+def forget_app(key):
+    """Delete a developer app's client ID/secret saved under `key` (e.g. a removed channel's own Google app)."""
+    try:
+        import keyring
+        try:keyring.delete_password("Clipynator Social App",key)
+        except keyring.errors.PasswordDeleteError:pass
+    except Exception:
+        raise ValueError("Could not remove the Google app from the Windows credential store.") from None
 
 
 class Reconnect(ValueError):
@@ -84,8 +98,9 @@ def _key(platform):
     return base,youtube_channels.vault_key(DATA,platform)
 
 
-def begin(platform):
-    client,_,redirect=config(platform)
+def begin(platform,app=None):
+    """Start the platform's consent screen. `app`: sign in with a YouTube channel's own Google app (see config)."""
+    client,_,redirect=config(platform,app)
     if os.getenv("NEONCLIPPING_"+platform.upper()+"_TOKEN"):
         raise ValueError("An environment token supplies this account. Remove it before connecting a different account.")
     vault(platform)
@@ -94,7 +109,7 @@ def begin(platform):
     with lock:
         for old,entry in list(pending.items()):
             if entry[0]<time.monotonic():pending.pop(old,None)
-        pending[state]=(time.monotonic()+600,platform,verifier,redirect)
+        pending[state]=(time.monotonic()+600,platform,verifier,redirect,app)
     args={"client_key" if platform=="tiktok" else "client_id":client,"redirect_uri":redirect,"scope":PROVIDERS[platform][2],
           "response_type":"code","state":state}
     if platform!="instagram":
@@ -127,13 +142,13 @@ def finish(raw):
     fields=parse_qs(uri.query)
     with lock:entry=pending.pop((fields.get("state") or [""])[0],None)
     if not entry or entry[0]<time.monotonic():raise ValueError("Authorization expired. Start Connect again.")
-    _,platform,verifier,redirect=entry
+    _,platform,verifier,redirect,app=entry
     registered=urlparse(redirect)
     if (uri.scheme,uri.netloc,uri.path)!=(registered.scheme,registered.netloc,registered.path):
         raise ValueError("The callback URL differs from the registered redirect.")
     code=(fields.get("code") or [""])[0]
     if not code:raise ValueError("Authorization was canceled.")
-    client,secret,_=config(platform)
+    client,secret,_=config(platform,app)          # the code is exchanged with the app that asked for it
     payload={"client_key" if platform=="tiktok" else "client_id":client,"code":code,
              "redirect_uri":redirect,"grant_type":"authorization_code"}
     if secret:payload["client_secret"]=secret
@@ -144,7 +159,7 @@ def finish(raw):
                         "access_token":result["access_token"]},"GET")
     if platform=="youtube" and DATA is not None:          # one of several channels: stored under that channel's own key
         import youtube_channels
-        return {"platform":platform,"channel":youtube_channels.connected(DATA,result)["name"]}
+        return {"platform":platform,"channel":youtube_channels.connected(DATA,result,app)["name"]}
     vault(platform,result)
     return {"platform":platform}
 
@@ -161,7 +176,8 @@ def access_token(platform):
         if platform=="instagram":
             result=exchange("https://graph.instagram.com/refresh_access_token",{"grant_type":"ig_refresh_token","access_token":record["access_token"]},"GET")
         else:
-            client,secret,_=config(platform)
+            app=record.get("app")                 # the Google app that issued this refresh token (none saved = the main app)
+            client,secret,_=config(platform) if not app or app==platform else config(platform,app)
             if not record.get("refresh_token"):raise Reconnect("Reconnect this account to renew access.")
             payload={"client_key" if platform=="tiktok" else "client_id":client,"refresh_token":record["refresh_token"],"grant_type":"refresh_token"}
             if secret:payload["client_secret"]=secret

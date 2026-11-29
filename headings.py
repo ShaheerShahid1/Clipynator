@@ -2,7 +2,7 @@
 
 Sizes are mockup px on the 288 x 512 phone times k = min(W / 288, H / 512). Each word is drawn once as its own sprite
 (fill, stroke, shadow) over one static background (bars, card, strip, bubble), so an entrance can move the words."""
-import math
+import hashlib, json, math, os, threading
 from collections import namedtuple
 from functools import lru_cache
 from pathlib import Path
@@ -338,7 +338,8 @@ def _rotate(img, deg):
 
 
 def _split(words, hs, c, k, W, size):
-    """Two-line split: small stroked kicker (first half, upper case) over a big tilted c2 label (one sprite)."""
+    """Two-line split: small stroked kicker (first half, upper case) over a big tilted c2 label (one sprite, its shadow
+    included). No background."""
     n = len(words)
     first, rest = [w.upper() for w in words[:n // 2]], words[n // 2:]
     s, (b1, b2) = _fit(lambda s: (_block(first, 17 * size * s, k, W - 28 * k), _block(rest, 26 * size * s, 0, W - 48 * k)))
@@ -358,9 +359,10 @@ def _split(words, hs, c, k, W, size):
         img, x0, y0, _ = _word('plain', b2, i, x, base, k, c['c1'] if i in accents else WHITE)
         frames._composite(face, img, x0, y0)
     face, shadow = _rotate(face, 2), _rotate(shadow, 2)
+    shadow.alpha_composite(face)                # the shadow is part of the label sprite: it enters with the label
     at = (round(cx - face.width / 2), round(top + lh / 2 - face.height / 2))
     lines = [[b.words[i] for i in line] for b in (b1, b2) for line in b.lines]
-    return (shadow, *at, None), parts + [(face, *at, None)], lines, s
+    return None, parts + [(shadow, *at, None)], lines, s
 
 
 def _layout(look, words, hs, k, W):
@@ -503,3 +505,242 @@ def still(hs, text, layout, top, W, H):
     """(final frame cropped to the heading box, its left, its top)."""
     lay = layers(hs, text, layout, top, W, H)
     return compose(lay), lay.box[0], lay.box[1]
+
+
+# ---------- entrances (bezier, word_motion, block_motion, entrance_seconds: ported 1:1 to the Editor's JavaScript)
+def _clamp(v):
+    return min(max(v, 0.0), 1.0)
+
+
+def bezier(x1, y1, x2, y2, t):
+    """CSS cubic-bezier(x1, y1, x2, y2) at time t: the curve point s with x(s) = t (60 bisection steps), then y(s)."""
+    if t <= 0:
+        return 0.0
+    if t >= 1:
+        return 1.0
+    lo, hi = 0.0, 1.0
+    for _ in range(60):
+        s = (lo + hi) / 2
+        u = 1 - s
+        if 3 * u * u * s * x1 + 3 * u * s * s * x2 + s * s * s < t:
+            lo = s
+        else:
+            hi = s
+    s = (lo + hi) / 2
+    u = 1 - s
+    return 3 * u * u * s * y1 + 3 * u * s * s * y2 + s * s * s
+
+
+def word_motion(entrance, t, i):
+    """(scale, dx, dy, rot_deg, alpha) of word i at t seconds; dx / dy in mockup px, rot in CSS degrees (clockwise).
+    Before its delay (0.07 s a word) a word holds its start state. Block entrances: the identity."""
+    if entrance == 'pop':
+        e = bezier(.2, 1.6, .4, 1, (t - .07 * i) / .45)
+        return (.2 + .8 * e, 0, 0, 0, _clamp(e))
+    if entrance == 'drop':
+        e = bezier(.3, 1.5, .5, 1, (t - .07 * i) / .55)
+        return (1, 0, -60 * (1 - e), -8 * (1 - e), _clamp(e))
+    if entrance == 'type':
+        return (1, 0, 0, 0, 1 if t >= .11 * (i + 1) else 0)
+    return (1, 0, 0, 0, 1)
+
+
+def block_motion(entrance, t):
+    """(scale, dx, dy, alpha, blur, reveal) of the whole heading at t seconds; dx / dy / blur in mockup px, reveal the
+    share of the wipe shown. Per-word entrances: the identity."""
+    if entrance == 'slide':
+        e = bezier(.2, .9, .3, 1, t / .5)
+        return (1, 0, 40 * (1 - e), _clamp(e), 0, 1)
+    if entrance == 'punch':
+        e = bezier(.2, 1.4, .4, 1, t / .4)
+        return (2.2 - 1.2 * e, 0, 0, _clamp(e), max(0, 6 * (1 - e)), 1)
+    if entrance == 'wipe':
+        e = bezier(0, 0, .58, 1, t / .6)
+        return (1, 0, 0, 1, 0, e)
+    return (1, 0, 0, 1, 0, 1)
+
+
+def entrance_seconds(entrance, n):
+    """How long the entrance of a heading of n sprites takes."""
+    if entrance == 'pop':
+        return .45 + .07 * (n - 1)
+    if entrance == 'drop':
+        return .55 + .07 * (n - 1)
+    if entrance == 'type':
+        return .11 * n
+    return {'slide': .5, 'punch': .4, 'wipe': .6}[entrance]
+
+
+# ---------- the animated layer
+VERSION = 1                     # bump when the drawing changes: old cached clips are then never reused
+HeadLayer = namedtuple('HeadLayer', 'path x y seconds')
+PER_WORD = ('pop', 'drop', 'type')
+
+
+def _frame_count(entrance, n, fps):
+    # the rounding stops .8 * 30 = 24.000000000000004 from adding a frame
+    return math.ceil(round(entrance_seconds(entrance, n) * fps, 6)) + 1
+
+
+def _fade(img, alpha):
+    """A premultiplied (RGBa) image with every channel times alpha."""
+    if alpha >= 1:
+        return img
+    lut = [round(v * alpha) for v in range(256)]
+    return img.point(lut * 4)
+
+
+def _transform(dst, src, centre, at, scale, deg=0.0, alpha=1.0):
+    """Composite the premultiplied (RGBa) src onto dst (RGBA) scaled by `scale` and turned `deg` CSS degrees (clockwise)
+    about its point `centre`, which lands on dst point `at`. Bicubic; clipped to dst."""
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    hw, hh = src.width / 2, src.height / 2       # half the source rotated and scaled: the drawn area's half size
+    ex, ey = (abs(c) * hw + abs(s) * hh) * scale, (abs(s) * hw + abs(c) * hh) * scale
+    vx, vy = hw - centre[0], hh - centre[1]       # where the source middle lands, about which the drawn area is centred
+    mx, my = at[0] + (c * vx - s * vy) * scale, at[1] + (s * vx + c * vy) * scale
+    x0, y0 = max(0, math.floor(mx - ex) - 2), max(0, math.floor(my - ey) - 2)
+    x1, y1 = min(dst.width, math.ceil(mx + ex) + 2), min(dst.height, math.ceil(my + ey) + 2)
+    if x1 <= x0 or y1 <= y0 or scale <= 0 or alpha <= 0:
+        return
+    # dst point P -> src point: R(-deg) (P - at) / scale + centre
+    a, b, d, e = c / scale, s / scale, -s / scale, c / scale
+    px, py = x0 - at[0], y0 - at[1]
+    coeffs = (a, b, a * px + b * py + centre[0], d, e, d * px + e * py + centre[1])
+    out = _fade(src.transform((x1 - x0, y1 - y0), Image.AFFINE, coeffs, Image.BICUBIC), alpha)
+    dst.alpha_composite(out.convert('RGBA'), (x0, y0))
+
+
+def _identity(m):
+    return abs(m[0] - 1) < 1e-9 and m[1] == m[2] == 0 and m[3] == 0 and m[4] >= 1
+
+
+def _visible(img, left=0, top=0):
+    """(img cropped to its drawn pixels (alpha > 0), its left, its top), or None when nothing is drawn."""
+    bbox = img.getchannel('A').getbbox()
+    if bbox is None:
+        return None
+    return img.crop(bbox), left + bbox[0], top + bbox[1]
+
+
+def draw(hs, text, layout, top, W, H, fps):
+    """(frames, ox, oy): the entrance as RGBA frames at `fps` (frame i at i / fps, the last one the still) and their
+    top-left in the output. Every frame covers one rect: the union of all that any frame draws (the overshoot of an
+    easing too), clipped to the output, so nothing is ever cut. Pop / drop / type move each word sprite over the static
+    background (shown from the start); slide / punch / wipe move the composed still."""
+    hs = {**DEFAULTS, **hs}
+    entrance = hs['hook_in']
+    lay = layers(hs, text, layout, top, W, H)
+    n = _frame_count(entrance, len(lay.sprites), fps)
+    k = lay.k
+    bx, by, bw, bh = lay.box
+    still = compose(lay)
+    if entrance in PER_WORD:
+        base = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+        if lay.background:
+            frames._composite(base, *lay.background)
+        sprites = [(sp, sp.image.convert('RGBa')) for sp in lay.sprites]
+
+        def frame(t):
+            img = base.copy()
+            for sp, pm in sprites:
+                m = word_motion(entrance, t, sp.index)
+                if _identity(m):
+                    frames._composite(img, sp.image, sp.x, sp.y)
+                elif m[4] > 0:
+                    scale, dx, dy, deg, alpha = m
+                    centre = (sp.image.width / 2, sp.image.height / 2)
+                    _transform(img, pm, centre, (sp.x + centre[0] + dx * k, sp.y + centre[1] + dy * k), scale, deg, alpha)
+            return _visible(img)
+    else:
+        still_pm = still.convert('RGBa')
+        pad = math.ceil(3 * 6 * k) + 2           # room for the punch blur
+
+        def frame(t):
+            scale, dx, dy, alpha, blur, reveal = block_motion(entrance, t)
+            if alpha <= 0 or reveal <= 0:
+                return None
+            if abs(scale - 1) < 1e-9 and blur <= 0 and dx == 0 and dy == 0:
+                part = (still if alpha >= 1 else _fade(still_pm, alpha).convert('RGBA'), bx, by)
+            else:
+                src, centre = still_pm, (bw / 2, bh / 2)
+                if blur > 0:
+                    src = Image.new('RGBa', (bw + 2 * pad, bh + 2 * pad))
+                    src.paste(still_pm, (pad, pad))
+                    src, centre = src.filter(ImageFilter.GaussianBlur(blur * k)), (bw / 2 + pad, bh / 2 + pad)
+                img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+                _transform(img, src, centre, (bx + bw / 2 + dx * k, by + bh / 2 + dy * k), scale, 0, alpha)
+                part = _visible(img)
+            if part is None or reveal >= 1:
+                return part
+            img, x, y = part                        # wipe: shown up to x = left + reveal * (W - 2 left), antialiased
+            left = 0 if hs['hook_style'] == 'news' else 14 * k
+            cover = np.clip(left + reveal * (W - 2 * left) - (x + np.arange(img.width)), 0, 1)
+            a = np.array(img)
+            a[..., 3] = (a[..., 3] * cover[None, :] + .5).astype(np.uint8)
+            return _visible(Image.fromarray(a, 'RGBA'), x, y)
+    parts = [frame(i / fps) for i in range(n - 1)] + [(still, bx, by)]
+    shown = [p for p in parts if p]
+    x0, y0 = min(x for _, x, _ in shown), min(y for _, _, y in shown)
+    x1, y1 = max(x + im.width for im, x, _ in shown), max(y + im.height for im, _, y in shown)
+    out = []
+    for part in parts:
+        img = Image.new('RGBA', (x1 - x0, y1 - y0), (0, 0, 0, 0))
+        if part:
+            img.paste(part[0], (part[1] - x0, part[2] - y0))
+        out.append(img)
+    return out, x0, y0
+
+
+def _key(hs, text, layout, top, W, H, fps):
+    look = {key: hs[key] for key in ('hook_style',) + KEYS}
+    look['hook_size'] = round(float(look['hook_size']), 4)
+    blob = json.dumps([VERSION, look, clean(text), layout, round(float(top), 4), W, H, round(float(fps), 4)], sort_keys=True)
+    return hashlib.sha1(blob.encode('utf-8')).hexdigest()
+
+
+def _replace(tmp, path):
+    try:
+        os.replace(tmp, path)
+    except OSError:             # Windows: another export wrote this file first and its ffmpeg has it open; use that one
+        if not path.is_file():
+            raise
+
+
+def render(hs, text, layout, top, W, H, fps, data):
+    """HeadLayer(path, x, y, seconds): the cached entrance clip (.mov, qtrle with alpha) in `data`/heading_cache, drawn
+    on a cache miss, its top-left in the output and its length. FFmpeg holds its last frame and fades it out.
+    The clip's place and length are kept beside it (<sha1>.json): they depend on every frame drawn."""
+    hs = {**DEFAULTS, **hs}
+    folder = Path(data) / 'heading_cache'
+    key = _key(hs, text, layout, top, W, H, fps)
+    path, meta = folder / (key + '.mov'), folder / (key + '.json')
+    if path.is_file():
+        try:
+            x, y, count = json.loads(meta.read_text(encoding='utf-8'))
+            os.utime(path)
+            return HeadLayer(str(path), x, y, count / fps)
+        except (OSError, ValueError, TypeError):    # no or a broken note: draw it again
+            pass
+    frames_, ox, oy = draw(hs, text, layout, top, W, H, fps)
+    folder.mkdir(parents=True, exist_ok=True)
+    part = f'.{os.getpid()}.{threading.get_ident()}.part'
+    tmp, tmp_meta = path.with_name(key + part), meta.with_name(key + '.json' + part)
+    try:
+        frames._encode(frames_, fps, tmp)
+        _replace(tmp, path)
+        tmp_meta.write_text(json.dumps([ox, oy, len(frames_)]), encoding='utf-8')     # after the clip: never a note
+        _replace(tmp_meta, meta)                                                       # without its clip
+    finally:
+        for p in (tmp, tmp_meta):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+    frames.prune(folder, keep=path)
+    try:                        # a note whose clip was pruned goes too
+        for p in folder.glob('*.json'):
+            if not p.with_suffix('.mov').exists():
+                p.unlink()
+    except OSError:
+        pass
+    return HeadLayer(str(path), ox, oy, len(frames_) / fps)

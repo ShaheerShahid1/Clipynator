@@ -726,7 +726,11 @@ def render(hs, text, layout, top, W, H, fps, data):
     part = f'.{os.getpid()}.{threading.get_ident()}.part'
     tmp, tmp_meta = path.with_name(key + part), meta.with_name(key + '.json' + part)
     try:
-        frames._encode(frames_, fps, tmp)
+        try:
+            frames._encode(frames_, fps, tmp)
+        except RuntimeError as error:               # frames words it for the facecam frame
+            detail = str(error).split(': ', 1)[1] if ': ' in str(error) else ''
+            raise RuntimeError('Could not write the heading clip' + (': ' + detail if detail else '.')) from error
         _replace(tmp, path)
         tmp_meta.write_text(json.dumps([ox, oy, len(frames_)]), encoding='utf-8')     # after the clip: never a note
         _replace(tmp_meta, meta)                                                       # without its clip

@@ -63,6 +63,7 @@ def events(lines,width,height,y,scale,body):
     if not enabled(body):return []
     duration,background=settings(body)
     look=style(body)
+    if look in headings.NEW_LOOKS and headings.drawable(' '.join(lines)):return []  # styling.Plan overlays the Pillow-drawn heading
     if look in headings.NEW_LOOKS:look=headings.FALLBACK[look]
     if look!='box':return _styled(lines,width,height,y,scale,duration,look,BS,stamp,safe)
     size=round((78 if len(lines)==1 else 72 if len(lines)==2 else 66)*scale)

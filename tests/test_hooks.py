@@ -20,6 +20,7 @@ class HookStyles(unittest.TestCase):
     def test_every_style_draws_the_text_once_and_ends_with_the_duration(self):
         for look in hooks.STYLES:
             events=hooks.events(['THE PLAN','WENT WRONG'],1080,1920,300,1,{'hook_style':look,'hook_duration':6})
+            if look in hooks.headings.NEW_LOOKS:self.assertEqual(events,[],look);continue   # drawn by Pillow (styling.Plan), not ASS
             self.assertTrue(events,look)
             self.assertTrue(all('0:00:06.00' in e for e in events),look)
             self.assertEqual(sum('THE PLAN' in e for e in events),1 if look!='neon' else 2,look)       # neon draws a glow copy behind

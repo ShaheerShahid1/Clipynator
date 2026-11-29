@@ -69,13 +69,11 @@
   async function status() {
     try {
       const s = await api('/autopost/status');
-      const y = s.youtube;
-      $('up-status').innerHTML = y.connected
-        ? '● Connected to YouTube · ' + s.today + ' uploaded today (daily limit ' + s.settings.daily_cap + ')'
-        : '● YouTube is not connected yet. Open <b>Settings → Auto-publish</b> to connect it.';
+      const y = s.youtube, d = $('upload-dialog');
+      d._status = { today: s.today, cap: s.settings.daily_cap, connected: y.connected, apps: !!y.several_apps };
       $('up-status').style.color = y.connected ? 'var(--ok)' : 'var(--warn)';
       $('up-priv').value = s.settings.privacy;
-      $('upload-dialog').dataset.connected = y.connected ? '1' : '';
+      d.dataset.connected = y.connected ? '1' : '';
       channels(y.channels || []);
       ready();
     } catch (e) { $('up-status').textContent = e.message; }
@@ -85,13 +83,26 @@
   function channels(list) {
     const d = $('upload-dialog'), box = $('up-chan');
     d._channels = list;
+    statusLine();
     if (list.length < 2) { box.hidden = true; box.innerHTML = ''; d.dataset.channel = ''; return; }
     if (!list.some(c => c.id === d.dataset.channel)) d.dataset.channel = (list.find(c => c.default) || list[0]).id;
     box.hidden = false;
     box.innerHTML = '<span>Upload to</span>' + list.map(c => {
       const on = c.id === d.dataset.channel;
-      return '<button type="button" data-up="chan" data-id="' + esc(c.id) + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '>▶ ' + esc(c.name) + '</button>';
+      return '<button type="button" data-up="chan" data-id="' + esc(c.id) + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') +
+        (c.sign_in ? ' title="Sign this channel in again in Settings → Accounts"' : '') + '>▶ ' + esc(c.name) + (c.sign_in ? ' · sign in again' : '') + '</button>';
     }).join('');
+    statusLine();
+  }
+  // the daily limit counts per Google app: with channels on their own apps, show the picked channel's count
+  function statusLine() {
+    const d = $('upload-dialog'), s = d._status; if (!s) return;
+    const c = (d._channels || []).find(x => x.id === d.dataset.channel);
+    const today = s.apps && c && c.today != null ? c.today : s.today;
+    $('up-status').innerHTML = !s.connected ? '● YouTube is not connected yet. Open <b>Settings → Accounts</b> to connect it.'
+      : c && c.sign_in ? '● ' + esc(c.name) + ' now uses a different Google app. Sign it in again in <b>Settings → Accounts</b>.'
+      : '● Connected to YouTube · ' + today + ' uploaded today' + (s.apps && c ? ' on ' + (c.own_app ? esc(c.name) + '\'s own Google app' : 'the main Google app') : '') + ' (daily limit ' + s.cap + ')';
+    $('up-status').style.color = s.connected && !(c && c.sign_in) ? 'var(--ok)' : 'var(--warn)';
   }
   const channelName = () => { const d = $('upload-dialog'), c = (d._channels || []).find(x => x.id === d.dataset.channel); return c ? c.name : ''; };
 

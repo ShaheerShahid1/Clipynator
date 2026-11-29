@@ -54,7 +54,7 @@
   const LOOK_NUM = new Set(['caption_lines', 'caption_width', 'caption_outline_w', 'caption_shadow_d', 'caption_bg_a']);
   // caption_look.PRESETS names, in the mockup's order; the values come from GET /captions/presets
   const CAPTION_PRESETS = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['bold', 'Bold pop'], ['boxed', 'Boxed line'], ['clean', 'Clean'], ['softneon', 'Soft neon'], ['comic', 'Comic']];
-  const BG_ALPHA_DEFAULT = 75;      // what captions.write uses when caption_bg_a is not set
+  const BG_ALPHA_DEFAULT = 75;      // caption_look.BG_ALPHA; only used until the preview (sp.bg_alpha) has loaded
   const RECIPES = {
     gaming: { label: 'Gaming neon', caption_style: 'gta', caption_max_words: 3, hook_style: 'neon' },
     dialogue: { label: 'Clean dialogue', caption_style: 'clean', caption_max_words: 5, hook_style: 'box' },
@@ -200,7 +200,8 @@
       if (st.pieces.some(piece => word.start < piece.end && word.end > piece.start)) continue;
       st.words.push({ a: word.start, b: word.end, text: word.text });
     }
-    original = snap(); undo = []; redo = []; sel = 0; capSpec = null; capKey = '';
+    original = snap(); undo = []; redo = []; sel = 0;
+    clearTimeout(capTimer); capReq++; capSpec = null; capKey = ''; capWant = ''; capLook = '';      // a fresh preview for this clip
     try { const d = localStorage.getItem(draftKey()); if (d) { const dd = JSON.parse(d); if (dd && Array.isArray(dd.pieces) && dd.cam && confirm('Restore your unsaved changes for this clip?')) { st = dd; } else if (!dd || !Array.isArray(dd.pieces) || !dd.cam) localStorage.removeItem(draftKey()); } } catch (e) { /* ignore */ }
     // a draft saved before the newer caption options existed has none of their keys
     for (const k of LOOK_KEYS) if (st[k] === undefined) st[k] = s[k] == null ? '' : s[k];
@@ -329,7 +330,7 @@
     if (!full && !keep) { if (sp.anim === 'one_by_one') shown = [n]; else if (sp.anim === 'build_up' || sp.anim === 'pop_in') shown = shown.filter(j => j <= n); }
     const brk = sp.lines === 2 ? breakAt(cased) : null;
     const rows = brk == null ? [shown] : [shown.filter(j => j < brk), shown.filter(j => j >= brk)].filter(r => r.length);
-    const bgA = (st.caption_bg_a === '' ? BG_ALPHA_DEFAULT : Number(st.caption_bg_a)) / 100;
+    const bgA = (sp.bg_alpha == null ? BG_ALPHA_DEFAULT : Number(sp.bg_alpha)) / 100;
     const lineBox = sp.bg === 'line' ? hexA(sp.bg_color, bgA) : sp.boxed ? hexA(sp.boxed, .81) : '';
     // outline: a set width is multiplied by the font's size factor (captions.write); a bar behind the line takes the outline away
     const bord = lineBox ? 0 : st.caption_outline_w !== '' ? sp.outline_w * (sp.font_scale || 1) : sp.outline;
@@ -374,14 +375,14 @@
   function fetchCapSpec(rw) {
     clearTimeout(capTimer);
     capTimer = setTimeout(async () => {
-      const s = (info && info.settings) || {}, me = ++capReq;
+      const s = (info && info.settings) || {}, me = ++capReq, forClip = file;
       const body = { words: rw.map(w => ({ start: w.start, end: w.end, text: w.text })), duration: Math.max(1, ...rw.map(w => w.end)), caption_style: st.caption_style,
         caption_anim: s.caption_anim || 'highlight', caption_y: st.caption_y, layout: st.layout, top: st.top };
       for (const key of CAPTION_BRAND_KEYS) if (st[key] !== '' && st[key] != null) body[key] = st[key];
       for (const key of LOOK_KEYS) if (st[key] !== '' && st[key] != null) body[key] = st[key];
       let spec = null;
       try { spec = await req('/captions/preview', body); } catch (e) { spec = null; }
-      if (me !== capReq) return;          // a newer request is on its way
+      if (me !== capReq || forClip !== file) return;          // a newer request is on its way, or another clip was opened
       capSpec = spec && Array.isArray(spec.groups) ? spec : null; capVer++; capKey = '';
       capReplay = capReplayNext && dragSnap === null; capReplayNext = false;
       drawCaption();
@@ -528,8 +529,8 @@
     const sp = capSpec;
     return {
       caption_lines: 1, caption_case: sp ? ({ upper: 'upper', lower: 'lower', mixed: 'normal' })[sp.case] : 'upper', caption_width: sp ? Math.round(sp.safe_width / 10.8) : 91,
-      caption_outline_w: sp ? Math.round(sp.outline_w) : 5, caption_shadow: '', caption_shadow_d: 4, caption_bg: 'none', caption_bg_c: '#000000', caption_bg_a: BG_ALPHA_DEFAULT,
-      caption_hl: 'color', caption_in: '', caption_reveal: sp ? sp.reveal : 'line',
+      caption_outline_w: sp ? Math.round(sp.outline_w) : 5, caption_shadow: '', caption_shadow_d: 4, caption_bg: 'none', caption_bg_c: '#000000', caption_bg_a: sp && sp.bg_alpha != null ? sp.bg_alpha : BG_ALPHA_DEFAULT,
+      caption_hl: 'color', caption_in: '', caption_reveal: sp ? (sp.highlight ? sp.reveal : '') : 'line',
     }[k];
   }
   const effSig = () => JSON.stringify([LOOK_KEYS.map(eff), capSpec && [capSpec.rest, capSpec.active, capSpec.outline_color]]);
@@ -540,6 +541,9 @@
   function applyPreset(name) {
     const p = capPresets && capPresets[name]; if (!p) return;
     commit(() => { for (const [k, v] of Object.entries(p)) { st[k] = v; touch(k); } st.captions = true; });
+    const tile = document.querySelector('#ed-pane [data-cpreset="' + name + '"]');
+    if (tile) { tile.classList.add('just'); setTimeout(() => tile.classList.remove('just'), 900); }
+    note('✓ ' + ((CAPTION_PRESETS.find(x => x[0] === name) || [, name])[1]) + ' preset applied. Change any control below to adjust it.');
   }
   // a small sample of the preset: its font, colours, outline, shadow, background and how the spoken word shows
   function presetDemo(p) {
@@ -569,7 +573,7 @@
   const APPEAR = [['', 'Style', 'The caption style\'s own motion'], ['pop', 'Pop'], ['bounce', 'Bounce'], ['fade', 'Fade'], ['slide', 'Slide line'], ['none', 'Instant']];
   const REVEAL = [['line', 'Whole line, spoken word lit'], ['spoken', 'One by one, as spoken']];
   const CASES = [['upper', 'UPPER'], ['normal', 'Normal'], ['lower', 'lower']];
-  const label = (list, v) => { const f = list.find(x => sameVal(x[0], v)); return f ? f[1] : v; };
+  const label = (list, v) => { const f = list.find(x => sameVal(x[0], v)); return f ? f[1] : esc(v); };
   function captionsPane() {
     const sp = capSpec, words = Number(st.caption_max_words) || (st.caption_style === 'oneword' ? 1 : 3), lines = Number(eff('caption_lines')) || 1;
     const shadow = eff('caption_shadow'), bg = eff('caption_bg'), font = st.caption_font || STYLE_FONT[st.caption_style] || '';
@@ -603,9 +607,9 @@
       grp('style', 'Base style', esc((STYLES[st.caption_style] || ['?'])[0]), styleGrid) +
       grp('text', 'Text', esc([font, sizeName, words + (words === 1 ? ' word' : ' words'), lines + (lines === 1 ? ' line' : ' lines'), label(CASES, eff('caption_case')), eff('caption_width') + '%'].join(' · ')), text) +
       grp('colour', 'Colour', dot(st.caption_color || (sp && sp.rest) || '#FFFFFF') + dot(st.caption_active || (sp && sp.active) || '#FFE14A') + ' Spoken word: ' + label(HL, eff('caption_hl')).toLowerCase(), colour) +
-      grp('edges', 'Edges &amp; shadow', 'Outline ' + eff('caption_outline_w') + ' · Shadow ' + (shadow === '' ? 'style' : shadow.toLowerCase() + (shadow === 'off' ? '' : ' ' + eff('caption_shadow_d'))), edges) +
-      grp('background', 'Background', bg === 'none' ? 'None' : dot(eff('caption_bg_c')) + ' ' + label(BGS, bg) + ' · ' + eff('caption_bg_a') + '%', back) +
-      grp('motion', 'Motion', label(APPEAR, eff('caption_in')) + ' · ' + (eff('caption_reveal') === 'spoken' ? 'one by one' : 'whole line'), motion) +
+      grp('edges', 'Edges &amp; shadow', esc('Outline ' + eff('caption_outline_w') + ' · Shadow ' + (shadow === '' ? 'style' : String(shadow).toLowerCase() + (shadow === 'off' ? '' : ' ' + eff('caption_shadow_d')))), edges) +
+      grp('background', 'Background', bg === 'none' ? 'None' : dot(eff('caption_bg_c')) + ' ' + label(BGS, bg) + ' · ' + esc(eff('caption_bg_a')) + '%', back) +
+      grp('motion', 'Motion', label(APPEAR, eff('caption_in')) + ' · ' + ({ spoken: 'one by one', line: 'whole line' }[eff('caption_reveal')] || 'whole line, nothing lit'), motion) +
       grp('profiles', 'Saved looks', Object.keys(captionProfiles).length + ' saved', profiles) + '</div>' +
       '<p class="ed-hint">Tip: drag the captions on the preview to move them.</p>';
     paneSig = effSig();
@@ -677,7 +681,7 @@
     if ((b = q('[data-cpreset]'))) applyPreset(b.dataset.cpreset);
     else if ((b = q('button[data-cl]'))) {
       const k = b.dataset.cl, v = b.dataset.v === '' ? '' : LOOK_NUM.has(k) ? Number(b.dataset.v) : b.dataset.v;
-      if (sameVal(st[k], v)) return;
+      if (sameVal(st[k] === '' ? eff(k) : st[k], v)) { if (st[k] === '') note('Already the style\'s look: nothing to change.'); return; }
       commit(() => setLook(k, v));
     }
     else if ((b = q('[data-style]'))) commit(() => { st.caption_style = b.dataset.style; });
@@ -685,7 +689,11 @@
     else if ((b = q('[data-size]'))) commit(() => { st.caption_size = b.dataset.size ? Number(b.dataset.size) : ''; });
     else if ((b = q('[data-words]'))) commit(() => { st.caption_max_words = Number(b.dataset.words); });
     else if ((b = q('[data-font]'))) commit(() => { st.caption_font = b.dataset.font; });
-    else if ((b = q('[data-color]'))) commit(() => { const [k, c] = b.dataset.color.split(':'); st[k] = (st[k] || '').toUpperCase() === c ? '' : c; touch(k); });
+    else if ((b = q('[data-color]'))) {
+      const [k, c] = b.dataset.color.split(':');
+      if (LOOK_KEYS.includes(k) && st[k] === '' && sameVal(eff(k), c)) { note('Already the style\'s look: nothing to change.'); return; }
+      commit(() => { st[k] = (st[k] || '').toUpperCase() === c ? '' : c; touch(k); });
+    }
     else if ((b = q('[data-aspect]'))) commit(() => { st.aspect = b.dataset.aspect; });
     else if ((b = q('[data-preset]'))) commit(() => { st.aspect = 'vertical'; st.resolution = 1080; st.fps = 30; st.preset = b.dataset.preset; });
     else if ((b = q('[data-vol]'))) commit(() => { st.voice_volume = Number(b.dataset.vol); });
@@ -720,15 +728,20 @@
     }
     if (t.matches('#ed-words [data-word]')) { const i = Number(t.dataset.word), text = t.value.trim(); if (!text) commit(() => { st.words.splice(i, 1); }); else if (text !== st.words[i].text) { const old = st.words[i].text; commit(() => { st.words[i].text = text; }); askAlways(old, text); } return; }
     // a slider or colour picker was live-previewed while it moved (onInput): its release is one undo step
-    if ((t.dataset.range || t.type === 'color') && dragSnap !== null) { dragEnd(); return; }
+    if ((t.dataset.range || t.type === 'color') && dragSnap !== null) { colourDrag = null; dragEnd(); return; }
     const key = t.dataset && t.dataset.key; if (!key) return;
     const value = t.type === 'checkbox' ? t.checked : (t.type === 'color' ? t.value.toUpperCase() : t.value); if (st[key] === value) return; commit(() => { st[key] = value; touch(key); });
   }
   // sliders and colour pickers update the preview while they move, without re-drawing the panel under the pointer
+  let colourDrag = null;
   function onInput(e) {
     const t = e.target; if (!st || !t.dataset) return;
     const k = t.dataset.range || (t.type === 'color' && t.dataset.key) || ''; if (!k) return;
-    if (dragSnap === null) dragStart();
+    if (dragSnap === null) {
+      dragStart();
+      // the colour dialog can close without a change event (cancel): finish the drag when the picker loses focus
+      if (!t.dataset.range) { colourDrag = t; t.addEventListener('blur', () => { if (colourDrag === t && dragSnap !== null) { colourDrag = null; dragEnd(); } }, { once: true }); }
+    }
     if (t.dataset.range) { setLook(k, Number(t.value)); const out = t.parentElement.querySelector('output'); if (out) out.textContent = lookOut(k, Number(t.value)); }
     else { st[k] = t.value.toUpperCase(); touch(k); t.closest('.ed-sw')?.querySelectorAll('.ed-swatch.on').forEach(s => s.classList.remove('on')); }
     drawCaption(); updateButtons();
@@ -836,10 +849,10 @@
     if (!st || !dirty()) return;
     const scope = (document.querySelector('input[name=ed-scope]:checked') || {}).value || 'one', changes = {};
     ['caption_style', 'captions', 'streamer_only', 'caption_y', 'voice_volume', 'caption_font', 'caption_size', 'caption_color', 'caption_active', 'caption_outline', 'caption_max_words', 'resolution', 'fps', 'layout', 'aspect', 'hook', 'hook_enabled', 'hook_style', 'fade_inout', 'top', 'cam', 'game', 'cam_brightness', 'cam_contrast', 'cam_saturation', 'cam_clarity', 'censor_mode', 'censor_words', 'clip_progress', 'loop_end'].forEach(k => { changes[k] = st[k]; });
-    // the newer caption look keys: only the ones you changed here, plus (for this clip alone) the ones it already has, so an
-    // old clip re-edited for something else keeps its look and gets no new keys; a cleared key ('') is sent only to clear one it has
+    // the newer caption look keys: the ones you changed here plus the ones this clip already has (for every scope, like the keys
+    // above), so an old clip re-edited for something else keeps its look and gets no new keys; '' is sent only to clear a key it has
     const had = (info && info.settings) || {}, send = new Set(st.touched || []);
-    if (scope === 'one') LOOK_KEYS.forEach(k => { if (Object.hasOwn(had, k)) send.add(k); });
+    LOOK_KEYS.forEach(k => { if (Object.hasOwn(had, k)) send.add(k); });
     for (const k of LOOK_KEYS) if (send.has(k) && (st[k] !== '' || Object.hasOwn(had, k))) changes[k] = st[k];
     const body = { file, scope, changes }, o = JSON.parse(original);
     const cut = JSON.stringify(o.pieces) !== JSON.stringify(st.pieces);

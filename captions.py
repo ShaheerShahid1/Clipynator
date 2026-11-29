@@ -329,7 +329,7 @@ def preview(words,style,anim='highlight',appearance=None,position=1450):
             'pill':pill[0] if pill else None,'pill_text':_hex(_last(flags.get('active_tags',''),'1c',''))[0] if pill else None,
             'y':position,'groups':[[index[id(w)] for w in g] for g in groups if g],'scale':scales,'safe_width':safe_width,
             'outline_w':nk.get('caption_outline_w',float(_last(extra,'bord',5))),'shadow_mode':soft_default,'shadow_d':nk.get('caption_shadow_d',4),
-            'bg':nk.get('caption_bg','none'),'bg_color':nk.get('caption_bg_c','#000000'),'bg_alpha':nk.get('caption_bg_a',80),
+            'bg':nk.get('caption_bg','none'),'bg_color':nk.get('caption_bg_c','#000000'),'bg_alpha':nk.get('caption_bg_a',caption_look.BG_ALPHA),
             'hl':nk.get('caption_hl','color'),'anim_in':nk.get('caption_in','style'),'reveal':nk.get('caption_reveal','spoken' if anim in ('build_up','pop_in','one_by_one') else 'line'),'lines':two,
             # for the editor's motion and box sizes: libass line height (px of 1080 wide), the font's size factor (a set outline
             # width is multiplied by it), the style's own pop % (0 = none) and the caption animation in effect
@@ -356,7 +356,7 @@ def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,re
     hl=nk.get('caption_hl','color');inn=nk.get('caption_in');keep_space=nk.get('caption_reveal')=='spoken';bg=nk.get('caption_bg','none')
     soft=nk.get('caption_shadow')=='soft';sd=round(nk.get('caption_shadow_d',4)*scale)
     if hl!='color':at=rt=''
-    bgc=ass_color(nk.get('caption_bg_c','#000000'));bga=_opacity_hex(nk.get('caption_bg_a',75))
+    bgc=ass_color(nk.get('caption_bg_c','#000000'));bga=_opacity_hex(nk.get('caption_bg_a',caption_look.BG_ALPHA))
     if bg=='line':
         ev_style='Boxed'
         extra=re.sub(r'\\(?:bord|shad)[\d.]+|\\[34][ca]&H[0-9A-Fa-f]+&','',extra)+BS+'shad0'+BS+'3c'+bgc+BS+'3a'+bga

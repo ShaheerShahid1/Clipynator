@@ -44,4 +44,14 @@ class Preview(unittest.TestCase):
         self.assertFalse(captions.preview(words('a b'),'clean')['highlight'])
         self.assertTrue(captions.preview(words('a b'),'clean','highlight',{'caption_reveal':'line'})['highlight'])
 
+    def test_background_opacity_default_matches_write(self):
+        import caption_look
+        look={'caption_bg':'line'}
+        p=captions.preview(words('one two'),'karaoke','highlight',look)
+        self.assertEqual(p['bg_alpha'],caption_look.BG_ALPHA)
+        with tempfile.TemporaryDirectory() as d:
+            a,_=captions.write(words('one two'),'karaoke',Path(d),'c',appearance=look)
+            body=(Path(d)/a).read_text(encoding='utf-8')
+        self.assertIn('\\3a'+captions._opacity_hex(p['bg_alpha']),body)
+
 if __name__=='__main__':unittest.main()

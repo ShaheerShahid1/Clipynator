@@ -1,5 +1,5 @@
 // Facecam frames in the Editor: the Frame tab and a preview that draws what the export burns in.
-// Mirrors frames.py (keys, defaults, drawing rules) and layouts.geometry (exact port, incl. the floating card),
+// Mirrors frames.py (keys, defaults, drawing rules) and layouts.geometry (exact port, incl. the framed cam),
 // so the canvas preview and the FFmpeg export agree. editor.js calls in through one-line hooks only.
 (function () {
   const KEYS = ['frame_style', 'frame_c1', 'frame_c2', 'frame_thickness', 'frame_glow', 'frame_radius',
@@ -35,9 +35,10 @@
     let layers;
     if (name === 'fill' || name === 'game') layers = [name === 'fill' ? full : game];
     else if (card && CARD.includes(name)) {
-      const m = even(width * .04);
-      const box = name === 'side' ? [m, m, even(top * width) - 2 * m, height - 2 * m] : [m, name === 'stack' ? m : height - h + m, width - 2 * m, h - 2 * m];
-      layers = [game, { source: 'cam', x: box[0], y: box[1], w: box[2], h: box[3] }];
+      const m = even(width * .04), sw = even(top * width);
+      const box = name === 'side' ? [m, m, sw - 2 * m, height - 2 * m] : [m, name === 'stack' ? m : height - h + m, width - 2 * m, h - 2 * m];
+      const section = name === 'side' ? { ...game, x: sw, w: width - sw } : { ...game, y: name === 'stack' ? h : 0, h: height - h };
+      layers = [section, { source: 'cam', x: box[0], y: box[1], w: box[2], h: box[3] }];
     } else if (name === 'stack' || name === 'bottom') {
       const cam = { source: 'cam', x: 0, y: name === 'stack' ? 0 : height - h, w: width, h };
       layers = [{ ...game, y: name === 'stack' ? h : 0, h: height - h }, cam];

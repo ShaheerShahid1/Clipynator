@@ -101,7 +101,7 @@ class FrameDrawJs(unittest.TestCase):
         self.assertEqual(editor.count('FrameDraw.event('), 2)
         self.assertEqual(editor.count('FrameDraw.changes('), 2)
         self.assertIn('FrameDraw.load(', editor)
-        self.assertIn("['frame', 'Frame']", editor)
+        self.assertIn("['frame', 'Facecam frame']", editor)
         self.assertIn('/assets/framedraw.js', (ROOT / 'index.html').read_text(encoding='utf-8'))
         app = (ROOT / 'app.py').read_text(encoding='utf-8')
         allow = next(line for line in app.splitlines() if "'editor.js','editor.css'" in line)

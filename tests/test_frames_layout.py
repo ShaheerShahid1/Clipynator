@@ -21,7 +21,9 @@ class FramesLayoutTests(unittest.TestCase):
 
     def test_card_geometry(self):
         stack = layouts.geometry('stack', card=True)
-        self.assertEqual(stack['layers'][0], {'source': 'game', 'x': 0, 'y': 0, 'w': 1080, 'h': 1920})
+        self.assertEqual(stack['layers'][0], {'source': 'game', 'x': 0, 'y': 614, 'w': 1080, 'h': 1306})   # game keeps its own section
+        self.assertEqual(layouts.geometry('bottom', card=True)['layers'][0], {'source': 'game', 'x': 0, 'y': 0, 'w': 1080, 'h': 1306})
+        self.assertEqual(layouts.geometry('side', card=True)['layers'][0], {'source': 'game', 'x': 344, 'y': 0, 'w': 736, 'h': 1920})
         self.assertEqual(stack['layers'][1], {'source': 'cam', 'x': 42, 'y': 42, 'w': 996, 'h': 530})
         bottom = layouts.geometry('bottom', card=True)
         self.assertEqual(bottom['layers'][1]['y'], 1920 - 614 + 42)

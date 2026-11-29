@@ -675,7 +675,7 @@
       if (look !== 'gradient') {
         h += '<label class="hd-field"><span>Key word</span><input type="text" class="ed-text" data-hdk="hook_key" maxlength="30" placeholder="Automatic" value="' + esc(f.hook_key) +
           '" aria-label="Key word"><small>gets the accent colour</small></label>';
-        if (f.hook_key && text && !accentIndex(pySplit(text), f.hook_key).length) h += '<p class="hd-note">That word is not in the heading.</p>';
+        if (f.hook_key && text && !accentIndex(look === 'split' ? pySplit(text).slice(Math.floor(pySplit(text).length / 2)) : pySplit(text), f.hook_key).length) h += '<p class="hd-note">That word is not in the heading.</p>';
       }
       h += '<h4>Colours</h4><div class="hd-cols">' + COLOURS[look].map(([k, n]) => '<label><input type="color" data-hdk="' + k + '" value="' + f[k].toLowerCase() + '" title="' + n + '">' + n + '</label>').join('') + '</div>' +
         range('hook_size', 'Size', '0.7', '1.4', '0.05', f.hook_size.toFixed(2));

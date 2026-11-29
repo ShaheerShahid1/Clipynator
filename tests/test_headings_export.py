@@ -128,6 +128,21 @@ class AssStepsAside(unittest.TestCase):
             captions.write(WORDS, 'karaoke', Path(d), 'g', hook=HINDI, appearance={'hook_style': 'glass'})
             text = (Path(d) / 'g.ass').read_text(encoding='utf-8')
         self.assertTrue(any(line.startswith('Dialogue:') and ',Hook,,' in line and 'दादी' in line for line in text.splitlines()))
+        # the only undrawable character sits past the 3rd wrapped line: ASS must still draw the heading, and Pillow must refuse
+        late = 'UNBELIEVABLE CLUTCHING MOMENTS EVERYWHERE TONIGHT ПРИВЕТ'
+        self.assertFalse(headings.drawable(headings.clean(late)))
+        with tempfile.TemporaryDirectory() as d:
+            captions.write(WORDS, 'karaoke', Path(d), 'g', hook=late, appearance={'hook_style': 'glass'})
+            text = (Path(d) / 'g.ass').read_text(encoding='utf-8')
+        self.assertTrue(any(line.startswith('Dialogue:') and ',Hook,,' in line for line in text.splitlines()))
+        data = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, data, True)
+        p = styling.plan({'hook_style': 'glass'}, data)
+        p.data, p.hook_text = data, late
+        g = layouts.render_graph('stack', RECTS, .32, 1080, 1920, '')
+        with mock.patch('styling.source_info', return_value=(30.0, True)), mock.patch('headings.render') as render:
+            self.assertNotIn('hdlayer', p.graph(g, 'x.mp4', 1080, 1920, 5.0))
+        render.assert_not_called()
 
     def test_non_latin_plan_has_no_layer(self):
         data = Path(tempfile.mkdtemp())
@@ -198,6 +213,43 @@ class RealExport(unittest.TestCase):
         probe = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'json', str(out)],
                                capture_output=True, text=True)
         self.assertLessEqual(float(json.loads(probe.stdout)['format']['duration']), 3.1)
+
+    def test_combined_frame_card_heading_watermark(self):
+        wm = self.data / 'wm.png'
+        Image.new('RGBA', (64, 64), (255, 0, 0, 255)).save(wm)
+        body = {'hook_style': 'glass', 'hook_duration': 2, 'layout': 'stack', 'top': .32, 'frame_style': 'neon',
+                'bg_mode': 'color', 'padding': 6, 'radius': 20}
+        graph_in = layouts.render_graph('stack', RECTS, .32, 1080, 1920, '', frames.layout_frame(body, 'stack', 1080))
+
+        def build(with_heading):
+            b = dict(body) if with_heading else {k: v for k, v in body.items() if k != 'hook_style'}
+            p = styling.plan(b, self.data)
+            p.data, p.job, p.hook_text, p.watermark = self.data, 'job', 'GRANNY CHASES ME', wm
+            return p, p.graph(graph_in, str(self.src), 1080, 1920, 3.0)
+
+        p, g = build(True)
+        self.assertIn('hdlayer', g)
+        self.assertIn('[wm]', g)
+        out = self.data / 'combined.mp4'
+        r = subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', str(self.src), *p.inputs, '-filter_complex', g, '-map', '[base]',
+                            '-t', '3', '-c:v', 'libx264', '-preset', 'ultrafast', str(out)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-500:])
+        probe = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'json', str(out)],
+                               capture_output=True, text=True)
+        self.assertAlmostEqual(float(json.loads(probe.stdout)['format']['duration']), 3.0, delta=0.05)
+        # the heading area differs from a render without the heading at 1.0 s
+        x, y, w, h = headings.place(p.heading, 'GRANNY CHASES ME', 'stack', .32, 1080, 1920)
+        p0, g0 = build(False)
+        self.assertNotIn('hdlayer', g0)
+
+        def frame(graph, inputs, name):
+            png = self.data / name
+            subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', str(self.src), *inputs, '-filter_complex', graph, '-map', '[base]',
+                            '-ss', '1.0', '-frames:v', '1', str(png)], check=True)
+            return np.asarray(Image.open(png).convert('RGB')).astype(int)
+
+        on, off = frame(g, p.inputs, 'c_on.png'), frame(g0, p0.inputs, 'c_off.png')
+        self.assertGreater(np.abs(on[y:y + h, x:x + w] - off[y:y + h, x:x + w]).max(), 40)
 
 
 if __name__ == '__main__':

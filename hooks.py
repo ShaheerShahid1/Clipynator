@@ -7,7 +7,8 @@ KEYS=('hook_duration','hook_background','hook_enabled','fade_inout','hook_style'
 STYLES=headings.OLD_LOOKS+headings.NEW_LOOKS
 DEFAULT_STYLE='impact'
 def style(body):
-    """Look of the opening heading: impact (bold pop, default), neon (glow), banner (colour bar) or box (classic black box)."""
+    """Look of the opening heading: impact (bold pop, default), neon (glow), banner (colour bar) or box (classic black box), or one of the
+    new Pillow-drawn looks (impact2, highlight, outline, gradient, split, glass, bubble, news)."""
     value=body.get('hook_style')
     if value in (None,''):return DEFAULT_STYLE
     if value not in STYLES:raise ValueError('Choose a heading look from the list.')
@@ -57,13 +58,14 @@ def settings(body):
     if not isinstance(background,bool):raise ValueError('Hook background must be on or off.')
     return duration,background
 
-def events(lines,width,height,y,scale,body):
-    """ASS background + text, separate layers; no alteration of the source footage."""
+def events(lines,width,height,y,scale,body,drawable=None):
+    """ASS background + text, separate layers; no alteration of the source footage. `drawable` (new looks): whether Pillow can draw the
+    whole cleaned heading, as styling.Plan decides; None tests the wrapped lines."""
     from captions import BS,stamp,safe
     if not enabled(body):return []
     duration,background=settings(body)
     look=style(body)
-    if look in headings.NEW_LOOKS and headings.drawable(' '.join(lines)):return []  # styling.Plan overlays the Pillow-drawn heading
+    if look in headings.NEW_LOOKS and (headings.drawable(' '.join(lines)) if drawable is None else drawable):return []  # styling.Plan overlays the Pillow-drawn heading
     if look in headings.NEW_LOOKS:look=headings.FALLBACK[look]
     if look!='box':return _styled(lines,width,height,y,scale,duration,look,BS,stamp,safe)
     size=round((78 if len(lines)==1 else 72 if len(lines)==2 else 66)*scale)

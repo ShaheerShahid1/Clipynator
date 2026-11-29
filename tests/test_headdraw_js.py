@@ -221,7 +221,7 @@ class HeadDrawJs(unittest.TestCase):
         self.assertNotIn('data-hook="', editor)
         self.assertNotIn('const HOOKS', editor)
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('<script src="/assets/framedraw.js?v=20261129-fr6" defer></script><script src="/assets/headdraw.js?v=20261129-hd2" defer></script>', index)
+        self.assertIn('<script src="/assets/framedraw.js?v=20261129-fr6" defer></script><script src="/assets/headdraw.js?v=20261129-hd3" defer></script>', index)
         self.assertIn('/assets/editor.js?v=20261129-hd1', index)
         app = (ROOT / 'app.py').read_text(encoding='utf-8')
         allow = next(line for line in app.splitlines() if "'editor.js','editor.css'" in line)
@@ -297,6 +297,18 @@ class HeadDrawJs(unittest.TestCase):
         self.assertNotIn('data-hdrbcol', impact)
         self.assertEqual(none, '')
 
+    def test_split_key_hint_checks_only_the_label(self):
+        code = ('const run=(k,look)=>{try{return D.pane({hook:"ONE TWO THREE FOUR",hook_style:look,hook_key:k,hook_in:"pop",hook_pos:"under_cam"},{}).includes("not in the heading");}'
+                'catch(e){return String(e);}};console.log(JSON.stringify([run("one","split"),run("four","split"),run("one","glass"),run("zzz","split")]));')
+        self.assertEqual(node(code), [True, False, False, True])
+
+    def test_composer_and_backing_wiring(self):
+        composer = (ROOT / 'composer.js').read_text(encoding='utf-8')
+        self.assertIn('HeadDraw.lookName(', composer)
+        extras = (ROOT / 'extras.js').read_text(encoding='utf-8')
+        self.assertIn('backing.hidden=isNew', extras)
+        self.assertIn("sel.addEventListener('change',syncBacking)", extras)
+
     def test_rb_event(self):
         got = node(self.FIELDS + 'HF.load({});const tgt=v=>({dataset:{hdrb:v},closest(s){return s.includes("data-hdrb")?this:null;}});'
                    'const a=HF.rbEvent(tgt("in:drop")),inn=els["hd-in"].value;const b=HF.rbEvent(tgt("look:glass")),look=els["hook-style"].value;'
@@ -351,8 +363,9 @@ class HeadDrawJs(unittest.TestCase):
         self.assertIn('HeadDraw.lookName(', (ROOT / 'creator-style.js').read_text(encoding='utf-8'))
         self.assertEqual(node('console.log(JSON.stringify(D.lookName("impact2")))'), 'Impact (better)')
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
-        for name in ('extras.js', 'right-bar.js', 'app.js', 'creator-style.js', 'capdraw.js'):
+        for name in ('right-bar.js', 'app.js', 'creator-style.js', 'capdraw.js', 'composer.js'):
             self.assertIn('/assets/' + name + '?v=20261129-hd1"', index)
+        self.assertIn('/assets/extras.js?v=20261129-hd2"', index)
         for name in ('headdraw.js', 'extras.js', 'right-bar.js', 'app.js', 'creator-style.js', 'capdraw.js'):
             out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)
             self.assertEqual(out.returncode, 0, out.stderr)

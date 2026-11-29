@@ -123,6 +123,7 @@
 
     // one line that says what Make clips will do
     function pick(sel) { const el = document.querySelector(sel); return el ? el.textContent.trim() : ''; }
+    function styleName() { const el = $('hook-style'); return el && el.value && window.HeadDraw && HeadDraw.lookName ? HeadDraw.lookName(el.value) : ''; }
     function summarize() {
       const num = id => ($(id) && $(id).value) || '';
       const select = id => ($(id) && $(id).selectedOptions && $(id).selectedOptions[0] ? $(id).selectedOptions[0].textContent.split('(')[0].trim() : '');
@@ -132,7 +133,7 @@
         select('srcq'),
         pick('[data-layout].active b') || 'auto layout',
         $('captions') && !$('captions').checked ? 'no captions' : (pick('.caption-choice.active b') || 'GTA Neon') + ' captions',
-        select('hook-style') ? select('hook-style') + ' heading' : '',
+        select('hook-style') ? (styleName() || select('hook-style')) + ' heading' : '',
       ].filter(Boolean);
       $('composer-summary').innerHTML = '<span>' + parts.map(p => '<b>' + esc(p) + '</b>').join(' · ') + '</span> <button type="button" class="linklike" id="composer-change">Change</button>';
       $('composer-change').onclick = () => { setAdvanced(true); open('options'); };

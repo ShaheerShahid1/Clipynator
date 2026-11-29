@@ -368,6 +368,10 @@ class ChannelRoutes(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         channels(self.d, 'UCa', 'UCb', 'UCc')
         app = FastAPI()
+        import social_accounts
+        keep = mock.patch.object(social_accounts, 'DATA', social_accounts.DATA)      # attach() may set it: restore after
+        keep.start()
+        self.addCleanup(keep.stop)
         with mock.patch.object(autopost.threading, 'Timer'):
             autopost.attach(app, self.d)
         self.pc = TestClient(app, client=('127.0.0.1', 50000))

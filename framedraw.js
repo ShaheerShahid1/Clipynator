@@ -87,7 +87,7 @@
 
   // ---------- the Frame tab
   function css() {
-    if (typeof document.getElementById !== 'function' || document.getElementById('fr-css')) return;
+    if (typeof document.getElementById !== 'function' || typeof document.createElement !== 'function' || document.getElementById('fr-css')) return;
     const s = document.createElement('style'); s.id = 'fr-css';
     s.textContent = '.fr-pane{display:flex;flex-direction:column;gap:8px}.fr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:8px}' +
       '.fr-look{border:1px solid #26292f;background:#0b0c0e;border-radius:12px;padding:10px 4px 6px;cursor:pointer;color:inherit;display:flex;flex-direction:column;gap:6px;align-items:center;font-size:12px;font-weight:600}' +
@@ -95,6 +95,7 @@
       '.fr-mini{display:block;width:38px;height:24px;border-radius:5px;background:#2a2e37;margin:4px;box-sizing:border-box}' +
       '.fr-pair{width:26px;height:26px;border-radius:50%;border:2px solid #26292f;cursor:pointer;padding:0}.fr-pair.on{border-color:#fff;box-shadow:0 0 0 2px #ff6a3d}' +
       'html body .fr-pane .fr-pair{background:var(--pair)!important;border-color:#26292f!important}html body .fr-pane .fr-pair.on{border-color:#fff!important}' +
+      'html body .fr-pane input[type=color],html body input[data-frcol]{padding:2px!important;width:44px;height:30px;cursor:pointer}' +
       '.fr-range{display:grid;grid-template-columns:84px 1fr 40px;align-items:center;gap:8px;font-size:13px}.fr-range input{accent-color:#ff6a3d;width:100%}.fr-range output{color:#9a9ea8;font-size:12px}' +
       '.fr-hint{color:#9a9ea8;font-size:11px;margin:-4px 0 0 92px}.fr-note{border:1px solid #ff6a3d66;background:#ff6a3d14;border-radius:10px;padding:8px 10px;font-size:13px;margin:0}';
     document.head.appendChild(s);
@@ -381,6 +382,7 @@
   // right bar (Create clips) Layout tab: "Facecam frame" chips + colours; they set the hidden #fr-style / #fr-c1 / #fr-c2
   FrameFields.chips = function () {
     const pick = el('fr-style'); if (!pick) return '';
+    css();
     const style = pick.value || 'none', chip = (k, n) => '<button type="button" class="rb-chip' + (style === k ? ' on' : '') + '" data-frchip="' + k + '">' + n + '</button>';
     const col = id => { const e = el(id); return '<input type="color" data-frcol="' + id + '" value="' + esc((e && hex(e.value) || DEFAULTS[id === 'fr-c1' ? 'frame_c1' : 'frame_c2']).toLowerCase()) + '" title="' + (id === 'fr-c1' ? 'Main' : 'Second') + ' frame colour">'; };
     return '<h4>Facecam frame</h4><div class="rb-row">' + LOOKS.map(([k, n]) => chip(k, n)).join('') + '</div>' +

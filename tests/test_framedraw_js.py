@@ -154,6 +154,7 @@ class FrameDrawJs(unittest.TestCase):
         self.assertIn('style="--pair:linear-gradient(90deg,#39f3ff 50%,#9b5cff 50%)"', html)
         src = (ROOT / 'framedraw.js').read_text(encoding='utf-8')
         self.assertIn('html body .fr-pane .fr-pair{background:var(--pair)!important', src)      # beats `html body button{...!important}`
+        self.assertIn('html body .fr-pane input[type=color],html body input[data-frcol]{padding:2px!important', src)  # not the theme's 11px
 
     def test_right_bar_frame_chips(self):
         stub = ('const els={};["fr-style","fr-c1","fr-c2"].forEach(i=>els[i]={value:i==="fr-style"?"none":"#39f3ff"});'

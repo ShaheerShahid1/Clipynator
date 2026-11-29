@@ -179,7 +179,10 @@ def start_export(b,job=None):
  except (ValueError,TypeError,OverflowError) as e:raise HTTPException(400,str(e))
  try:censor_mode,censor_terms=clip_effects.settings(b);effect_cues=clip_effects.cues(b,end-start)
  except ValueError as e:raise HTTPException(400,str(e))
- camera_layer=next((layer for layer in geometry(layout,top,width,height)['layers'] if layer['source']=='cam'),None)
+ import frames
+ try:frame=frames.layout_frame(b,layout,width)
+ except (ValueError,TypeError,OverflowError) as e:raise HTTPException(400,str(e))
+ camera_layer=next((layer for layer in geometry(layout,top,width,height,card=bool(frame and frame['card']))['layers'] if layer['source']=='cam'),None)
  if censor_terms and censor_mode in ('bar','blur') and (not camera_layer or b.get('template','none') not in ('none','')):
   raise HTTPException(400,'Choose a facecam layout without a social-card template for that censorship effect.')
  if (b.get('captions') or censor_mode!='off') and 'words' in b:
@@ -188,7 +191,7 @@ def start_export(b,job=None):
  import camfx
  try:cam_fx=camfx.filter(b)
  except (ValueError,TypeError,OverflowError) as e:raise HTTPException(400,str(e))
- graph=render_graph(layout,rects,top,width,height,cam_fx)
+ graph=render_graph(layout,rects,top,width,height,cam_fx,frame)
  try:brands.appearance(b)
  except (ValueError,TypeError,OverflowError) as e:raise HTTPException(400,str(e))
  try:hooks.settings(b)

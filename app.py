@@ -82,7 +82,7 @@ def cover_image(id:str):
  return FileResponse(path,media_type='image/jpeg')
 @app.get('/assets/{name}')
 def assets(name:str):
- if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio-page.js','studio-page.css','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','framedraw.js','headdraw.js','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','theme.css','upload.js','library-filters.js','tasks.js','creator-style.js','people.js','feedback.js','library-stats.js','feedback.css','publish-card.js'):raise HTTPException(404)
+ if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio-page.js','studio-page.css','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','framedraw.js','headdraw.js','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','creator-content.js','theme.css','upload.js','library-filters.js','tasks.js','creator-style.js','people.js','feedback.js','library-stats.js','feedback.css','publish-card.js'):raise HTTPException(404)
  return FileResponse(ROOT/name)
 @app.post('/captions/preview')
 def caption_preview(b:dict):
@@ -1131,6 +1131,7 @@ if __name__=='__main__':      # the Discord review bot runs with the real app on
  import autopost as _autopost;_autopost.attach(app,DATA)
 import campaigns;campaigns.attach(app,DATA)
 import youtube_feed;youtube_feed.attach(app,DATA)
+import creator_content;creator_content.attach(app,DATA)
 glossary.attach(app,DATA)
 hooks.attach(app)
 import transcripts

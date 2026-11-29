@@ -82,7 +82,7 @@
         (Object.keys(c.campaign.rules.tags || {}).length ? ' · tags ' + esc(Object.values(c.campaign.rules.tags).join(' ')) : '') + '</div>' : '') +
       '<div class="pp-style"><span class="muted">Style</span><span>' + esc(style || 'Not set') + '</span></div>' +
       '<div class="pp-actions"><button type="button" class="mini-btn" data-pp="' + (isOpen ? 'close' : 'edit') + '">' + (isOpen ? 'Close' : '✎ Edit profile') + '</button>' +
-      '<button type="button" class="mini-btn" data-pp="style">🎨 Edit style</button><span class="muted" data-pp-note></span></div>' +
+      '<button type="button" class="mini-btn" data-pp="style">🎨 Edit style</button><button type="button" class="mini-btn" data-pp="videos" title="Their past streams, clips and videos: watch, copy the link or clip one">📺 Videos</button><span class="muted" data-pp-note></span></div>' +
       (isOpen ? form(c) : '') + '</article>';
   }
 
@@ -248,6 +248,8 @@
         if (again) again.textContent = '✓ Saved';
       } else if (a === 'style') {
         window.editCreatorStyle && window.editCreatorStyle(c);
+      } else if (a === 'videos') {
+        window.CreatorContent && window.CreatorContent.open(c.id);
       }
     } catch (e) { note('✗ ' + e.message); }
   }

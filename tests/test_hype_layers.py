@@ -83,11 +83,18 @@ class EmojiLayer(unittest.TestCase):
     def test_emoji_frames(self):
         fr = hype_fx.emoji_frames('😂', 216, 30)
         self.assertEqual(len(fr), 27)
-        self.assertTrue(all(im.size == (216, 216) and im.mode == 'RGBA' for im in fr))
+        self.assertEqual(hype_fx.emoji_pad(216), 27)
+        self.assertTrue(all(im.size == (270, 270) and im.mode == 'RGBA' for im in fr))   # the box plus the pad each side
         self.assertEqual(alpha(fr[0]).max(), 0)
-        x0, _, x1, _ = fr[15].getchannel('A').getbbox()
+        x0, y0, x1, y1 = fr[15].getchannel('A').getbbox()
         self.assertLess(abs((x1 - x0) - 216), 21.6)
+        self.assertLess(abs((x0 + x1) / 2 - 135), 2)                    # centred on the emoji box centre
         self.assertLess(alpha(fr[26]).max(), 80)
+        widest = max(im.getchannel('A').getbbox()[2] - im.getchannel('A').getbbox()[0] for im in fr[1:])
+        self.assertGreater(widest, 1.15 * 216 * hype_fx.EMOJI_FILL * .98)   # the 1.2 overshoot is drawn whole ...
+        for i, im in enumerate(fr):                                       # ... never cut by the layer's edge
+            a = alpha(im)
+            self.assertEqual(max(a[0].max(), a[-1].max(), a[:, 0].max(), a[:, -1].max()), 0, i)
         rgb = np.asarray(fr[15])[..., :3][alpha(fr[15]) > 200]
         self.assertGreater(rgb[:, 0].mean(), 150)       # drawn in colour (the yellow face), not a black glyph
         with mock.patch.object(frames, 'EMOJI', Path('Z:/missing/seguiemj.ttf')):
@@ -111,6 +118,11 @@ class SpeedLayer(unittest.TestCase):
             self.assertEqual(alpha(im)[disc].max(), 0, i)
         self.assertGreater((alpha(fr[5]) > 100).mean(), .02)
         self.assertLess(alpha(fr[-1]).max(), 60)
+        px = np.asarray(fr[5])[alpha(fr[5]) > 200][:, :3].astype(int)
+        red = (px[:, 0] == 255) & (px[:, 1] < 80) & (px[:, 2] < 80)
+        core = np.all(px > 220, -1)
+        self.assertGreater(red.mean(), .2)                       # red needles (#FF2B2B) ...
+        self.assertGreater(core.mean(), .05)                     # ... with a white core
         other = hype_fx.speed_frames(1080, 1920, 30, 1)
         self.assertFalse(np.array_equal(alpha(fr[5]), alpha(other[5])))
         again = hype_fx.speed_frames(1080, 1920, 30, 0)
@@ -134,6 +146,18 @@ class CardLayer(unittest.TestCase):
         self.assertGreater(accent.mean(), .0005)
         x0, y0, x1, y1 = im.getchannel('A').getbbox()
         self.assertTrue(y0 < .45 * 1920 < y1)
+
+    @unittest.skipUnless(EMOJI_FONT, 'needs the Segoe UI Emoji font')
+    def test_card_emoji_above(self):
+        text = np.asarray(hype_fx.card_image('speed made his day', '', 1080, 1920))[..., 3] > 0
+        both = np.asarray(hype_fx.card_image('speed made his day', '🥹', 1080, 1920))[..., 3] > 0
+        emoji = both & ~text
+        ys, xs = np.nonzero(emoji)
+        top_of_text = np.nonzero(text.any(1))[0][0]
+        self.assertLess(ys.max(), top_of_text)                   # wholly above the line, with a gap
+        self.assertGreater(top_of_text - ys.max(), 10)
+        self.assertLess(abs(ys.max() - ys.min() + 1 - .16 * 1080), .03 * 1080)    # about .16 W tall
+        self.assertLess(abs((xs.min() + xs.max()) / 2 - 540), 3)  # centred
 
     def test_card_odd_text(self):
         for text in ('दादी गेम', '', '   '):
@@ -176,7 +200,7 @@ class Cache(unittest.TestCase):
         self.assertEqual(Path(a).parent, self.data / 'hype_cache')
         self.assertEqual(Path(a).suffix, '.mov')
         info = probe(a)
-        self.assertEqual((info['pix_fmt'], int(info['nb_read_frames']), info['width']), ('argb', 27, 216))
+        self.assertEqual((info['pix_fmt'], int(info['nb_read_frames']), info['width']), ('argb', 27, 270))
         self.assertEqual(sorted(p.suffix for p in (self.data / 'hype_cache').iterdir()), ['.mov', '.mov'])   # no temp left
         with mock.patch.object(frames, 'EMOJI', Path('Z:/missing/seguiemj.ttf')):
             self.assertIsNone(hype_fx.render_emoji('💀', 216, 30, self.data))

@@ -27,7 +27,13 @@ CARD_DIM = .55                  # ending card: luma x .55, chroma x .5
 CARD_SAT = .5
 ACCENT = '#FFE600'
 STREAKS = 28                    # speed lines per frame
-EMOJI_FILL = .91                # the emoji's larger side at pop scale 1, times the box (the 1.2 overshoot is cut ~4 % a side)
+EMOJI_FILL = 1.0                # the emoji's larger side at pop scale 1, times the emoji box
+EMOJI_PAD = .125                # the pop layer reaches this share of the box past each side: the 1.2 overshoot is never cut
+SPEED_RED = (0xFF, 0x2B, 0x2B)  # speed lines: red needles (#FF2B2B) ...
+SPEED_CORE = .45                # ... with a white core this share of the needle's width ...
+SPEED_CORE_ALPHA = .85          # ... at this strength
+CARD_EMOJI = .16                # ending card: the emoji's larger side, times W, above the line ...
+CARD_GAP = .02                  # ... with this gap (times W) between it and the line
 _ACCENT_RGB = (0xFF, 0xE6, 0x00)
 
 
@@ -150,10 +156,18 @@ def _fade(img, alpha):
     return img.point(lut * 4)
 
 
+def emoji_pad(size):
+    """How far the emoji pop layer reaches past each side of its emoji box (px)."""
+    return math.ceil(EMOJI_PAD * size)
+
+
 def emoji_frames(emoji, size, fps):
-    """The emoji pop as size x size RGBA frames (frame i at i / fps, .9 s): the emoji drawn once and per frame scaled by
-    pop_scale about the box centre and faded by emoji_alpha. None when the emoji font is missing."""
+    """The emoji pop as RGBA frames (frame i at i / fps, .9 s) of side size + 2 * emoji_pad(size), centred on the emoji
+    box (overlay it at emoji_box x, y minus emoji_pad): the emoji (larger side `size` at rest) drawn once, then per frame
+    scaled by pop_scale about the centre and faded by emoji_alpha. The 1.2 overshoot fits. None when the emoji font is
+    missing."""
     size = int(size)
+    side = size + 2 * emoji_pad(size)
     sprite = _glyph(emoji, math.ceil(EMOJI_FILL * 1.2 * size))      # drawn at the overshoot size: only ever scaled down
     if sprite is None:
         return None
@@ -161,11 +175,11 @@ def emoji_frames(emoji, size, fps):
     for i in range(_count(hype.DUR['emoji'], fps)):
         t = i / fps
         s, a = pop_scale(t) / 1.2, emoji_alpha(t)
-        im = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+        im = Image.new('RGBA', (side, side), (0, 0, 0, 0))
         w, h = _round(sprite.width * s), _round(sprite.height * s)
         if w >= 1 and h >= 1 and a > 0:
             part = _fade(sprite.resize((w, h), Image.LANCZOS), a).convert('RGBA')
-            frames._composite(im, part, _round((size - w) / 2), _round((size - h) / 2))
+            frames._composite(im, part, _round((side - w) / 2), _round((side - h) / 2))
         out.append(im)
     return out
 
@@ -208,8 +222,8 @@ _BINS = 8192
 
 
 def speed_frames(W, H, fps, variant):
-    """.35 s of full-frame RGBA speed lines: white needles from the edges inward, sharp at the tip and widening to the
-    edge, a clear centre circle of radius .28 min(W, H); the last 30 % fades out."""
+    """.35 s of full-frame RGBA speed lines: red (SPEED_RED) needles with a white core from the edges inward, sharp at
+    the tip and widening to the edge, a clear centre circle of radius .28 min(W, H); the last 30 % fades out."""
     W, H = int(W), int(H)
     X = np.arange(W, dtype=np.float32)[None, :] + .5 - W / 2
     Y = np.arange(H, dtype=np.float32)[:, None] + .5 - H / 2
@@ -229,9 +243,13 @@ def speed_frames(W, H, fps, variant):
         tip = np.array([t for _, t, _, _ in lines], np.float32)[near]
         slope = np.array([h / max(1.0, e - t) for _, t, h, e in lines], np.float32)[near]
         tb = tip[bins]
-        cov = np.clip(slope[bins] * (R - tb) - R * dphi[bins] + .5, 0, 1) * (R > tb)
+        sb, db, inside = slope[bins] * (R - tb), R * dphi[bins], R > tb
+        cov = np.clip(sb - db + .5, 0, 1) * inside
+        core = np.minimum(np.clip(SPEED_CORE * sb - db + .5, 0, 1) * inside * SPEED_CORE_ALPHA, cov)
+        white = core / np.maximum(cov, 1e-6)                # white over red: the share of white in the straight colour
         a = np.empty((H, W, 4), np.uint8)
-        a[..., :3] = 255
+        for c in range(3):
+            a[..., c] = (SPEED_RED[c] + (255 - SPEED_RED[c]) * white + .5).astype(np.uint8)
         a[..., 3] = (cov * (255 * fade) + .5).astype(np.uint8)
         out.append(Image.fromarray(a, 'RGBA'))
     return out
@@ -251,7 +269,7 @@ def _fit(words, W):
 
 def card_image(text, emoji, W, H):
     """The ending card's full-frame RGBA layer: the line upper case in Poppins Black, white with the accent word in
-    ACCENT and a black stroke, centred at .45 H, and the emoji (.12 W) below it. None for blank or undrawable text
+    ACCENT and a black stroke, centred at .45 H, and the emoji (CARD_EMOJI W) above it. None for blank or undrawable text
     (or text that draws nothing); the emoji is left out when the emoji font is missing."""
     W, H = int(W), int(H)
     text = headings.clean(text).upper()
@@ -283,9 +301,9 @@ def card_image(text, emoji, W, H):
         headings._emoji(img, b.runs[i], (x, base), 0)
     if img.getchannel('A').getbbox() is None:
         return None
-    glyph = _glyph(emoji, _round(.12 * W)) if emoji else None
+    glyph = _glyph(emoji, _round(CARD_EMOJI * W)) if emoji else None
     if glyph is not None:
-        top = y0 + text_h + .025 * W
+        top = max(0, y0 - CARD_GAP * W - glyph.height)
         frames._composite(img, glyph.convert('RGBA'), _round(W / 2 - glyph.width / 2), _round(top))
     return img
 

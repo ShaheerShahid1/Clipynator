@@ -168,7 +168,7 @@
       '<div class="st-h2">Review and alerts</div>' +
       '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-on"' + (c.enabled ? ' checked' : '') + '><span><b>Send new clips for review</b><small>Good clips from Create clips and live clipping are posted to Discord.</small></span></label>' +
       '<div class="st-fields"><label>Minimum score<input id="ap-min" type="number" min="0" max="99" value="' + c.min_score + '"></label>' +
-      '<label>' + (y.several_apps ? 'Uploads per day, per Google app' : 'Uploads per day') + '<input id="ap-cap" type="number" min="1" max="6" value="' + c.daily_cap + '"></label>' +
+      '<label>' + (y.several_apps ? 'Uploads per day, per Google app' : 'Uploads per day') + '<input id="ap-cap" type="number" min="1" max="100" value="' + c.daily_cap + '"></label>' +
       '<label>Publish as<select id="ap-priv"><option value="public"' + (c.privacy === 'public' ? ' selected' : '') + '>Public</option><option value="unlisted"' + (c.privacy === 'unlisted' ? ' selected' : '') + '>Unlisted</option><option value="private"' + (c.privacy === 'private' ? ' selected' : '') + '>Private</option></select></label></div>' +
       '<small>' + (y.apps_today ? 'Published today: ' + y.apps_today.map(p => p.today + ' on ' + esc(p.label)).join(', ') + ' · daily limit ' + c.daily_cap + ' per Google app'
         : 'Published today: ' + s.today + ' · daily limit ' + c.daily_cap) + '</small></div>' +

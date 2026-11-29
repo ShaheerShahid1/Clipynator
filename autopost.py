@@ -46,8 +46,8 @@ def save_settings(data, body):
         cur['min_score'] = v
     if 'daily_cap' in body:
         v = int(body['daily_cap'])
-        if not 1 <= v <= 6:
-            raise ValueError('Daily limit must be 1-6 (YouTube allows about 6 uploads a day on the free API quota).')
+        if not 1 <= v <= 100:
+            raise ValueError('Daily limit must be 1-100 (YouTube allows about 100 uploads a day per Google app on the free API quota).')
         cur['daily_cap'] = v
     if 'privacy' in body:
         if body['privacy'] not in ('public', 'unlisted', 'private'):

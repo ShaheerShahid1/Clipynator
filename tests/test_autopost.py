@@ -63,7 +63,7 @@ class Queue(unittest.TestCase):
         self.assertTrue(self.offer(force=True)[0])
 
     def test_settings_are_validated(self):
-        for bad in ({'daily_cap': 0}, {'daily_cap': 20}, {'min_score': 120}, {'privacy': 'everyone'}):
+        for bad in ({'daily_cap': 0}, {'daily_cap': 101}, {'min_score': 120}, {'privacy': 'everyone'}):
             with self.assertRaises(ValueError):
                 autopost.save_settings(self.d, bad)
 

@@ -506,8 +506,9 @@ def published_today(data, app='youtube'):
     """Uploads today through one Google app ('youtube' = the main app): each app has its own API quota and daily limit."""
     start = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
     with db(data) as con:
-        return con.execute("select count(*) from reviews where status='published' and decided>=? and coalesce(app,'youtube')=?",
-                           (start, app or 'youtube')).fetchone()[0]
+        # a review closed because the same video was uploaded another way (log_id 'dup') is not another upload
+        return con.execute("select count(*) from reviews where status='published' and decided>=? and coalesce(app,'youtube')=?"
+                           " and coalesce(log_id,'')!='dup'", (start, app or 'youtube')).fetchone()[0]
 
 
 def _over_limit(data, cid, cfg, again='Publish'):
@@ -907,6 +908,10 @@ def attach(app, data):
     import social_accounts
 
     def local(request):
+        # a change asked by another website open in the browser (its Origin is not this app's): refused, like /social/*
+        origin = request.headers.get('origin')
+        if request.method not in ('GET', 'HEAD') and origin and origin != str(request.base_url).rstrip('/'):
+            raise HTTPException(403, 'Open auto-publish settings in Clipynator itself.')
         if request.scope.get('clipynator_device'):      # another device that signed in with the PIN (phone.py; secrets stay PC-only there)
             return
         if request.client is None or request.client.host not in ('127.0.0.1', '::1', 'localhost'):
@@ -915,6 +920,7 @@ def attach(app, data):
     import youtube_channels
     if social_accounts.DATA is None:        # tokens of "youtube:<channel id>" are found through this folder's channel list
         social_accounts.DATA = data
+    youtube_channels.drop_new_app()         # a "with a new Google app" sign-in never survives a restart: forget its app
 
     def youtube_state(check):
         app_saved = bool(social_accounts.app_credentials('youtube').get('client_id'))
@@ -933,6 +939,10 @@ def attach(app, data):
             c['today'] = published_today(data, youtube_channels.app_of(data, c['id']))
         out = {'app_saved': app_saved, 'connected': connected, 'channel': default, 'channels': chans['channels'], 'error': '',
                'several_apps': youtube_channels.several_apps(data)}
+        if out['several_apps']:              # Settings: today's uploads per Google app (each has its own daily limit)
+            apps = ['youtube'] + sorted({c['app'] for c in youtube_channels.read(data)['channels']
+                                         if c['app'].startswith('youtube:')})
+            out['apps_today'] = [{'label': youtube_channels.app_label(data, a), 'today': published_today(data, a)} for a in apps]
         if check and connected:
             try:
                 import social

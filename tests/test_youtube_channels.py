@@ -436,6 +436,53 @@ class OwnGoogleApp(unittest.TestCase):
             a = next(c for c in yc.listing(self.d)['channels'] if c['id'] == 'UCa')
             self.assertEqual((a['own_app'], a['sign_in']), (False, True))
 
+    def test_changing_an_own_app_asks_for_a_new_sign_in_too(self):
+        with self.vault() as v:
+            yc.check_ready(self.d, 'UCb')
+            yc.set_app(self.d, 'UCb', NEW['client_id'], NEW['client_secret'])          # B already had its own app
+            self.assertEqual(v.app('youtube:UCb'), NEW)
+            b = next(c for c in yc.listing(self.d)['channels'] if c['id'] == 'UCb')
+            self.assertEqual((b['own_app'], b['sign_in']), (True, True))
+            with self.assertRaises(ValueError):
+                yc.check_ready(self.d, 'UCb')
+            sent = []
+            self.finish(yc.begin_sign_in(self.d, 'UCb')['url'], 'UCb', 'B', sent)
+            self.assertEqual(sent[0]['client_id'], NEW['client_id'])
+            yc.check_ready(self.d, 'UCb')
+
+    def test_signing_in_to_the_wrong_account_never_touches_another_channels_sign_in(self):
+        a_tokens = {'access_token': 'a-ok', 'refresh_token': 'ra', 'expires_at': time.time() + 3600, 'app': 'youtube'}
+        b_tokens = {'access_token': 'b-ok', 'refresh_token': 'rb', 'expires_at': time.time() + 3600, 'app': 'youtube:UCb'}
+        with self.vault(youtube=a_tokens, youtube__UCb=b_tokens) as v:
+            with self.assertRaises(ValueError) as caught:                  # Sign in again on B, but picked A's account
+                self.finish(yc.begin_sign_in(self.d, 'UCb')['url'], 'UCa', 'A', [])
+            self.assertEqual(str(caught.exception), 'You signed in to A, but this sign-in was for B. Sign in again and pick the account that owns B.')
+            with self.assertRaises(ValueError) as caught:                  # + Add another channel (main app), picked B
+                self.finish(yc.begin_sign_in(self.d)['url'], 'UCb', 'B', [])
+            self.assertIn('B uses its own Google app. Press Sign in again on B', str(caught.exception))
+            with self.assertRaises(ValueError) as caught:                  # + Add with a new app, picked A (already connected)
+                self.finish(yc.begin_sign_in(self.d, None, NEW['client_id'], NEW['client_secret'])['url'], 'UCa', 'A', [])
+            self.assertIn('A is already connected', str(caught.exception))
+            self.assertNotIn('youtube:new', v.apps)                        # the typed-in app does not linger
+            self.assertNotIn('youtube:UCa', v.apps)
+            self.assertEqual((v.read('youtube'), v.read('youtube:UCb')), (a_tokens, b_tokens))
+        reg = yc.read(self.d)
+        self.assertEqual([(c['id'], c['own_app'], c['app']) for c in reg['channels']],
+                         [('UCa', False, 'youtube'), ('UCb', True, 'youtube:UCb')])
+
+    def test_an_abandoned_new_app_is_forgotten(self):
+        with self.vault() as v:
+            yc.begin_sign_in(self.d, None, NEW['client_id'], NEW['client_secret'])
+            self.assertEqual(v.app('youtube:new'), NEW)
+            yc.listing(self.d)
+            self.assertIn('youtube:new', v.apps)                           # still waiting for its sign-in
+            with mock.patch.object(yc.time, 'monotonic', return_value=yc.time.monotonic() + yc.NEW_APP_TTL + 1):
+                yc.listing(self.d)
+            self.assertNotIn('youtube:new', v.apps)
+            yc.begin_sign_in(self.d, None, NEW['client_id'], NEW['client_secret'])
+            yc.begin_sign_in(self.d)                                       # a sign-in without a new app replaces it
+            self.assertNotIn('youtube:new', v.apps)
+
     def test_removing_a_channel_deletes_its_own_app(self):
         with self.vault() as v:
             with mock.patch('social_accounts.forget'):

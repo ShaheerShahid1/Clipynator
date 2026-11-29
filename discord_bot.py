@@ -202,7 +202,10 @@ async def _log_upload(rid):
     r = autopost.row(_data, rid)
     if not r or not r['youtube_id'] or r.get('log_id') or not _log_id:
         return
-    if any(x['youtube_id'] == r['youtube_id'] and x.get('log_id') for x in autopost.queue(_data, 1000) if x['id'] != rid):
+    # another review of the same video already has its line. Not a review closed as a duplicate ('dup'): that one has no
+    # line, and counting it made the real upload skip its line and count as a duplicate itself
+    if any(x['youtube_id'] == r['youtube_id'] and x.get('log_id') not in (None, '', 'dup')
+           for x in autopost.queue(_data, 1000) if x['id'] != rid):
         autopost.update(_data, rid, log_id='dup')       # a second review of the same upload: one line per video
         return
     link = f"https://youtube.com/shorts/{r['youtube_id']}"

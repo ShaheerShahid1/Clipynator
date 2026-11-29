@@ -29,11 +29,14 @@ LEGACY_KEY = 'youtube'
 GONE = 'That YouTube channel is not connected any more.'
 UNKNOWN = 'unknown'          # `legacy` when the channel of the old single connection was never learned
 NEW_APP = 'youtube:new'      # the Google app typed in for a channel being added, until its sign-in says which channel it is
+SWITCHED = '-'               # `app` after the channel's Google app was set or changed: no sign-in through it yet
+NEW_APP_TTL = 600            # an unfinished "with a new Google app" sign-in: its app is forgotten after this many seconds
 SIGN_IN = '{name} now uses a different Google app. Sign in to it again in Settings > Accounts (YouTube).'
 UNSURE = "Couldn't confirm your current YouTube channel. Try again in a few minutes."
 RETRY = 600                 # a failed one-time migration is tried again after 10 minutes, not on every screen refresh
 _lock = threading.RLock()
 _failed = {}                # data folder -> when the migration last failed
+_new_app_until = 0          # time.monotonic() until which NEW_APP waits for its sign-in (0 = nothing waiting)
 
 
 def path(data):
@@ -180,8 +183,26 @@ def migrate(data, force=False):
         return reg
 
 
+def drop_new_app():
+    """Forget the app typed in for a channel being added (its sign-in finished, was abandoned or replaced)."""
+    global _new_app_until
+    import social_accounts
+    _new_app_until = 0
+    try:
+        social_accounts.forget_app(NEW_APP)
+    except ValueError:
+        pass
+
+
+def expire_new_app():
+    """An abandoned "with a new Google app" sign-in: its client secret does not stay in the credential store."""
+    if _new_app_until and time.monotonic() > _new_app_until:
+        drop_new_app()
+
+
 def listing(data):
     """What the app shows: {'default': id, 'channels': [{'id','name','default'}]} (no keys, no tokens)."""
+    expire_new_app()
     reg = migrate(data)
     return {'default': reg['default'], 'channels': [{'id': c['id'], 'name': c['name'], 'default': c['id'] == reg['default'],
                                                      'own_app': c['own_app'], 'sign_in': needs_sign_in(c)}
@@ -201,17 +222,45 @@ def resolve(data, cid=None):
     return cid, LEGACY_KEY + ':' + cid
 
 
-def connected(data, tokens, app=None):
+def _refusal(reg, ch, app, target):
+    """Why this sign-in must not be stored ('' = it may). A sign-in never replaces another channel's working sign-in."""
+    c = find(reg, ch['id'])
+    if target and ch['id'] != target:
+        want = find(reg, target)
+        want = want['name'] if want else 'another channel'
+        return f"You signed in to {ch['name']}, but this sign-in was for {want}. Sign in again and pick the account that owns {want}."
+    if c and app == NEW_APP:
+        return (f"{c['name']} is already connected. To give it its own Google app, open Use its own Google app on "
+                f"{c['name']} instead.")
+    if c and app != NEW_APP and app != expected_app(c):
+        uses = f"its own Google app" if c['own_app'] else 'the main Google app'
+        return f"You signed in to {c['name']}, but {c['name']} uses {uses}. Press Sign in again on {c['name']} instead."
+    return ''
+
+
+def connected(data, tokens, app=None, target=None):
     """After a Google sign-in: learn which channel the new tokens belong to, store them under that channel's key and register
     it (the first channel becomes the default). `app`: the Google app the sign-in used (None = the main app; NEW_APP = one
-    typed in for this channel, which then becomes the channel's own app). Returns {'id','name'}."""
-    ch = mine(token=tokens['access_token'])
+    typed in for this channel, which then becomes the channel's own app). `target`: the channel this sign-in was for
+    ("Sign in again"), None when adding one. A sign-in for the wrong channel or through the wrong app is refused and stores
+    nothing. Returns {'id','name'}."""
     app = app or LEGACY_KEY
+    try:
+        ch = mine(token=tokens['access_token'])
+    except ValueError:
+        if app == NEW_APP:
+            drop_new_app()
+        raise
     import social_accounts
     with _lock:
         reg = migrate(data, force=True)          # the old connection is registered first, so its tokens are never overwritten
         if not reg['channels'] and not reg['old_dead'] and old_tokens():
             raise ValueError(UNSURE)             # it could not be confirmed (quota, network): keep its tokens, try again later
+        why = _refusal(reg, ch, app, target)
+        if why:
+            if app == NEW_APP:
+                drop_new_app()
+            raise ValueError(why)
         replaced = reg.get('old_dead', False)               # a dead old sign-in may be replaced: its key is taken over below
         reg['old_dead'] = False
         c = find(reg, ch['id'])
@@ -229,7 +278,7 @@ def connected(data, tokens, app=None):
             if not creds.get('client_id'):
                 raise ValueError('The Google app for this channel was not saved. Enter it again and sign in.')
             social_accounts.app_credentials(own_key(ch['id']), creds)
-            social_accounts.forget_app(NEW_APP)
+            drop_new_app()
             app = own_key(ch['id'])
             c['own_app'] = True
         c['app'] = app                           # the refresh token belongs to this app: renewals must use it
@@ -248,6 +297,7 @@ def set_app(data, cid, client_id, client_secret):
             raise ValueError(GONE)
         social_accounts.app_credentials(own_key(cid), {'client_id': client_id, 'client_secret': client_secret})
         c['own_app'] = True
+        c['app'] = SWITCHED                      # even a changed own app: the tokens belong to the previous one
         write(data, reg)
     return listing(data)
 
@@ -269,15 +319,19 @@ def clear_app(data, cid):
 def begin_sign_in(data, cid=None, client_id=None, client_secret=None):
     """Google's consent screen URL: for channel `cid` (through the app it uses now), or for a new channel, through the main
     app or, with client_id/secret, through a new app of its own."""
+    global _new_app_until
     import social_accounts
     if cid:
         c = find(read(data), cid)
         if not c:
             raise ValueError(GONE)
-        return social_accounts.begin('youtube', expected_app(c) if c['own_app'] else None)
+        drop_new_app()
+        return social_accounts.begin('youtube', expected_app(c) if c['own_app'] else None, target=cid)
     if client_id:
         social_accounts.app_credentials(NEW_APP, {'client_id': client_id, 'client_secret': client_secret})
+        _new_app_until = time.monotonic() + NEW_APP_TTL
         return social_accounts.begin('youtube', NEW_APP)
+    drop_new_app()
     return social_accounts.begin('youtube')
 
 

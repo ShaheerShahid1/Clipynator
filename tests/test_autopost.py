@@ -372,7 +372,7 @@ class ChannelRoutes(unittest.TestCase):
         keep = mock.patch.object(social_accounts, 'DATA', social_accounts.DATA)      # attach() may set it: restore after
         keep.start()
         self.addCleanup(keep.stop)
-        with mock.patch.object(autopost.threading, 'Timer'):
+        with mock.patch.object(autopost.threading, 'Timer'), mock.patch('youtube_channels.drop_new_app'):
             autopost.attach(app, self.d)
         self.pc = TestClient(app, client=('127.0.0.1', 50000))
         self.other = TestClient(app, client=('192.168.1.5', 50001))
@@ -543,11 +543,11 @@ class AppRoutes(unittest.TestCase):
         keep = mock.patch.object(social_accounts, 'DATA', social_accounts.DATA)
         keep.start()
         self.addCleanup(keep.stop)
-        with mock.patch.object(autopost.threading, 'Timer'):
+        with mock.patch.object(autopost.threading, 'Timer'), mock.patch('youtube_channels.drop_new_app'):
             autopost.attach(app, self.d)
         self.pc = TestClient(app, client=('127.0.0.1', 50000))
         self.saved = {}
-        for p in (mock.patch('social_accounts.app_credentials', side_effect=self.creds), mock.patch('social_accounts.forget_app', side_effect=self.saved.pop)):
+        for p in (mock.patch('social_accounts.app_credentials', side_effect=self.creds), mock.patch('social_accounts.forget_app', side_effect=lambda k: self.saved.pop(k, None))):
             p.start()
             self.addCleanup(p.stop)
 
@@ -565,7 +565,8 @@ class AppRoutes(unittest.TestCase):
         self.assertEqual(self.saved['youtube:UCb'], {'client_id': 'b.apps.googleusercontent.com', 'client_secret': 'top-secret'})
         b = next(c for c in r.json()['channels'] if c['id'] == 'UCb')
         self.assertEqual((b['own_app'], b['sign_in']), (True, True))
-        status = self.pc.get('/autopost/status').text
+        with mock.patch('social_accounts.vault', return_value={}):      # never read the real credential store
+            status = self.pc.get('/autopost/status').text
         self.assertNotIn('top-secret', status)
         self.assertNotIn('top-secret', (Path(self.d) / 'youtube_channels.json').read_text(encoding='utf-8'))
         r = self.pc.post('/autopost/channels/app/clear', json={'id': 'UCb'})
@@ -588,10 +589,77 @@ class AppRoutes(unittest.TestCase):
             begin.assert_called_with('youtube', 'youtube:new')
             self.assertEqual(self.saved['youtube:new']['client_id'], 'n.apps.googleusercontent.com')
             self.pc.post('/autopost/channels/signin', json={'id': 'UCa'})
-            begin.assert_called_with('youtube', None)
+            begin.assert_called_with('youtube', None, target='UCa')
         import phone
         for p in ('/autopost/channels/app', '/autopost/channels/app/clear', '/autopost/channels/signin'):
             self.assertTrue(phone.pc_only(p), p)
+
+
+
+class FixRoundApps(unittest.TestCase):
+    def setUp(self):
+        import json
+        self.d = tempfile.mkdtemp()
+        self.clip = 'a' * 32
+        (Path(self.d) / (self.clip + '.mp4')).write_bytes(b'0' * 100)
+        (Path(self.d) / (self.clip + '.json')).write_text('{"settings": {"title": "T"}}', encoding='utf-8')
+        (Path(self.d) / 'youtube_channels.json').write_text(json.dumps({'default': 'UCa', 'legacy': 'UCa', 'channels': [
+            {'id': 'UCa', 'name': 'A', 'key': 'youtube'},
+            {'id': 'UCb', 'name': 'B', 'key': 'youtube:UCb', 'own_app': True, 'app': 'youtube:UCb'}]}), encoding='utf-8')
+        p = mock.patch('discord_bot.announce_upload')
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_review_closed_as_duplicate_does_not_count_again(self):
+        autopost.save_settings(self.d, {'daily_cap': 2})
+        with mock.patch.object(autopost.threading, 'Thread'):
+            waiting = autopost.offer(self.d, {'file': self.clip, 'title': 'T', 'viral': 80}, {}, force=True)
+        autopost.update(self.d, waiting, status='pending')
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v1'):
+            autopost.upload_now(self.d, self.clip, 'T', '', [], 'public', channel='UCa')
+        self.assertEqual(autopost.row(self.d, waiting)['log_id'], 'dup')
+        self.assertEqual(autopost.published_today(self.d), 1)                 # one video, not two
+
+    def test_the_real_upload_still_gets_its_uploaded_line_after_closing_a_duplicate(self):
+        import asyncio, discord_bot
+        from types import SimpleNamespace
+        with mock.patch.object(autopost.threading, 'Thread'):
+            waiting = autopost.offer(self.d, {'file': self.clip, 'title': 'T', 'viral': 80}, {}, force=True)
+        autopost.update(self.d, waiting, status='pending')
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v1'):
+            autopost.upload_now(self.d, self.clip, 'T', '', [], 'public', channel='UCa')
+        real = next(r['id'] for r in autopost.queue(self.d) if r['id'] != waiting)
+        sent = []
+        async def send(embed=None):
+            sent.append(embed)
+            return SimpleNamespace(id=555)
+        fake = SimpleNamespace(get_channel=lambda cid: SimpleNamespace(send=send))
+        with mock.patch.object(discord_bot, '_data', self.d), mock.patch.object(discord_bot, '_client', fake), \
+                mock.patch.object(discord_bot, '_log_id', 1):
+            asyncio.run(discord_bot._log_upload(real))
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(autopost.row(self.d, real)['log_id'], '555')
+
+    def test_settings_show_todays_uploads_per_app(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import social_accounts
+        keep = mock.patch.object(social_accounts, 'DATA', social_accounts.DATA)
+        keep.start()
+        self.addCleanup(keep.stop)
+        app = FastAPI()
+        with mock.patch.object(autopost.threading, 'Timer'), mock.patch('youtube_channels.drop_new_app'):
+            autopost.attach(app, self.d)
+        pc = TestClient(app, client=('127.0.0.1', 50000))
+        with mock.patch.object(autopost, 'upload_youtube', return_value='vb'):
+            autopost.upload_now(self.d, self.clip, 'T', '', [], 'public', channel='UCb')
+        with mock.patch('social_accounts.app_credentials', return_value={}), mock.patch('social_accounts.vault', return_value={}):
+            y = pc.get('/autopost/status').json()['youtube']
+        self.assertEqual(y['apps_today'], [{'label': 'the main Google app', 'today': 0}, {'label': "B's own Google app", 'today': 1}])
+        # a change asked by another website open in the browser is refused; the app's own page is not
+        self.assertEqual(pc.post('/autopost/channels/default', json={'id': 'UCb'}, headers={'Origin': 'https://evil.example'}).status_code, 403)
+        self.assertEqual(pc.post('/autopost/channels/default', json={'id': 'UCb'}, headers={'Origin': 'http://testserver'}).status_code, 200)
+        self.assertEqual(pc.get('/autopost/channels', headers={'Origin': 'https://evil.example'}).status_code, 200)
 
 
 if __name__ == '__main__':

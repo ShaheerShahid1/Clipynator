@@ -98,8 +98,9 @@ def _key(platform):
     return base,youtube_channels.vault_key(DATA,platform)
 
 
-def begin(platform,app=None):
-    """Start the platform's consent screen. `app`: sign in with a YouTube channel's own Google app (see config)."""
+def begin(platform,app=None,target=None):
+    """Start the platform's consent screen. `app`: sign in with a YouTube channel's own Google app (see config). `target`: the
+    YouTube channel this sign-in is for (Sign in again); finish refuses a sign-in to another channel."""
     client,_,redirect=config(platform,app)
     if os.getenv("NEONCLIPPING_"+platform.upper()+"_TOKEN"):
         raise ValueError("An environment token supplies this account. Remove it before connecting a different account.")
@@ -109,7 +110,7 @@ def begin(platform,app=None):
     with lock:
         for old,entry in list(pending.items()):
             if entry[0]<time.monotonic():pending.pop(old,None)
-        pending[state]=(time.monotonic()+600,platform,verifier,redirect,app)
+        pending[state]=(time.monotonic()+600,platform,verifier,redirect,app,target)
     args={"client_key" if platform=="tiktok" else "client_id":client,"redirect_uri":redirect,"scope":PROVIDERS[platform][2],
           "response_type":"code","state":state}
     if platform!="instagram":
@@ -142,7 +143,7 @@ def finish(raw):
     fields=parse_qs(uri.query)
     with lock:entry=pending.pop((fields.get("state") or [""])[0],None)
     if not entry or entry[0]<time.monotonic():raise ValueError("Authorization expired. Start Connect again.")
-    _,platform,verifier,redirect,app=entry
+    _,platform,verifier,redirect,app,target=entry
     registered=urlparse(redirect)
     if (uri.scheme,uri.netloc,uri.path)!=(registered.scheme,registered.netloc,registered.path):
         raise ValueError("The callback URL differs from the registered redirect.")
@@ -159,7 +160,7 @@ def finish(raw):
                         "access_token":result["access_token"]},"GET")
     if platform=="youtube" and DATA is not None:          # one of several channels: stored under that channel's own key
         import youtube_channels
-        return {"platform":platform,"channel":youtube_channels.connected(DATA,result,app)["name"]}
+        return {"platform":platform,"channel":youtube_channels.connected(DATA,result,app,target)["name"]}
     vault(platform,result)
     return {"platform":platform}
 

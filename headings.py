@@ -4,6 +4,7 @@ Sizes are mockup px on the 288 x 512 phone times k = min(W / 288, H / 512). Each
 (fill, stroke, shadow) over one static background (bars, card, strip, bubble), so an entrance can move the words."""
 import math
 from collections import namedtuple
+from functools import lru_cache
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -55,11 +56,10 @@ def drawable(text):
 
 
 def clean(text):
-    """Whitespace collapsed, at most 60 characters cut at a word boundary (a single longer word is cut at 60)."""
+    """Whitespace collapsed and cut to 60 characters at a word boundary, exactly as `captions.hook_lines`."""
     text = ' '.join(str(text or '').split())
     if len(text) > 60:
-        cut = text[:61]
-        text = cut.rsplit(' ', 1)[0] if ' ' in cut else text[:60]
+        text = text[:60].rsplit(' ', 1)[0]
     return text
 
 
@@ -111,20 +111,41 @@ def _rgb(colour):
     return tuple(int(colour.lstrip('#')[i:i + 2], 16) for i in (0, 2, 4))
 
 
+@lru_cache(maxsize=4)
+def _cmap(path):
+    """Code points the font file has glyphs for."""
+    from fontTools.ttLib import TTFont
+    with open(path, 'rb') as f, TTFont(f, lazy=True) as tt:
+        return frozenset(tt['cmap'].getBestCmap())
+
+
+def _emoji_cmap():
+    try:
+        return _cmap(str(frames.EMOJI)) if frames.EMOJI.exists() else frozenset()
+    except Exception:           # noqa: BLE001 - an unreadable emoji font: emoji are left out
+        return frozenset()
+
+
 def _runs(word, size):
-    """(font, text, is_emoji, advance) runs of one word: emoji with the emoji font (left out when it is missing or
-    cannot lay the run out), the rest with Poppins Black."""
+    """(font, text, is_emoji, advance) runs of one word: emoji with the emoji font, the rest with Poppins Black.
+    A character neither font has is left out (never a missing-glyph box). U+FE0F / U+200D are left out too: Pillow's basic
+    layout cannot use them (FE0F would draw a 1.4 em blank); a non-ASCII character followed by FE0F (©️ ‼️) is an emoji."""
+    text_cmap, emoji_cmap = _cmap(str(FONT)), _emoji_cmap()
     parts = []
-    for ch in word:
-        emo = frames._is_emoji(ch) or (ch in '‍️' and bool(parts) and parts[-1][0])
+    for n, ch in enumerate(word):
+        o = ord(ch)
+        if o in (0x200D, 0xFE0F):
+            continue
+        styled = o >= 0x80 and word[n + 1:n + 2] == chr(0xFE0F)
+        emo = (frames._is_emoji(ch) or styled or o not in text_cmap) and o in emoji_cmap
+        if not emo and o not in text_cmap:
+            continue
         if parts and parts[-1][0] == emo:
             parts[-1][1] += ch
         else:
             parts.append([emo, ch])
     runs = []
     for emo, text in parts:
-        if emo and not frames.EMOJI.exists():
-            continue
         font = frames._font(frames.EMOJI if emo else FONT, size)
         try:
             runs.append((font, text, emo, font.getlength(text)))
@@ -223,8 +244,23 @@ def _gradient_fill(img, mask, left, k, W, c1, c2):
     img.alpha_composite(layer)
 
 
-def _word(look, b, i, x, base, k, colour, W=0, c=None):
-    """Word i of block b drawn with its fill, stroke and shadow at pen x / baseline: (RGBA image, left, top)."""
+def _disk(mask, r, grow):
+    """Grey dilation (grow) or erosion of an L mask by a round disk of radius r px."""
+    a, R = np.asarray(mask), math.floor(r)
+    h, w = a.shape
+    p = np.pad(a, R)
+    out = None
+    for dy in range(-R, R + 1):
+        for dx in range(-R, R + 1):
+            if dx * dx + dy * dy <= r * r + 1e-6:
+                v = p[R + dy:R + dy + h, R + dx:R + dx + w]
+                out = v.copy() if out is None else (np.maximum if grow else np.minimum)(out, v, out=out)
+    return Image.fromarray(out)
+
+
+def _word(look, b, i, x, base, k, colour, W=0, c=None, accent=False):
+    """Word i of block b drawn with its fill, stroke and shadow at pen x / baseline: (RGBA image, left, top, core).
+    core = the frame rect that places the word (its soft edge left out), or None for the whole image."""
     runs, ls = b.runs[i], b.ls
     asc, desc = frames._font(FONT, b.size).getmetrics()
     pad = math.ceil(12 * k) + 4
@@ -242,23 +278,27 @@ def _word(look, b, i, x, base, k, colour, W=0, c=None):
     elif look == 'kicker':                      # split line 1: black stroke 2.5
         _paint(img, glyph(grow=2.5 * k), BLACK)
         _paint(img, glyph(), colour)
-    elif look == 'outline':                     # hollow ring (glyph grown minus shrunk), c2 shadow of the grown glyph
-        m, r = glyph(), max(1, round(1.25 * k))
-        grown = m.filter(ImageFilter.MaxFilter(2 * r + 1))
+    elif look == 'outline':                     # hollow ring (glyph grown minus shrunk by a disk), c2 shadow of the grown glyph
+        m, r = glyph(), max(1.0, 1.25 * k)
+        grown = _disk(m, r, True)
         _paint(img, grown, c['c2'], at=(4 * k, 4 * k))
-        ring = ImageChops.subtract(grown, m.filter(ImageFilter.MinFilter(2 * r + 1)))
-        _paint(img, ring if colour == WHITE else m, colour)
-    elif look == 'gradient':                    # soft black edge, black shadow 3 below, gradient fill
+        _paint(img, m if accent else ImageChops.subtract(grown, _disk(m, r, False)), colour)
+    elif look == 'gradient':                    # black shadow 3 below and gradient fill, over a soft black edge
         m, shadow = glyph(), glyph(0, 3 * k)
-        g = max(1, round(k))
-        edge = ImageChops.lighter(m, shadow).filter(ImageFilter.MaxFilter(2 * g + 1)).filter(ImageFilter.GaussianBlur(2 * k))
-        _paint(img, edge, BLACK)
         _paint(img, shadow, BLACK)
         _gradient_fill(img, m, left, k, W, c['c1'], c['c2'])
+        _emoji(img, runs, at, ls)
+        bbox = img.getbbox()
+        core = bbox and (left + bbox[0], top + bbox[1], left + bbox[2], top + bbox[3])
+        edge = _disk(ImageChops.lighter(m, shadow), max(1.0, k), True).filter(ImageFilter.GaussianBlur(2 * k))
+        out = Image.new('RGBA', size, (0, 0, 0, 0))
+        _paint(out, edge, BLACK)
+        out.alpha_composite(img)
+        return out, left, top, core
     else:                                       # plain fill
         _paint(img, glyph(), colour)
     _emoji(img, runs, at, ls)
-    return img, left, top
+    return img, left, top, None
 
 
 def _sdf(box, r, margin=1, grid=None):
@@ -315,12 +355,12 @@ def _split(words, hs, c, k, W, size):
     _rect(shadow, (rect[0], rect[1] + 6 * k, rect[2], rect[3] + 6 * k), 8 * k, BLACK)
     _rect(face, rect, 8 * k, c['c2'])
     for _, i, x, base in _placed(b2, rect[1] + 3 * k, lambda w: cw / 2 - w / 2):
-        img, x0, y0 = _word('plain', b2, i, x, base, k, c['c1'] if i in accents else WHITE)
+        img, x0, y0, _ = _word('plain', b2, i, x, base, k, c['c1'] if i in accents else WHITE)
         frames._composite(face, img, x0, y0)
     face, shadow = _rotate(face, 2), _rotate(shadow, 2)
     at = (round(cx - face.width / 2), round(top + lh / 2 - face.height / 2))
     lines = [[b.words[i] for i in line] for b in (b1, b2) for line in b.lines]
-    return (shadow, *at), parts + [(face, *at)], lines, s
+    return (shadow, *at, None), parts + [(face, *at, None)], lines, s
 
 
 def _layout(look, words, hs, k, W):
@@ -331,7 +371,8 @@ def _layout(look, words, hs, k, W):
         return _split(words, hs, c, k, W, size)
     cx = W / 2
     cased = [w.upper() for w in words] if look in UPPER else list(words)
-    s, (b,) = _fit(lambda s: (_block(cased, FONT_PX.get(look, 24) * size * s, 0, W - INSET[look] * k),))
+    ls = 3 * k if look == 'outline' else 0     # outline: room between letters so the rings do not touch
+    s, (b,) = _fit(lambda s: (_block(cased, FONT_PX.get(look, 24) * size * s, ls, W - INSET[look] * k),))
     accents = set() if look == 'gradient' else accent_index(cased, hs['hook_key'])
     asc, desc = frames._font(FONT, b.size).getmetrics()
     lh = 1.08 * b.size
@@ -344,7 +385,7 @@ def _layout(look, words, hs, k, W):
             lw, ct = _line_w(b, line), n * lh + (lh - asc - desc) / 2
             bar = (cx - lw / 2 - 6 * k, ct + .12 * (asc + desc), cx + lw / 2 + 6 * k, ct + .88 * (asc + desc))
             _rect(bg, bar, 0, c['c1'], origin=origin)
-        background = (bg, *origin)
+        background = (bg, *origin, None)
     elif look == 'glass':                       # translucent card, thin light border, soft shadow outside the card
         card, blur = (cx - widest / 2 - 12 * k, 0, cx + widest / 2 + 12 * k, text_h + 16 * k), 13 * k
         margin = math.ceil(10 * k + 3 * blur)
@@ -357,7 +398,8 @@ def _layout(look, words, hs, k, W):
         _paint(bg, _cover(soft * (1 - inside)), BLACK, .45, at)       # CSS box-shadow is not painted under the box
         _paint(bg, _cover(inside), (18, 18, 26), .72, at)
         _paint(bg, _cover(np.minimum(inside, np.clip(d + max(1.0, k) + .5, 0, 1))), WHITE, .28, at)
-        background, y0 = (bg, *origin), 8 * k
+        # the card, not its soft shadow, is what lands at the heading position
+        background, y0 = (bg, *origin, (math.floor(card[0]), 0, math.ceil(card[2]), math.ceil(card[3]))), 8 * k
     elif look == 'bubble':                      # white bubble with a tail at its bottom left, hard soft-black shadow
         bub = (cx - widest / 2 - 14 * k, 0, cx + widest / 2 + 14 * k, text_h + 18 * k)
         bg, origin = _canvas(W, 0, bub[3] + 16 * k + 2)
@@ -375,7 +417,7 @@ def _layout(look, words, hs, k, W):
         shape.paste(ImageChops.lighter(shape.crop(box), tail), box[:2])
         _paint(bg, shape, BLACK, .35, (0, 6 * k))
         _paint(bg, shape, WHITE)
-        background, y0 = (bg, *origin), 9 * k
+        background, y0 = (bg, *origin, None), 9 * k
     elif look == 'news':                        # "BREAKING" tag over a full-width white strip with a c2 left border
         tag_font = frames._font(FONT, 11 * k)
         ta, td = tag_font.getmetrics()
@@ -389,23 +431,30 @@ def _layout(look, words, hs, k, W):
         for ch in 'BREAKING':
             draw.text((x, 4 * k + ta), ch, font=tag_font, fill=WHITE, anchor='ls')
             x += tag_font.getlength(ch) + k
-        background, y0, left = (bg, *origin), tag_h + 7 * k, (lambda lw: 18 * k)
+        background, y0, left = (bg, *origin, None), tag_h + 7 * k, (lambda lw: 18 * k)
     plain = {'highlight': BLACK, 'news': INK, 'bubble': INK}.get(look, WHITE)
     accent = c['c2'] if look in ('highlight', 'news', 'bubble') else c['c1']
-    parts = [_word(look, b, i, x, base, k, accent if i in accents else plain, W, c) for _, i, x, base in _placed(b, y0, left)]
+    parts = [_word(look, b, i, x, base, k, accent if i in accents else plain, W, c, i in accents)
+             for _, i, x, base in _placed(b, y0, left)]
     return background, parts, [[b.words[i] for i in line] for line in b.lines], s
 
 
 def _trim(part):
-    """The part cropped to its visible pixels, or None when nothing shows."""
-    img, x, y = part
+    """(image cropped to its visible pixels, left, top, core rect), or None when nothing shows. The core rect places the
+    heading: the part's own when given (glass card, gradient word without its soft edge), else the visible pixels."""
+    img, x, y, core = part
     bbox = img.getbbox()
-    return None if bbox is None else (img.crop(bbox), x + bbox[0], y + bbox[1])
+    if bbox is None:
+        return None
+    x0, y0 = x + bbox[0], y + bbox[1]
+    img = img.crop(bbox)
+    return img, x0, y0, core or (x0, y0, x0 + img.width, y0 + img.height)
 
 
 def layers(hs, text, layout, top, W, H):
     """The heading's final frame in the W x H output: a static background and one sprite per word (split: the label
-    is one sprite), all placed. Raises ValueError for empty text."""
+    is one sprite), all placed. The visible element (not a soft shadow) is centred and lands at `top_y`; `box` is
+    everything drawn, clipped to the frame. Raises ValueError for empty text."""
     text = clean(text)
     if not text:
         raise ValueError('Heading text is empty.')
@@ -417,20 +466,20 @@ def layers(hs, text, layout, top, W, H):
     parts = [p for p in map(_trim, parts) if p]
     shown = ([background] if background else []) + parts
     if shown:
+        cores = [p[3] for p in shown]
+        ax0, ay0 = min(r[0] for r in cores), min(r[1] for r in cores)
+        ax1, ay1 = max(r[2] for r in cores), max(r[3] for r in cores)
         ux0, uy0 = min(p[1] for p in shown), min(p[2] for p in shown)
         ux1, uy1 = max(p[1] + p[0].width for p in shown), max(p[2] + p[0].height for p in shown)
     else:                                       # nothing drawable (an emoji without the emoji font)
-        ux0, uy0, ux1, uy1 = W // 2, 0, W // 2 + 1, 1
-    w, h = ux1 - ux0, uy1 - uy0
+        ax0, ay0, ax1, ay1 = ux0, uy0, ux1, uy1 = W // 2, 0, W // 2 + 1, 1
     hook_y = layouts.text_positions(layout, top, 1450, W, H)['hook_y']
-    y = top_y(hs['hook_pos'], layout, cam_layer(layout, top, W, H), W, H, h, hook_y)
-    dx, dy = (0 if look == 'news' else (W - w) // 2) - ux0, y - uy0
+    y = top_y(hs['hook_pos'], layout, cam_layer(layout, top, W, H), W, H, ay1 - ay0, hook_y)
+    dx, dy = (0 if look == 'news' else (W - (ax1 - ax0)) // 2) - ax0, y - ay0
     x0, y0, x1, y1 = max(0, ux0 + dx), max(0, uy0 + dy), min(W, ux1 + dx), min(H, uy1 + dy)
     if background:
-        img, bx, by = background
-        img = img.crop((x0 - bx - dx, y0 - by - dy, x1 - bx - dx, y1 - by - dy))
-        background = (img, x0, y0) if img.getbbox() else None
-    sprites = [Sprite(img, x + dx, y + dy, n) for n, (img, x, y) in enumerate(parts)]
+        background = (background[0], background[1] + dx, background[2] + dy)
+    sprites = [Sprite(img, x + dx, y + dy, n) for n, (img, x, y, _) in enumerate(parts)]
     return Layers(background, sprites, (x0, y0, x1 - x0, y1 - y0), lines, k, 24 * hs['hook_size'] * k * s)
 
 

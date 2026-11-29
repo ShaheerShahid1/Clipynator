@@ -14,6 +14,9 @@ import llm
 
 WINDOW, OVERLAP = 15 * 60, 60      # cloud models; a local model on a small GPU gets 5-minute windows (Ollama answered HTTP 500 on 15)
 LOCAL_WINDOW = 5 * 60
+# At most this many windows are read (~3 h of a cloud read, ~35,000 tokens). A 24 h stream read whole used Groq's whole free daily budget
+# (200,000 tokens) on 30 Nov, and every clip after it got a placeholder title with no heading.
+MAX_WINDOWS = 12
 PROMPT = ('You are a clip scout for short gaming and streaming videos (YouTube Shorts, Reels, TikTok). Below is part of a timestamped transcript. '
           'Each line starts with [seconds]. (LOUD) marks a sudden jump in loudness or a bang (shouting, laughing, gunfire, crash). '
           '(CHAT) marks where the live chat suddenly got much busier. {game}'
@@ -64,6 +67,11 @@ def proposals(model, words, duration, lo, hi, count, loud=None, chat=None, game_
     while t < duration:
         windows.append((t, min(duration, t + size)))
         t += size - OVERLAP
+    if len(windows) > MAX_WINDOWS:      # a long stream: read only its liveliest parts, so the AI's daily budget is left for the clips
+        def busy(w):
+            ls = [l for l in lines if w[0] <= l['s'] < w[1]]
+            return sum(l['loud'] + l['chat'] for l in ls) * 3 + len(ls) * .01
+        windows = sorted(sorted(windows, key=busy, reverse=True)[:MAX_WINDOWS])
     per = max(2, min(6, int(count * 1.5 / max(1, len(windows))) + 1))
     found = []
     for k, (a, b) in enumerate(windows):

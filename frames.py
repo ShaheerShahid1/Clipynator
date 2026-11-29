@@ -79,7 +79,7 @@ def layout_frame(body, layout, width):
 
 
 # ---------- drawing: shared helpers
-VERSION = 2                     # bump when the drawing changes: old cached clips are then never reused
+VERSION = 3                     # bump when the drawing changes: old cached clips are then never reused
 CACHE_CAP = 500 * 2**20
 FrameLayer = namedtuple('FrameLayer', 'path x y still')
 CYCLES = {'neon': 1.8, 'ring': 3.0, 'hud': 2.4, 'sticker': 3.0, 'live': 1.2, 'glitch': 2.2, 'gold': 2.6, 'duo': 2.0}
@@ -429,9 +429,7 @@ def _neon(g, fs):
 
     def paint(p, s):
         top, q0, q1, q2, flash = s.once('terms', terms)
-        if .04 <= p < .08:              # the quick flicker: off, a flash of full c1 glow, off
-            return (flash if .055 <= p < .065 else top).copy()
-        t = _swing(p)
+        t = _swing(p)                   # a smooth breathing glow (the mockup's quick flicker read as a stutter on video)
         buf = q2 * (t * t)
         buf += q1 * t
         buf += q0

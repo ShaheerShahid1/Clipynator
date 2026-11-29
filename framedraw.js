@@ -7,7 +7,7 @@
   const DEFAULTS = { frame_style: 'none', frame_c1: '#39F3FF', frame_c2: '#9B5CFF', frame_thickness: 4, frame_glow: 18,
     frame_radius: 16, frame_speed: 1, frame_name: false, frame_name_text: '', frame_name_pos: 'bottom', frame_live: false };
   const NUM = { frame_thickness: [1, 10, 1], frame_glow: [0, 40, 1], frame_radius: [0, 60, 1], frame_speed: [0.3, 2.5, 0.1] };
-  const LOOKS = [['none', 'None', 'no frame'], ['neon', 'Neon pulse', 'two-layer glow, quick flicker'], ['ring', 'Spinning ring', 'gradient rotates, glows'],
+  const LOOKS = [['none', 'None', 'no frame'], ['neon', 'Neon pulse', 'two-layer glow, smooth pulse'], ['ring', 'Spinning ring', 'gradient rotates, glows'],
     ['hud', 'HUD', 'brackets, scanlines, REC'], ['sticker', 'Sticker', 'double outline, hard shadow'], ['glass', 'Glass card', 'soft shine, deep shadow'],
     ['live', 'Live', 'red glow, LIVE pill'], ['glitch', 'Glitch', 'RGB split every few seconds'], ['gold', 'Gold shimmer', 'metal border, light sweep'],
     ['duo', 'Duotone', 'two colours that swap']];
@@ -269,9 +269,7 @@
     }
     clipOutside(ctx, b);
     if (s === 'neon') {
-      let g1, g2 = 0, a2 = 0;
-      if (p >= .04 && p < .08) g1 = p >= .055 && p < .065 ? gl : 0;      // the quick flicker
-      else { g1 = gl * .3 + gl * .7 * w; g2 = gl * 1.6 * w; a2 = w; }
+      const g1 = gl * .3 + gl * .7 * w, g2 = gl * 1.6 * w, a2 = w;      // a smooth breathing glow (frames._neon)
       fillGlow(ctx, grown(th), c1, [[g2, rgba(c2, a2.toFixed(3))], [g1, c1]]);
     } else if (s === 'ring') {
       let fill = c1;

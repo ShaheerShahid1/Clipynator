@@ -87,8 +87,9 @@ def db(data):
                     ' message_id text, youtube_id text, error text)')
         # added later; older databases get the columns here. log_id: the clip's one-line entry in #uploaded.
         # channel: the YouTube channel id it goes / went to (youtube_channels.py); empty = the default (waiting) or, for an
-        # upload made before channels were stored, the first channel ever connected
-        for col in ('log_id', 'channel'):
+        # upload made before channels were stored, the first channel ever connected. app: the Google app whose quota the
+        # upload used (youtube_channels.app_of; empty = the main app): the daily limit counts per app
+        for col in ('log_id', 'channel', 'app'):
             try:
                 con.execute(f'alter table reviews add column {col} text')
             except sqlite3.OperationalError:
@@ -173,7 +174,9 @@ def channel_options(data, r):
     if len(reg['channels']) < 2:
         return []
     cur = _goes_to(reg, r.get('channel'))
-    return [{'id': c['id'], 'name': c['name'], 'selected': c['id'] == cur} for c in reg['channels']]
+    import youtube_channels
+    return [{'id': c['id'], 'name': c['name'], 'selected': c['id'] == cur, 'sign_in': youtube_channels.needs_sign_in(c)}
+            for c in reg['channels']]
 
 
 def set_review_channel(data, rid, cid):
@@ -499,10 +502,23 @@ def refresh_stats(data):
     return out
 
 
-def published_today(data):
+def published_today(data, app='youtube'):
+    """Uploads today through one Google app ('youtube' = the main app): each app has its own API quota and daily limit."""
     start = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
     with db(data) as con:
-        return con.execute("select count(*) from reviews where status='published' and decided>=?", (start,)).fetchone()[0]
+        # a review closed because the same video was uploaded another way (log_id 'dup') is not another upload
+        return con.execute("select count(*) from reviews where status='published' and decided>=? and coalesce(app,'youtube')=?"
+                           " and coalesce(log_id,'')!='dup'", (start, app or 'youtube')).fetchone()[0]
+
+
+def _over_limit(data, cid, cfg, again='Publish'):
+    """Raise when today's limit of the channel's Google app is reached. Returns that app's key."""
+    import youtube_channels
+    app = youtube_channels.app_of(data, cid)
+    if published_today(data, app) >= cfg['daily_cap']:
+        which = ' for ' + youtube_channels.app_label(data, app) if youtube_channels.several_apps(data) else ''
+        raise ValueError(f"Today's limit of {cfg['daily_cap']} uploads{which} is reached. {again} again tomorrow, or raise the limit in Settings.")
+    return app
 
 
 # ---------- what the AI writes for YouTube
@@ -770,8 +786,8 @@ def publish(data, rid, privacy=None, progress=None, channel=None):
         if done:
             several = len(_channels(data)['channels']) > 1
             raise ValueError(f"This clip is already on YouTube{' (' + youtube_channels.name(data, cid) + ')' if several else ''}: {done[0]['url']}")
-        if published_today(data) >= cfg['daily_cap']:      # one limit for all channels: the API quota belongs to the Google app
-            raise ValueError(f"Today's limit of {cfg['daily_cap']} uploads is reached. Publish again tomorrow, or raise the limit in Settings.")
+        youtube_channels.check_ready(data, cid)                                   # its Google app was switched: sign in again
+        app = _over_limit(data, cid, cfg)        # the API quota (and so the daily limit) belongs to the channel's Google app
         import campaign_rules
         why = campaign_rules.check(r['description'], campaign_for(data, r['clip']), 'youtube')
         if why:
@@ -786,7 +802,7 @@ def publish(data, rid, privacy=None, progress=None, channel=None):
             prev = None              # removed while uploading: follow the default, never point at a channel that is gone
         update(data, rid, status='pending', error=str(e)[-300:], channel=prev)
         raise ValueError(str(e)[-300:]) from None
-    update(data, rid, status='published', youtube_id=vid, decided=time.time(), error=None)
+    update(data, rid, status='published', youtube_id=vid, decided=time.time(), error=None, app=None if app == 'youtube' else app)
     sync_uploaded(data, rid)
     return vid
 
@@ -804,7 +820,7 @@ def sync_uploaded(data, rid):
                   and learn.moment_id(data, x['clip']) == moment and _goes_to(reg, x.get('channel')) == went]
         for oid in others:
             update(data, oid, status='published', youtube_id=r['youtube_id'], decided=time.time(), error=None, log_id='dup',
-                   channel=r.get('channel'))
+                   channel=r.get('channel'), app=r.get('app'))
         import discord_bot
         discord_bot.announce_upload(data, rid, others)
     except Exception:      # noqa: BLE001 - Discord being offline must never fail an upload
@@ -826,9 +842,8 @@ def start_upload(data, clip_id, title, description, tags, privacy, channel=None)
     import youtube_channels
     clip_record(data, clip_id)                           # fail fast on a missing clip
     cid, _ = youtube_channels.resolve(data, channel)     # ... or a channel that is not connected any more
-    cfg = settings(data)
-    if published_today(data) >= cfg['daily_cap']:
-        raise ValueError(f"Today's limit of {cfg['daily_cap']} uploads is reached. Upload again tomorrow, or raise the limit in Settings.")
+    youtube_channels.check_ready(data, cid)
+    _over_limit(data, cid, settings(data), 'Upload')
     where = youtube_channels.name(data, cid) if len(_channels(data)['channels']) > 1 else ''
     jid = uuid.uuid4().hex[:12]
     JOBS[jid] = {'status': 'running', 'stage': 'Starting upload', 'progress': 0, 'title': str(title)[:100], 'clip': clip_id, 'channel': where}
@@ -893,6 +908,10 @@ def attach(app, data):
     import social_accounts
 
     def local(request):
+        # a change asked by another website open in the browser (its Origin is not this app's): refused, like /social/*
+        origin = request.headers.get('origin')
+        if request.method not in ('GET', 'HEAD') and origin and origin != str(request.base_url).rstrip('/'):
+            raise HTTPException(403, 'Open auto-publish settings in Clipynator itself.')
         if request.scope.get('clipynator_device'):      # another device that signed in with the PIN (phone.py; secrets stay PC-only there)
             return
         if request.client is None or request.client.host not in ('127.0.0.1', '::1', 'localhost'):
@@ -901,6 +920,7 @@ def attach(app, data):
     import youtube_channels
     if social_accounts.DATA is None:        # tokens of "youtube:<channel id>" are found through this folder's channel list
         social_accounts.DATA = data
+    youtube_channels.drop_new_app()         # a "with a new Google app" sign-in never survives a restart: forget its app
 
     def youtube_state(check):
         app_saved = bool(social_accounts.app_credentials('youtube').get('client_id'))
@@ -915,7 +935,14 @@ def attach(app, data):
             except ValueError:
                 connected = False
         default = next((c['name'] for c in chans['channels'] if c['default']), None)
-        out = {'app_saved': app_saved, 'connected': connected, 'channel': default, 'channels': chans['channels'], 'error': ''}
+        for c in chans['channels']:          # uploads today through the channel's Google app (each app has its own limit)
+            c['today'] = published_today(data, youtube_channels.app_of(data, c['id']))
+        out = {'app_saved': app_saved, 'connected': connected, 'channel': default, 'channels': chans['channels'], 'error': '',
+               'several_apps': youtube_channels.several_apps(data)}
+        if out['several_apps']:              # Settings: today's uploads per Google app (each has its own daily limit)
+            apps = ['youtube'] + sorted({c['app'] for c in youtube_channels.read(data)['channels']
+                                         if c['app'].startswith('youtube:')})
+            out['apps_today'] = [{'label': youtube_channels.app_label(data, a), 'today': published_today(data, a)} for a in apps]
         if check and connected:
             try:
                 import social
@@ -958,6 +985,52 @@ def attach(app, data):
         local(request)
         try:
             return youtube_channels.set_default(data, str(body.get('id') or ''))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    def _client(body):
+        """(client id, client secret) typed in for a Google app, checked like the main app's."""
+        cid, secret = str(body.get('client_id') or '').strip(), str(body.get('client_secret') or '').strip()
+        if not re.fullmatch(r'[\w.-]+\.apps\.googleusercontent\.com', cid):
+            raise HTTPException(400, 'The client ID ends with .apps.googleusercontent.com. Copy it from Google Cloud > Credentials.')
+        if not secret:
+            raise HTTPException(400, 'Paste the client secret too.')
+        return cid, secret
+
+    def _apps_answer(listing):
+        """Channel list for the app: whether each channel has its own Google app, never the app's ID or secret."""
+        return {'default': listing['default'], 'channels': [{k: c[k] for k in ('id', 'name', 'default', 'own_app', 'sign_in', 'expired')}
+                                                            for c in listing['channels']]}
+
+    @app.post('/autopost/channels/app')
+    def ap_channel_app(request: Request, body: dict):
+        """Give a channel its own Google app (its own API quota). It must sign in again through that app."""
+        local(request)
+        cid, secret = _client(body)
+        try:
+            return _apps_answer(youtube_channels.set_app(data, str(body.get('id') or ''), cid, secret))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post('/autopost/channels/app/clear')
+    def ap_channel_app_clear(request: Request, body: dict):
+        local(request)
+        try:
+            return _apps_answer(youtube_channels.clear_app(data, str(body.get('id') or '')))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post('/autopost/channels/signin')
+    def ap_channel_signin(request: Request, body: dict):
+        """Google's sign-in page: {id} signs that channel in again through the app it uses now; without an id a new channel
+        is added, through the main app or, with client_id/client_secret, through a new Google app of its own."""
+        local(request)
+        try:
+            if body.get('id'):
+                return youtube_channels.begin_sign_in(data, str(body['id']))
+            if body.get('new_app') or body.get('client_id') or body.get('client_secret'):
+                return youtube_channels.begin_sign_in(data, None, *_client(body))
+            return youtube_channels.begin_sign_in(data)
         except ValueError as e:
             raise HTTPException(400, str(e))
 

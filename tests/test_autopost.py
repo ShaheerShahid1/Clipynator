@@ -372,7 +372,7 @@ class ChannelRoutes(unittest.TestCase):
         keep = mock.patch.object(social_accounts, 'DATA', social_accounts.DATA)      # attach() may set it: restore after
         keep.start()
         self.addCleanup(keep.stop)
-        with mock.patch.object(autopost.threading, 'Timer'):
+        with mock.patch.object(autopost.threading, 'Timer'), mock.patch('youtube_channels.drop_new_app'):
             autopost.attach(app, self.d)
         self.pc = TestClient(app, client=('127.0.0.1', 50000))
         self.other = TestClient(app, client=('192.168.1.5', 50001))
@@ -472,6 +472,194 @@ class UploadAddress(unittest.TestCase):
                 autopost.upload_youtube(p, 'T', 'D', [], 'public')
         self.assertEqual([c.args[2] for c in call.call_args_list], ['youtube:UCb', 'youtube'])
         self.assertEqual([c.args[0] for c in token.call_args_list], ['youtube:UCb', 'youtube'])
+
+
+
+class DailyLimitPerApp(unittest.TestCase):
+    """Each Google app has its own API quota: the daily limit counts the uploads through that app."""
+    def setUp(self):
+        import json
+        self.d = tempfile.mkdtemp()
+        self.clips = [c * 32 for c in 'abcd']
+        for c in self.clips:
+            (Path(self.d) / (c + '.mp4')).write_bytes(b'0' * 100)
+            (Path(self.d) / (c + '.json')).write_text('{"settings": {"title": "T"}}', encoding='utf-8')
+        (Path(self.d) / 'youtube_channels.json').write_text(json.dumps({'default': 'UCa', 'legacy': 'UCa', 'channels': [
+            {'id': 'UCa', 'name': 'A', 'key': 'youtube'}, {'id': 'UCm', 'name': 'M', 'key': 'youtube:UCm'},
+            {'id': 'UCb', 'name': 'B', 'key': 'youtube:UCb', 'own_app': True, 'app': 'youtube:UCb'}]}), encoding='utf-8')
+        autopost.save_settings(self.d, {'daily_cap': 1})
+        p = mock.patch('discord_bot.announce_upload')
+        p.start()
+        self.addCleanup(p.stop)
+
+    def up(self, clip, channel):
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v' + clip[:3] + channel):
+            return autopost.upload_now(self.d, clip, 'T', '', [], 'public', channel=channel)
+
+    def test_each_app_has_its_own_limit(self):
+        self.up(self.clips[0], 'UCa')
+        with self.assertRaises(ValueError) as caught:                 # UCm shares the main app with UCa
+            self.up(self.clips[1], 'UCm')
+        self.assertIn("Today's limit of 1 uploads for the main Google app is reached", str(caught.exception))
+        self.up(self.clips[1], 'UCb')                                 # B's own app: its own limit
+        with self.assertRaises(ValueError) as caught:
+            self.up(self.clips[2], 'UCb')
+        self.assertIn("for B's own Google app", str(caught.exception))
+        with self.assertRaises(ValueError):
+            autopost.start_upload(self.d, self.clips[3], 'T', '', [], 'public', channel='UCb')
+        self.assertEqual((autopost.published_today(self.d), autopost.published_today(self.d, 'youtube:UCb')), (1, 1))
+
+    def test_one_app_keeps_the_old_message(self):
+        import json
+        (Path(self.d) / 'youtube_channels.json').write_text(json.dumps({'default': 'UCa', 'channels': [
+            {'id': 'UCa', 'name': 'A', 'key': 'youtube'}, {'id': 'UCm', 'name': 'M', 'key': 'youtube:UCm'}]}), encoding='utf-8')
+        self.up(self.clips[0], 'UCa')
+        with self.assertRaises(ValueError) as caught:
+            self.up(self.clips[1], 'UCm')
+        self.assertEqual(str(caught.exception), "Today's limit of 1 uploads is reached. Publish again tomorrow, or raise the limit in Settings.")
+
+    def test_a_channel_that_must_sign_in_again_is_refused_before_uploading(self):
+        import json
+        reg = json.loads((Path(self.d) / 'youtube_channels.json').read_text(encoding='utf-8'))
+        reg['channels'][1]['own_app'] = True                          # M switched to its own app, still signed in through the main
+        (Path(self.d) / 'youtube_channels.json').write_text(json.dumps(reg), encoding='utf-8')
+        with mock.patch.object(autopost, 'upload_youtube') as up:
+            with self.assertRaises(ValueError) as caught:
+                autopost.upload_now(self.d, self.clips[0], 'T', '', [], 'public', channel='UCm')
+            up.assert_not_called()
+        self.assertIn('M now uses a different Google app. Sign in to it again', str(caught.exception))
+        with self.assertRaises(ValueError):
+            autopost.start_upload(self.d, self.clips[0], 'T', '', [], 'public', channel='UCm')
+
+
+class AppRoutes(unittest.TestCase):
+    def setUp(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import social_accounts
+        self.d = tempfile.mkdtemp()
+        channels(self.d, 'UCa', 'UCb')
+        app = FastAPI()
+        keep = mock.patch.object(social_accounts, 'DATA', social_accounts.DATA)
+        keep.start()
+        self.addCleanup(keep.stop)
+        with mock.patch.object(autopost.threading, 'Timer'), mock.patch('youtube_channels.drop_new_app'):
+            autopost.attach(app, self.d)
+        self.pc = TestClient(app, client=('127.0.0.1', 50000))
+        self.saved = {}
+        for p in (mock.patch('social_accounts.app_credentials', side_effect=self.creds), mock.patch('social_accounts.forget_app', side_effect=lambda k: self.saved.pop(k, None))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def creds(self, key, value=None):
+        if value is None:
+            return dict(self.saved.get(key, {}))
+        self.saved[key] = value
+
+    def test_own_app_is_saved_in_the_credential_store_and_never_sent_back(self):
+        body = {'id': 'UCb', 'client_id': 'b.apps.googleusercontent.com', 'client_secret': 'top-secret'}
+        r = self.pc.post('/autopost/channels/app', json=body)
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn('top-secret', r.text)
+        self.assertNotIn('b.apps.googleusercontent.com', r.text)
+        self.assertEqual(self.saved['youtube:UCb'], {'client_id': 'b.apps.googleusercontent.com', 'client_secret': 'top-secret'})
+        b = next(c for c in r.json()['channels'] if c['id'] == 'UCb')
+        self.assertEqual((b['own_app'], b['sign_in']), (True, True))
+        with mock.patch('social_accounts.vault', return_value={}):      # never read the real credential store
+            status = self.pc.get('/autopost/status').text
+        self.assertNotIn('top-secret', status)
+        self.assertNotIn('top-secret', (Path(self.d) / 'youtube_channels.json').read_text(encoding='utf-8'))
+        r = self.pc.post('/autopost/channels/app/clear', json={'id': 'UCb'})
+        self.assertNotIn('youtube:UCb', self.saved)
+        self.assertFalse(next(c for c in r.json()['channels'] if c['id'] == 'UCb')['own_app'])
+
+    def test_bad_app_details_are_refused(self):
+        self.assertEqual(self.pc.post('/autopost/channels/app', json={'id': 'UCb', 'client_id': 'nope', 'client_secret': 'x'}).status_code, 400)
+        self.assertEqual(self.pc.post('/autopost/channels/app', json={'id': 'UCb', 'client_id': 'b.apps.googleusercontent.com'}).status_code, 400)
+        self.assertEqual(self.pc.post('/autopost/channels/signin', json={'client_id': 'b.apps.googleusercontent.com'}).status_code, 400)
+        with mock.patch('social_accounts.begin') as begin:      # asked for a new app with empty fields: never the main app instead
+            self.assertEqual(self.pc.post('/autopost/channels/signin', json={'new_app': True, 'client_id': '', 'client_secret': ''}).status_code, 400)
+        begin.assert_not_called()
+
+    def test_sign_in_routes(self):
+        with mock.patch('social_accounts.begin', return_value={'url': 'https://accounts.google.com/x'}) as begin:
+            self.assertEqual(self.pc.post('/autopost/channels/signin', json={}).json()['url'], 'https://accounts.google.com/x')
+            begin.assert_called_with('youtube')
+            self.pc.post('/autopost/channels/signin', json={'client_id': 'n.apps.googleusercontent.com', 'client_secret': 's'})
+            begin.assert_called_with('youtube', 'youtube:new')
+            self.assertEqual(self.saved['youtube:new']['client_id'], 'n.apps.googleusercontent.com')
+            self.pc.post('/autopost/channels/signin', json={'id': 'UCa'})
+            begin.assert_called_with('youtube', None, target='UCa')
+        import phone
+        for p in ('/autopost/channels/app', '/autopost/channels/app/clear', '/autopost/channels/signin'):
+            self.assertTrue(phone.pc_only(p), p)
+
+
+
+class FixRoundApps(unittest.TestCase):
+    def setUp(self):
+        import json
+        self.d = tempfile.mkdtemp()
+        self.clip = 'a' * 32
+        (Path(self.d) / (self.clip + '.mp4')).write_bytes(b'0' * 100)
+        (Path(self.d) / (self.clip + '.json')).write_text('{"settings": {"title": "T"}}', encoding='utf-8')
+        (Path(self.d) / 'youtube_channels.json').write_text(json.dumps({'default': 'UCa', 'legacy': 'UCa', 'channels': [
+            {'id': 'UCa', 'name': 'A', 'key': 'youtube'},
+            {'id': 'UCb', 'name': 'B', 'key': 'youtube:UCb', 'own_app': True, 'app': 'youtube:UCb'}]}), encoding='utf-8')
+        p = mock.patch('discord_bot.announce_upload')
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_review_closed_as_duplicate_does_not_count_again(self):
+        autopost.save_settings(self.d, {'daily_cap': 2})
+        with mock.patch.object(autopost.threading, 'Thread'):
+            waiting = autopost.offer(self.d, {'file': self.clip, 'title': 'T', 'viral': 80}, {}, force=True)
+        autopost.update(self.d, waiting, status='pending')
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v1'):
+            autopost.upload_now(self.d, self.clip, 'T', '', [], 'public', channel='UCa')
+        self.assertEqual(autopost.row(self.d, waiting)['log_id'], 'dup')
+        self.assertEqual(autopost.published_today(self.d), 1)                 # one video, not two
+
+    def test_the_real_upload_still_gets_its_uploaded_line_after_closing_a_duplicate(self):
+        import asyncio, discord_bot
+        from types import SimpleNamespace
+        with mock.patch.object(autopost.threading, 'Thread'):
+            waiting = autopost.offer(self.d, {'file': self.clip, 'title': 'T', 'viral': 80}, {}, force=True)
+        autopost.update(self.d, waiting, status='pending')
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v1'):
+            autopost.upload_now(self.d, self.clip, 'T', '', [], 'public', channel='UCa')
+        real = next(r['id'] for r in autopost.queue(self.d) if r['id'] != waiting)
+        sent = []
+        async def send(embed=None):
+            sent.append(embed)
+            return SimpleNamespace(id=555)
+        fake = SimpleNamespace(get_channel=lambda cid: SimpleNamespace(send=send))
+        with mock.patch.object(discord_bot, '_data', self.d), mock.patch.object(discord_bot, '_client', fake), \
+                mock.patch.object(discord_bot, '_log_id', 1):
+            asyncio.run(discord_bot._log_upload(real))
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(autopost.row(self.d, real)['log_id'], '555')
+
+    def test_settings_show_todays_uploads_per_app(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import social_accounts
+        keep = mock.patch.object(social_accounts, 'DATA', social_accounts.DATA)
+        keep.start()
+        self.addCleanup(keep.stop)
+        app = FastAPI()
+        with mock.patch.object(autopost.threading, 'Timer'), mock.patch('youtube_channels.drop_new_app'):
+            autopost.attach(app, self.d)
+        pc = TestClient(app, client=('127.0.0.1', 50000))
+        with mock.patch.object(autopost, 'upload_youtube', return_value='vb'):
+            autopost.upload_now(self.d, self.clip, 'T', '', [], 'public', channel='UCb')
+        with mock.patch('social_accounts.app_credentials', return_value={}), mock.patch('social_accounts.vault', return_value={}):
+            y = pc.get('/autopost/status').json()['youtube']
+        self.assertEqual(y['apps_today'], [{'label': 'the main Google app', 'today': 0}, {'label': "B's own Google app", 'today': 1}])
+        # a change asked by another website open in the browser is refused; the app's own page is not
+        self.assertEqual(pc.post('/autopost/channels/default', json={'id': 'UCb'}, headers={'Origin': 'https://evil.example'}).status_code, 403)
+        self.assertEqual(pc.post('/autopost/channels/default', json={'id': 'UCb'}, headers={'Origin': 'http://testserver'}).status_code, 200)
+        self.assertEqual(pc.get('/autopost/channels', headers={'Origin': 'https://evil.example'}).status_code, 200)
 
 
 if __name__ == '__main__':

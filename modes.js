@@ -119,6 +119,25 @@
     const yState = y.connected ? pill('ok', 'Connected') : y.app_saved ? pill('warn', 'Not connected') : pill('off', 'Not set up');
     const tState = tk.connected ? pill('ok', 'Connected') : tk.app_saved ? pill('warn', 'Not connected') : pill('off', 'Not set up');
     // the key fields stay folded away once a service works, and never show on another device (they are PC-only)
+    // a Google app's fields: same redirect URI for every app (with a copy button); the ID and secret go to the credential store
+    const appFields = lead => '<small>' + lead + '</small><div class="yt-uri"><small>Redirect URI to add in Google Cloud:</small><code>' + esc(y.redirect) + '</code>' +
+      '<button type="button" class="mt-link" data-ap="copyuri" data-uri="' + esc(y.redirect) + '">Copy</button></div>' +
+      '<input class="yt-app-cid" autocomplete="off" placeholder="Client ID (…apps.googleusercontent.com)"><input class="yt-app-secret" type="password" autocomplete="off" placeholder="Client secret">';
+    const ytRow = ch => {
+      const data = ' data-id="' + esc(ch.id) + '" data-name="' + esc(ch.name) + '"';
+      return '<div class="yt-chan' + (ch.default ? ' on' : '') + '"><span class="yt-chan-name">▶ ' + esc(ch.name) + '</span>' +
+        (ch.default ? '<span class="yt-def">Default</span>' : '') + (ch.own_app ? '<span class="yt-own">Own Google app</span>' : '') +
+        (ch.sign_in ? '<span class="st-pill warn">Sign in again</span>' : '') +
+        (ON_PC ? '<span class="yt-chan-act"><button type="button" class="mt-link' + (ch.sign_in ? ' yt-signin' : '') + '" data-ap="ytsignin"' + data + '>Sign in again</button>' +
+          (ch.default ? '' : '<button type="button" class="mt-link" data-ap="ytdefault"' + data + '>Make default</button>') +
+          '<button type="button" class="mt-link" data-ap="ytremove"' + data + '>Remove</button></span>' +
+          (ch.sign_in ? '<small class="st-warn yt-why">' + (ch.expired ? 'Google no longer accepts the sign-in of ' + esc(ch.name) + ' (it expired or was revoked). Uploads wait until you press Sign in again.'
+            : esc(ch.name) + ' now uses ' + (ch.own_app ? 'its own Google app' : 'the main Google app') + '. Its sign-in belonged to the other app, so uploads wait until you press Sign in again.') + '</small>' : '') +
+          '<details class="yt-app"><summary>' + (ch.own_app ? 'Change its own Google app' : 'Use its own Google app') + '</summary>' +
+          appFields('Its own Google app gives this channel its own daily upload limit (API quota). After saving, sign this channel in again.') +
+          '<div class="kd-row"><button type="button" class="primary" data-ap="ytappset"' + data + '>Save</button>' +
+          (ch.own_app ? '<button type="button" class="mt-link" data-ap="ytappclear"' + data + '>Use the main app instead</button>' : '') + '</div></details>' : '') + '</div>';
+    };
     const keys = (open, label, inner) => ON_PC ? '<details class="st-creds"' + (open ? ' open' : '') + '><summary>' + label + '</summary>' + inner + '</details>' : '';
     const err = e => e ? '<small class="st-warn">' + esc(e) + '</small>' : '';
     b.innerHTML = '<p class="muted st-lead">Good new clips are posted in your Discord with <b>Publish / Edit / Skip</b>. Nothing reaches YouTube or TikTok until you tap Publish.</p>' +
@@ -130,11 +149,12 @@
       '<div class="au-card">' + cardHead('YouTube', yState) +
       '<small>' + (chans.length > 1 ? 'You pick the channel each time you upload, in the app and in Discord. The default one is picked for you.'
         : y.connected ? 'Uploads go to <b>' + esc(y.channel || 'your channel') + '</b>.' : 'Connect your channel so Publish can upload Shorts.') + '</small>' + err(y.error) +
-      (chans.length ? '<div class="yt-chans">' + chans.map(ch => '<div class="yt-chan' + (ch.default ? ' on' : '') + '"><span class="yt-chan-name">▶ ' + esc(ch.name) + '</span>' +
-        (ch.default ? '<span class="yt-def">Default</span>' : '') + (ON_PC ? '<span class="yt-chan-act">' +
-        (ch.default ? '' : '<button type="button" class="mt-link" data-ap="ytdefault" data-id="' + esc(ch.id) + '" data-name="' + esc(ch.name) + '">Make default</button>') +
-        '<button type="button" class="mt-link" data-ap="ytremove" data-id="' + esc(ch.id) + '" data-name="' + esc(ch.name) + '">Remove</button></span>' : '') + '</div>').join('') + '</div>' : '') +
-      (ON_PC ? '<div class="kd-row">' + (y.app_saved ? '<button type="button" class="' + (y.connected ? 'mini-btn' : 'primary') + '" data-ap="connect"' + (y.connected ? ' title="Sign in with Google and pick the account or brand channel. Picking one that is already here signs it in again."' : '') + '>' + (y.connected ? '+ Add another channel' : 'Connect YouTube') + '</button>' : '') + (y.app_saved ? '<button type="button" class="mt-link" data-ap="check">Check connection</button>' : '') + '</div>' : '') +
+      (chans.length ? '<div class="yt-chans">' + chans.map(ytRow).join('') + '</div>' : '') +
+      (ON_PC ? '<div class="kd-row">' + (y.app_saved ? '<button type="button" class="' + (y.connected ? 'mini-btn' : 'primary') + '" data-ap="' + (y.connected ? 'ytaddtoggle' : 'connect') + '"' + (y.connected ? ' aria-expanded="false"' : '') + '>' + (y.connected ? '+ Add another channel' : 'Connect YouTube') + '</button>' : '') + (y.app_saved ? '<button type="button" class="mt-link" data-ap="check">Check connection</button>' : '') + '</div>' +
+        (y.connected && y.app_saved ? '<div class="yt-add" id="yt-add" hidden><small>Sign in with Google and pick the account or brand channel. Picking one that is already here signs it in again.</small>' +
+          '<div class="kd-row"><button type="button" class="mini-btn" data-ap="connect">With the main Google app</button><button type="button" class="mini-btn" data-ap="ytaddnew">With a new Google app</button></div>' +
+          '<div class="yt-app-form" id="yt-add-new" hidden>' + appFields('Its own Google app gives the new channel its own daily upload limit. Enter the app first, then sign in.') +
+          '<div class="kd-row"><button type="button" class="primary" data-ap="ytaddgo">Save and sign in</button></div></div></div>' : '') : '') +
       '<small class="yt-note" id="ap-ytnote" role="status"></small>' +
       keys(!y.app_saved, y.app_saved ? 'Change the Google client' : 'Set up',
         '<small>Redirect URI to register in Google Cloud: <code>' + esc(y.redirect) + '</code></small><input id="ap-cid" autocomplete="off" placeholder="Client ID (…apps.googleusercontent.com)"><input id="ap-secret" type="password" autocomplete="off" placeholder="Client secret">' +
@@ -148,20 +168,33 @@
       '<div class="st-h2">Review and alerts</div>' +
       '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-on"' + (c.enabled ? ' checked' : '') + '><span><b>Send new clips for review</b><small>Good clips from Create clips and live clipping are posted to Discord.</small></span></label>' +
       '<div class="st-fields"><label>Minimum score<input id="ap-min" type="number" min="0" max="99" value="' + c.min_score + '"></label>' +
-      '<label>Uploads per day<input id="ap-cap" type="number" min="1" max="6" value="' + c.daily_cap + '"></label>' +
+      '<label>' + (y.several_apps ? 'Uploads per day, per Google app' : 'Uploads per day') + '<input id="ap-cap" type="number" min="1" max="6" value="' + c.daily_cap + '"></label>' +
       '<label>Publish as<select id="ap-priv"><option value="public"' + (c.privacy === 'public' ? ' selected' : '') + '>Public</option><option value="unlisted"' + (c.privacy === 'unlisted' ? ' selected' : '') + '>Unlisted</option><option value="private"' + (c.privacy === 'private' ? ' selected' : '') + '>Private</option></select></label></div>' +
-      '<small>Published today: ' + s.today + ' · daily limit ' + c.daily_cap + '</small></div>' +
+      '<small>' + (y.apps_today ? 'Published today: ' + y.apps_today.map(p => p.today + ' on ' + esc(p.label)).join(', ') + ' · daily limit ' + c.daily_cap + ' per Google app'
+        : 'Published today: ' + s.today + ' · daily limit ' + c.daily_cap) + '</small></div>' +
       '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-live"' + (c.live_alerts !== false ? ' checked' : '') + '><span><b>Live alerts in Discord</b><small>When a creator goes live, #' + esc(c.live_channel || 'live-alerts') + ' gets one message with a Start auto-clipping button.</small></span></label></div>' +
       '<div class="kd-row st-foot"><button type="button" class="primary" data-ap="save">Save</button><button type="button" class="mini-btn" data-ap="test">Send my latest clip to Discord</button><span class="muted" id="ap-note"></span></div>';
   }
   async function publishAction(a, el) {
-    const yt = a === 'connect' || a === 'ytdefault' || a === 'ytremove';      // YouTube channel actions answer inside the YouTube card
+    const yt = a === 'connect' || a === 'copyuri' || (a.startsWith('yt') && a !== 'ytapp');      // YouTube channel actions answer inside the YouTube card
     const note = t => { const n = (yt && $('ap-ytnote')) || $('ap-note'); if (n) n.textContent = t; };
     const id = el && el.dataset.id, name = (el && el.dataset.name) || 'this channel';
     try {
       if (a === 'token') { const v = $('ap-token').value.trim(); if (!v) return note('Paste the token first.'); await request('/autopost/discord-token', { token: v }); note('Saved. Connecting…'); setTimeout(() => publishPane(), 4000); return; }
       if (a === 'ytapp') { await request('/autopost/youtube-app', { client_id: $('ap-cid').value.trim(), client_secret: $('ap-secret').value.trim() }); publishPane(); return; }
-      if (a === 'connect') { const r = await request('/social/connect/youtube', {}); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab: pick the Google account or brand channel, allow access, then press Check connection.'); return; }
+      if (a === 'connect') { const r = await request('/autopost/channels/signin', {}); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab: pick the Google account or brand channel, allow access, then press Check connection.'); return; }
+      if (a === 'ytaddtoggle') { const box = $('yt-add'); box.hidden = !box.hidden; el.setAttribute('aria-expanded', String(!box.hidden)); note(''); return; }
+      if (a === 'ytaddnew') { $('yt-add-new').hidden = false; el.classList.add('on'); note('Enter the new Google app, then press Save and sign in.'); return; }
+      if (a === 'copyuri') { try { await navigator.clipboard.writeText(el.dataset.uri); el.textContent = '✓ Copied'; } catch (e) { el.textContent = 'Select and copy'; } setTimeout(() => { if (el.isConnected) el.textContent = 'Copy'; }, 1500); return; }
+      const box = el && el.closest('.yt-app, .yt-app-form'), app = box ? { client_id: box.querySelector('.yt-app-cid').value.trim(), client_secret: box.querySelector('.yt-app-secret').value.trim() } : {};
+      if ((a === 'ytaddgo' || a === 'ytappset') && (!app.client_id || !app.client_secret)) { note('Paste the client ID and the client secret first.'); return; }
+      if (a === 'ytaddgo') { el.disabled = true; note('Saving the app…'); const r = await request('/autopost/channels/signin', { new_app: true, ...app }); window.open(r.url, '_blank', 'noopener'); el.disabled = false; note('✓ App saved. Finish in the new tab: pick the account or brand channel for the new channel, allow access, then press Check connection.'); return; }
+      if (a === 'ytappset') { el.disabled = true; note('Saving…'); await request('/autopost/channels/app', { id, ...app }); await publishPane(); note('✓ ' + name + ' now uses its own Google app. Press Sign in again on ' + name + ': its old sign-in belonged to the main app, so uploads to it wait until then.'); return; }
+      if (a === 'ytappclear') {
+        if (!confirm('Use the main Google app for ' + name + '?\n\nIts own app is forgotten here (it stays in Google Cloud). ' + name + ' then shares the main app\'s daily limit, and you sign it in again.')) return;
+        el.disabled = true; note('Saving…'); await request('/autopost/channels/app/clear', { id }); await publishPane(); note('✓ ' + name + ' uses the main Google app again. Press Sign in again on ' + name + '.'); return;
+      }
+      if (a === 'ytsignin') { const r = await request('/autopost/channels/signin', { id }); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab: pick the account that owns ' + name + ', allow access, then press Check connection.'); return; }
       if (a === 'ytdefault') { el.disabled = true; note('Saving…'); await request('/autopost/channels/default', { id }); await publishPane(); note('✓ ' + name + ' is now the default channel.'); return; }
       if (a === 'ytremove') {
         if (!confirm('Remove ' + name + '?\n\nClipynator stops uploading to this channel and forgets its sign-in. Videos already on YouTube stay there.')) return;

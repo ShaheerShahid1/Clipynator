@@ -166,37 +166,75 @@ def _chat(cfg, prompt, budget, temperature, json_mode, timeout=60, effort=True):
     return str(data['choices'][0]['message']['content'] or '')
 
 
+# When the chosen model's DAILY budget runs out (Groq free tier: 200,000 tokens a day per model; a 24 h stream's whole-transcript read
+# used it all on 30 Nov and every clip after it got a placeholder title), the next model of the same provider takes over: each model has
+# its own daily budget. Models are tried in this order after the one picked in Settings; one the provider does not have is skipped.
+FALLBACKS = {'api.groq.com': ('openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'llama-3.3-70b-versatile',
+                              'llama-3.1-8b-instant')}
+_spent = {}            # model -> time.time() when its daily budget is back (from Retry-After)
+
+
+def _daily_limit(e):
+    """True when a 429 is a per-day budget (not a per-minute burst): retry it with another model, not by waiting."""
+    try:
+        wait = float(e.headers.get('Retry-After') or 0)
+    except (TypeError, ValueError):
+        wait = 0
+    try:
+        body = e.read(2000).decode('utf-8', 'replace')
+    except Exception:      # noqa: BLE001
+        body = ''
+    return wait > 60 or bool(re.search(r'per day|\bTPD\b|\bRPD\b|daily', body, re.I)), wait
+
+
+def models_to_try(cfg):
+    """The chosen model first, then the provider's fallbacks; models whose daily budget is spent go last."""
+    host = urlparse(cfg['base_url']).hostname or ''
+    order = [cfg['model']] + [m for m in FALLBACKS.get(host, ()) if m != cfg['model']]
+    now = time.time()
+    return [m for m in order if _spent.get(m, 0) <= now] + [m for m in order if _spent.get(m, 0) > now]
+
+
 def cloud_complete(prompt, budget=250, temperature=.25, json_mode=True):
     cfg = config()
     if not cfg:
         raise RuntimeError('Cloud AI is not set up.')
     last = None
-    effort = True
-    for attempt in range(4):
-        try:
-            return _chat(cfg, prompt, budget, temperature, json_mode, effort=effort)
-        except urllib.error.HTTPError as e:
-            last = e
-            if e.code == 400 and effort and REASONING.search(cfg['model']):
-                effort = False                         # provider or model does not take reasoning_effort
-                continue
-            if e.code == 400 and json_mode:
-                json_mode = False                      # some providers or models reject response_format
-                continue
-            if e.code == 429 and attempt < 2:
-                try:
-                    wait = min(10, float(e.headers.get('Retry-After') or 2))
-                except (TypeError, ValueError):
-                    wait = 2
-                time.sleep(wait)
-                continue
-            break
-        except Exception as e:      # noqa: BLE001 - network, timeout, bad JSON
-            last = e
-            if attempt < 1:
-                time.sleep(1)
-                continue
-            break
+    for model in models_to_try(cfg):
+        mcfg = dict(cfg, model=model)
+        effort, jm, daily = True, json_mode, False
+        for attempt in range(4):
+            try:
+                out = _chat(mcfg, prompt, budget, temperature, jm, effort=effort)
+                _spent.pop(model, None)
+                return out
+            except urllib.error.HTTPError as e:
+                last = e
+                if e.code == 400 and effort and REASONING.search(model):
+                    effort = False                         # provider or model does not take reasoning_effort
+                    continue
+                if e.code == 400 and jm:
+                    jm = False                             # some providers or models reject response_format
+                    continue
+                if e.code == 429:
+                    daily, wait = _daily_limit(e)
+                    if daily:
+                        _spent[model] = time.time() + (wait or 3600)
+                        break                              # this model is done for today: try the next one
+                    if attempt < 2:
+                        time.sleep(min(10, wait or 2))
+                        continue
+                break
+            except Exception as e:      # noqa: BLE001 - network, timeout, bad JSON
+                last = e
+                if attempt < 1:
+                    time.sleep(1)
+                    continue
+                break
+        if model != cfg['model'] and isinstance(last, urllib.error.HTTPError) and last.code in (400, 404) and not daily:
+            continue                                       # the provider does not have this fallback model
+        if not daily:
+            break                                          # a real error, not a spent budget: do not hide it behind other models
     code = f'HTTP {last.code}' if isinstance(last, urllib.error.HTTPError) else type(last).__name__
     raise RuntimeError(f'Cloud AI request failed ({code}): ' + _scrub(last, cfg['api_key']))
 

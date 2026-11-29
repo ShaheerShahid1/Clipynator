@@ -620,7 +620,7 @@ def write_metadata(clip, context):
                        + aliases[:2] + ([game] if game else []))
     story = str(ai.get('caption') or ai.get('summary') or '').strip()
     if not story:                           # no AI: the clip's hook, then its own description
-        story = ' '.join(x for x in (hook, str(clip.get('description') or '').strip()) if x)
+        story = ' '.join(x for x in (hook, str(clip.get('description') or '').strip()) if x) or t      # at least the title, never empty
     story = re.sub(r'\s*#\w+', '', story).strip()      # hashtags belong on their own line
     ai_tags = [x for x in (ai.get('hashtags') or []) if isinstance(x, str)]
     hashtags = _hashtags(ai_tags or tags, streamer, aliases, game, ordered=bool(ai_tags))

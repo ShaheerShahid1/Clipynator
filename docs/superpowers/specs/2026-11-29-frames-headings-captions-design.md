@@ -1,6 +1,6 @@
 # Facecam frames, headings and captions — design
 
-Date: 2026-11-29 · Status: draft for approval · Mockups: `.superpowers/brainstorm/82-1795907863/content/` (frames-v2, headings, captions)
+Date: 2026-11-29 · Status: approved · Captions delivered (Plan 1) · Mockups: `.superpowers/brainstorm/82-1795907863/content/` (frames-v2, headings, captions)
 
 ## Why
 

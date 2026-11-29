@@ -1,0 +1,108 @@
+"""Caption look settings (keys, validation, presets) and text measuring used to keep caption lines inside the frame."""
+import math
+import os
+import re
+from pathlib import Path
+
+KEYS=('caption_lines','caption_case','caption_width','caption_outline_w','caption_shadow','caption_shadow_d',
+      'caption_bg','caption_bg_c','caption_bg_a','caption_hl','caption_in','caption_reveal')
+_CHOICES={'caption_case':('upper','normal','lower'),'caption_shadow':('off','soft','hard'),'caption_bg':('none','line','word'),
+          'caption_hl':('color','pill','under','scale'),'caption_in':('pop','bounce','fade','slide','none'),'caption_reveal':('line','spoken')}
+_RANGES={'caption_lines':(1,2),'caption_width':(60,92),'caption_outline_w':(0,10),'caption_shadow_d':(0,10),'caption_bg_a':(20,100)}
+_LABELS={'caption_lines':'Caption lines','caption_width':'Caption width','caption_outline_w':'Outline width','caption_shadow_d':'Shadow distance','caption_bg_a':'Background opacity'}
+
+def validate(body):
+    """The new caption keys present (and not empty) in `body`, normalised; ValueError with a plain message for a bad value."""
+    result={}
+    for key in KEYS:
+        value=body.get(key)
+        if value in (None,''):continue
+        if key in _CHOICES:
+            if value not in _CHOICES[key]:raise ValueError(f"{key.replace('caption_','Caption ').replace('_',' ')} must be one of: {', '.join(_CHOICES[key])}.")
+        elif key=='caption_bg_c':
+            if not isinstance(value,str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',value):raise ValueError('Choose a six-digit background colour.')
+            value=value.upper()
+        else:
+            lo,hi=_RANGES[key]
+            if isinstance(value,bool):raise ValueError(f'{_LABELS[key]} must be a whole number {lo}–{hi}.')
+            try:number=float(value)
+            except (TypeError,ValueError):raise ValueError(f'{_LABELS[key]} must be a whole number {lo}–{hi}.')
+            if not math.isfinite(number) or number!=int(number) or not lo<=number<=hi:raise ValueError(f'{_LABELS[key]} must be a whole number {lo}–{hi}.')
+            value=int(number)
+        result[key]=value
+    return result
+
+def _preset(style,case,ow,shadow,bg,hl,anim,words,color='#FFFFFF',active='#FFE600',outline='#000000'):
+    return {'caption_style':style,'caption_case':case,'caption_outline_w':ow,'caption_shadow':shadow,'caption_bg':bg,'caption_hl':hl,'caption_in':anim,
+            'caption_reveal':'line','caption_max_words':words,'caption_color':color,'caption_active':active,'caption_outline':outline}
+
+# Values from the design mockup's PRESETS (the mockup's 'neon' is the softneon style, 'bold' is the hormozi style).
+PRESETS={
+ 'karaoke':_preset('karaoke','upper',5,'off','none','color','pop',3),
+ 'tiktok':_preset('tiktok','normal',3,'soft','none','color','fade',4,active='#69EAAA'),
+ 'pill':_preset('pill','normal',3,'off','none','pill','pop',3,active='#69EAAA'),
+ 'bold':_preset('hormozi','upper',7,'hard','none','scale','bounce',2,active='#FF3D6E'),
+ 'boxed':_preset('boxed','normal',0,'off','line','color','slide',4),
+ 'clean':_preset('clean','normal',2,'soft','none','under','fade',5,active='#FFFFFF'),
+ 'softneon':_preset('softneon','upper',2,'soft','none','color','fade',3,color='#E9FBFF',active='#39F3FF',outline='#0A2A44'),
+ 'comic':_preset('comic','upper',6,'hard','none','scale','bounce',3,color='#FFE600',active='#FFFFFF'),
+}
+
+# ---- measuring. Only the bundled fonts/*.ttf and the system Arial are measurable; any other font name measures as Arial.
+_FONTS_SRC=Path(__file__).resolve().parent/'fonts'
+_ARIAL=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arialbd.ttf'
+_FILES=None
+_FONT_CACHE={}
+_CMAP_CACHE={}
+
+def _files():
+    global _FILES
+    if _FILES is None:
+        from PIL import ImageFont
+        files={}
+        for f in sorted(_FONTS_SRC.glob('*.ttf')):
+            try:fam,sty=ImageFont.truetype(str(f),20).getname()
+            except OSError:continue
+            files[fam if sty=='Regular' else f'{fam} {sty}']=f
+        files['Arial']=_ARIAL
+        _FILES=files
+    return _FILES
+
+def _path(font):
+    files=_files()
+    return files.get(font) or files['Arial']
+
+def _font(font,size):
+    """Cached ImageFont for `font` (Arial when unknown) at `size`; OSError when the file is missing."""
+    from PIL import ImageFont
+    path=str(_path(font));key=(path,size)
+    if key not in _FONT_CACHE:_FONT_CACHE[key]=ImageFont.truetype(path,size)
+    return _FONT_CACHE[key]
+
+def _has_glyphs(font,text):
+    from fontTools.ttLib import TTFont
+    path=str(_path(font))
+    if path not in _CMAP_CACHE:
+        with TTFont(path,lazy=True) as tt:_CMAP_CACHE[path]=frozenset(tt['cmap'].getBestCmap())
+    cmap=_CMAP_CACHE[path]
+    return all(ch.isspace() or ord(ch) in cmap for ch in text)
+
+def pillow_size(font,libass_size):
+    """Pillow em size drawing as tall as libass `Fontsize=libass_size` (libass makes ascent+descent equal to Fontsize)."""
+    ascent,descent=_font(font,100).getmetrics()
+    return libass_size*100/(ascent+descent)
+
+def text_width(text,font,libass_size):
+    """Pixel width of `text` as libass draws it at `libass_size`; None when the font file or any glyph cannot be measured."""
+    try:
+        if not _has_glyphs(font,text):return None
+        return _font(font,100).getlength(text)*pillow_size(font,libass_size)/100
+    except OSError:return None      # font file missing/unreadable; an ImportError (broken dependency) must surface
+
+POP_GROW=1.18   # the active word pops to 112-118 %: lines are fitted as if 118 % wide
+
+def fit_scale(text,font,libass_size,max_width,grow=1.0,floor=50):
+    r"""Percent (floor-100, floor 50 unless given) for \fscx\fscy so the text, widened by `grow` (e.g. a pop scale), fits `max_width`; 100 when it fits or cannot be measured."""
+    width=text_width(text,font,libass_size)
+    if not width or width*grow<=max_width:return 100
+    return max(floor,int(max_width*100/(width*grow)))

@@ -1,6 +1,7 @@
 """Independent word-timed ASR, editable transcript and styled ASS/SRT."""
 from pathlib import Path
 from translit import to_hinglish
+import caption_look
 import json,os,re,threading,subprocess
 MODELS={}
 ROMAN_PROMPT='Aaj hum GTA 6 ke baare mein baat karenge, yeh bahut mast hai. Kya haal hai bhai, chalo shuru karte hain. Matlab ekdum sahi hai, nahi yaar, bilkul.'
@@ -166,6 +167,7 @@ STYLES.update({
  'boxed':('&H00FFFFFF&','&H0000E5FF&',r'\3c&H00181018&\3a&H30&\shad0',64,0),                        # dark box behind the line
  'outlined':('&H00FFFFFF&','&H00FFFFFF&',r'\bord8\3c&H00000000&\shad0',76,108),                     # white with a thick black outline
  'comic':('&H0000E5FF&','&H00FFFFFF&',r'\bord10\3c&H00000000&\shad6\4c&H00A54BFF&\i1',88,112),      # yellow comic with a pink shadow
+ 'softneon':('&H00FFFBE9&','&H00FFF339&',r'\bord2\3c&H00442A0A&\shad0',76,0),                      # light cyan glow
 })
 STYLE_FLAGS={
  'tiktok':{'mixed':True},
@@ -182,7 +184,7 @@ STYLE_NAMES=tuple(STYLES)+('clean',)
 # Bundled Shorts fonts (fonts/, SIL OFL / Apache, licences in fonts/licenses). Every style used to fall back to Arial.
 STYLE_FONTS={'gta':'Bangers','bold':'Montserrat Black','hormozi':'Montserrat Black','mrbeast':'Luckiest Guy','karaoke':'Poppins Black',
  'tiktok':'Poppins ExtraBold','pill':'Poppins ExtraBold','oneword':'Anton','cine':'Poppins SemiBold','boxed':'Poppins ExtraBold',
- 'outlined':'Archivo Black','comic':'Bangers','clean':'Poppins SemiBold'}
+ 'outlined':'Archivo Black','comic':'Bangers','clean':'Poppins SemiBold','softneon':'Poppins ExtraBold'}
 # libass sizes a font by its ascent+descent, and these faces have tall metrics, so at the same size they render much smaller than
 # the Arial the style sizes were tuned on. Measured "WAIT GRASS" at size 100: scale = min(Arial cap height / font's, Arial width / font's),
 # i.e. as big as Arial but never wider, so the line-wrap estimate (tuned on Arial) still keeps lines on screen.
@@ -338,7 +340,16 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
         size=round(custom.get('caption_size',size)*font_mult*scale)
         cs=(lambda v:v.lower()) if (style=='clean' or flags.get('lower')) else ((lambda v:v) if flags.get('mixed') else (lambda v:v.upper()))
         ev_style=flags.get('style','Main');at=flags.get('active_tags','');rt=flags.get('rest_tags','')
-        pos=BS+'pos('+str(width//2)+','+str(position)+')'+BS+'fs'+str(size)+extra
+        # Fit: libass does not wrap (WrapStyle 2), so a line wider than the safe width is shrunk with scx/scy; lines that fit stay untouched
+        look=appearance or {}
+        try:cw=float(look['caption_width']) if 60<=float(look.get('caption_width') or 0)<=92 else None
+        except (TypeError,ValueError):cw=None
+        safe_px=cw/100*width if cw else width-100*width/1080
+        cased_line=' '.join(cs(safe(w['text'])) for w in group)
+        grows=bool(pop) or anim in ('pop_in','one_by_one') or look.get('caption_hl')=='scale'
+        fit=caption_look.fit_scale(cased_line,font,size,safe_px,caption_look.POP_GROW if grows else 1.0,floor=25)
+        sc=lambda v:str(round(v*fit/100))
+        pos=(BS+'fscx'+str(fit)+BS+'fscy'+str(fit) if fit<100 else '')+BS+'pos('+str(width//2)+','+str(position)+')'+BS+'fs'+str(size)+extra
         if anim=='full_line' or (style=='clean' and anim=='highlight' and 'caption_active' not in custom):
             text='{'+pos+BS+'c'+rest+BS+'fad(90,0)}'+' '.join(('{'+BS+'c'+active+'}'+cs(safe(w['text']))+'{'+BS+'c'+rest+'}') if is_punch(w['text']) else cs(safe(w['text'])) for w in group)
             ass.append(f'Dialogue: 1,{stamp(begin,True)},{stamp(end,True)},{ev_style},,0,0,0,,{text}')
@@ -355,9 +366,9 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
                 t=cs(safe(group[k]['text']));newest=(k==n)
                 if newest and (pop or anim in ('pop_in','one_by_one')):
                     pp=str(pop or 118)
-                    chunks.append('{'+BS+'c'+active+at+BS+'fscx100'+BS+'fscy100'+BS+'t(0,110,'+BS+'fscx'+pp+BS+'fscy'+pp+')'+BS+'t(110,230,'+BS+'fscx100'+BS+'fscy100)}'+t+'{'+BS+'fscx100'+BS+'fscy100}')
+                    chunks.append('{'+BS+'c'+active+at+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+BS+'t(0,110,'+BS+'fscx'+sc(int(pp))+BS+'fscy'+sc(int(pp))+')'+BS+'t(110,230,'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+')}'+t+'{'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+'}')
                 else:chunks.append('{'+BS+'c'+((active+at) if (newest or is_punch(group[k]['text'])) else (rest+rt))+'}'+t)
-            lead=(BS+'fscx82'+BS+'fscy82'+BS+'t(0,140,'+BS+'fscx100'+BS+'fscy100)'+BS+'fad(80,0)') if (anim=='pop_in_line' and n==0) else ''
+            lead=(BS+'fscx'+sc(82)+BS+'fscy'+sc(82)+BS+'t(0,140,'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+')'+BS+'fad(80,0)') if (anim=='pop_in_line' and n==0) else ''
             text='{'+pos+lead+'}'+' '.join(chunks)
             ass.append(f'Dialogue: 1,{stamp(a,True)},{stamp(b,True)},{ev_style},,0,0,0,,{text}')
     if hook.strip():

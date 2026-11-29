@@ -209,20 +209,23 @@ def fontsdir(data):
 
 def safe(text):return str(text).replace('\\','/').replace('{','(').replace('}',')').replace('\n',' ')
 
+PAUSE=0.6     # a silence this long always starts a new line: a word not yet spoken must not show next to one already said
+
 def group_words(words,max_words=4,max_chars=24,gap=0.45):
-    """2-4 word caption groups that follow the speech: break after punctuation or a pause, never mid-phrase padding."""
+    """2-4 word caption groups that follow the speech: break after punctuation or a pause, never mid-phrase padding.
+    After a clear pause (PAUSE) the next word starts a new line even if the current one has a single word."""
     groups=[];cur=[]
     for i,w in enumerate(words):
         cur.append(w)
         nxt=words[i+1] if i+1<len(words) else None
         text=w['text'].rstrip()
         chars=sum(len(x['text'])+1 for x in cur)
-        stop=nxt is None or len(cur)>=max_words or (len(cur)>=2 and (text[-1:] in '.?!,;:।…' or nxt['start']-w['end']>gap)) or (len(cur)>=2 and chars+len(nxt['text'])>max_chars)
+        stop=nxt is None or len(cur)>=max_words or nxt['start']-w['end']>=PAUSE or (len(cur)>=2 and (text[-1:] in '.?!,;:।…' or nxt['start']-w['end']>gap)) or (len(cur)>=2 and chars+len(nxt['text'])>max_chars)
         if stop:groups.append(cur);cur=[]
     # a lone trailing word reads badly: merge it into the previous group when that stays <=4 words
     if len(groups)>1 and len(groups[-1])==1 and len(groups[-2])<max_words and groups[-1][0]['start']-groups[-2][-1]['end']<gap:
         lone=groups.pop();groups[-1]+=lone       # (groups[-2]+=groups.pop() stored into the wrong group after the pop)
-    if max_words>1 and len(groups)>1 and len(groups[-1])==1 and len(groups[-2])>=max_words:     # 4+1 -> 3+2
+    if max_words>1 and len(groups)>1 and len(groups[-1])==1 and len(groups[-2])>=max_words and groups[-1][0]['start']-groups[-2][-1]['end']<PAUSE:     # 4+1 -> 3+2
         groups[-1].insert(0,groups[-2].pop())
     return groups
 

@@ -13,6 +13,15 @@ class GroupWords(unittest.TestCase):
             for mc in (10,12,15,17,24,40):
                 got=[w['text'] for g in captions.group_words(words(text),max_chars=mc) for w in g]
                 self.assertEqual(got,text.split(),(text,mc))
+    def test_a_pause_starts_a_new_line(self):
+        W=lambda t,s,e:{'text':t,'start':s,'end':e}
+        ws=[W('hey',0,.3),W('what',1.4,1.7),W('is',1.75,1.9),W('up',1.95,2.2),W('man',3.5,3.8)]
+        self.assertEqual([[w['text'] for w in g] for g in captions.group_words(ws,max_words=2)],[['hey'],['what','is'],['up'],['man']])
+        flowing=[W('a',0,.2),W('b',.25,.4),W('c',.45,.6),W('d',.65,.8)]
+        self.assertEqual([[w['text'] for w in g] for g in captions.group_words(flowing,max_words=2)],[['a','b'],['c','d']])
+        # the 4+1 -> 3+2 rebalance never pulls a word across a pause
+        tail=[W('a',0,.2),W('b',.25,.4),W('c',.45,.6),W('d',.65,.8),W('e',2.0,2.2)]
+        self.assertEqual([[w['text'] for w in g] for g in captions.group_words(tail,max_words=4)],[['a','b','c','d'],['e']])
     def test_groups_are_at_most_four_words(self):
         for mc in (12,17,24):
             for g in captions.group_words(words('a b c d e f g h i j k l m n o p'),max_chars=mc):

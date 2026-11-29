@@ -25,6 +25,10 @@ GOLDEN_BODIES = {
     'fade_progress_loop': {**_PLAIN, 'fade_inout': True, 'clip_progress': True, 'loop_end': True, 'voice_volume': 1.5},
     'old_heading': {**_PLAIN, 'hook': 'Granny chases me again', 'hook_style': 'neon'},
     'landscape60': {**_PLAIN, 'layout': 'blur', 'aspect': 'landscape', 'fps': 60},
+    'heading_impact2': {**_PLAIN, 'hook': 'Granny chases me again', 'hook_style': 'impact2'},
+    'heading_glass_drop': {**_PLAIN, 'hook': 'Granny chases me again', 'hook_style': 'glass', 'hook_in': 'drop'},
+    'frame_neon': {**_PLAIN, 'frame_style': 'neon'},
+    'bg_card': {**_PLAIN, 'bg_mode': 'color', 'bg_color': '#101018', 'padding': 6},
 }
 
 

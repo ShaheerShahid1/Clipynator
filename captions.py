@@ -317,12 +317,12 @@ def _opacity_hex(percent):
     """Opacity percent (100 = solid) as an ASS alpha value, '&H33&' for 80 %."""
     return '&H%02X&'%max(0,min(255,round((100-percent)*2.55)))
 
-def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,rest,active,at,rt,pop,anim,ev_style,punch,scale,custom,full):
+def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,rest,active,at,rt,pop,anim,ev_style,punch,scale,full):
     """Dialogue lines of one caption group for the new look options that need more than tags on the old events: two lines,
     backgrounds and highlights drawn as Layer 0 shapes, soft shadow copies and per-word or whole-line entrance motion."""
     import hooks
     from brands import ass_color
-    hl=nk.get('caption_hl','color');inn=nk.get('caption_in');spoken=nk.get('caption_reveal')=='spoken';bg=nk.get('caption_bg','none')
+    hl=nk.get('caption_hl','color');inn=nk.get('caption_in');keep_space=nk.get('caption_reveal')=='spoken';bg=nk.get('caption_bg','none')
     soft=nk.get('caption_shadow')=='soft';sd=round(nk.get('caption_shadow_d',4)*scale)
     if hl!='color':at=rt=''
     bgc=ass_color(nk.get('caption_bg_c','#000000'));bga=_opacity_hex(nk.get('caption_bg_a',75))
@@ -330,6 +330,8 @@ def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,re
         ev_style='Boxed'
         extra=re.sub(r'\\(?:bord|shad)[\d.]+|\\[34][ca]&H[0-9A-Fa-f]+&','',extra)+BS+'shad0'+BS+'3c'+bgc+BS+'3a'+bga
     em=size*fit/100          # libass line height (= font size) as drawn, so boxes follow the shrink-to-fit scale
+    spoken=keep_space if 'caption_reveal' in nk else anim in ('build_up','pop_in','one_by_one')      # words enter one at a time
+    blur0=_last(extra,'blur','0')      # what a fade settles to: the style's own blur
     legacy_pop=(pop or anim in ('pop_in','one_by_one')) if inn is None else False
     fitter=(BS+'fscx'+str(fit)+BS+'fscy'+str(fit)) if fit<100 else ''
 
@@ -358,7 +360,7 @@ def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,re
         fade=(BS+'alpha&HFF&'+BS+'t(0,150,'+BS+'alpha&H00&)') if fade_in else ''
         return f'Dialogue: 0,{stamp(a,True)},{stamp(b,True)},Main,,0,0,0,,{{{BS}an7{move}{BS}bord0{BS}shad0{BS}1c{colour}{BS}1a{alpha}{fade}{BS}p1}}{hooks.rounded(max(2,round(w)),max(2,round(h)),r)}'
 
-    def event(a,b,visible,n):
+    def event(a,b,visible,n,hidden=()):
         """Lines for [a,b]: `visible` word indexes drawn, `n` the word being spoken (None = whole line, nothing lit)."""
         entering=(lambda k:True) if n is None else ((lambda k:k==n) if spoken else (lambda k:n==0))
         line_level=n is None or n==0
@@ -375,14 +377,14 @@ def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,re
                 gap=caption_look.text_width('I I',font,size)-caption_look.text_width('II',font,size)      # boxes of neighbours must not overlap (alpha would double up)
                 pad=max(2,round(gap*fit/200)-3)
                 for k in visible:
-                    x,y,w=placed[k];out.append(shape(t0,t1,x-pad,y-em*.46,w+2*pad,em*.92,round(em*.2),bgc,bga,seg,False))
+                    x,y,w=placed[k];out.append(shape(t0,t1,x-pad,y-em*.46,w+2*pad,em*.92,round(em*.2),bgc,'&HFF&' if k in hidden else bga,seg,False))
             if n is not None and placed and n in placed and hl=='pill':
                 x,y,w=placed[n];pad=round(em*.18);out.append(shape(t0,t1,x-pad,y-em*.46,w+2*pad,em*.92,round(em*.3),active,'&H00&',seg,fresh))
             if n is not None and placed and n in placed and hl=='under':
                 x,y,w=placed[n];h=max(3,round(em*.14));out.append(shape(t0,t1,x,y+em*.34,w,h,h//2,active,'&H00&',seg,False))
             chunks=[]
             for i,k in enumerate(visible):
-                lit=n is not None and k==n;mark=lit or punch[k]
+                lit=n is not None and k==n;mark=lit or punch[k];after=''
                 colour=('&H00000000&' if (hl=='pill' and lit) else active) if mark else rest
                 grow=118 if (hl=='scale' and lit) else 100
                 tags=BS+'c'+colour+((at if mark else rt))
@@ -392,18 +394,22 @@ def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,re
                 elif inn=='pop' or hl=='scale':tags+=BS+'fscx'+sc(grow)+BS+'fscy'+sc(grow)
                 elif legacy_pop and lit:
                     pp=int(pop or 118);tags+=BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+BS+'t(0,110,'+BS+'fscx'+sc(pp)+BS+'fscy'+sc(pp)+')'+BS+'t(110,230,'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+')'
-                if inn=='fade' and spoken and go and n is not None:tags+=BS+'alpha&HFF&'+BS+'blur3'+BS+'t(0,250,'+BS+'alpha&H00&'+BS+'blur0)'
+                    after='{'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+'}'      # the pop must not carry on into the next words
+                if inn=='fade' and spoken and go and n is not None:tags+=BS+'alpha&HFF&'+BS+'blur3'+BS+'t(0,250,'+BS+'alpha&H00&'+BS+'blur'+blur0+')'
+                if k in hidden:tags+=BS+'alpha&HFF&'
                 sep='' if i==0 else (BS+'N' if k==brk else ' ')
-                chunks.append(sep+'{'+tags+'}'+cased[k])
+                chunks.append(sep+'{'+tags+'}'+cased[k]+after)
             head=BS+'c'+rest if n is None else ''
             if n is None and inn is None:head+=BS+'fad(90,0)'
-            if inn=='fade' and not spoken and fresh:head+=BS+'fad(250,0)'+BS+'blur3'+BS+'t(0,250,'+BS+'blur0)'
+            if inn=='fade' and not spoken and fresh and line_level:head+=BS+'fad(250,0)'+BS+'blur3'+BS+'t(0,250,'+BS+'blur'+blur0+')'
             if anim=='pop_in_line' and n==0 and inn is None and fresh:head+=BS+'fscx'+sc(82)+BS+'fscy'+sc(82)+BS+'t(0,140,'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+')'+BS+'fad(80,0)'
             cx=width//2
             text='{'+fitter+where(cx,position,seg)+BS+'fs'+str(size)+extra+head+'}'+''.join(chunks)
             stamp_a,stamp_b=stamp(t0,True),stamp(t1,True)
             if soft:
                 sh=re.sub(r'\\bord[\d.]+','',text)
+                sh=sh.replace(BS+'alpha&H00&',BS+'alpha&H60&')      # the copy keeps its own transparency and blur when a fade settles
+                sh=re.sub(r'\\blur(?:3(?![\d.])|[\d.]+\))',lambda m:BS+'blur8'+(')' if m.group(0).endswith(')') else ''),sh)
                 sh=re.sub(r'\\1?c&H[0-9A-Fa-f]+&',lambda m:BS+'c&H00000000&',sh)
                 sh=re.sub(r'\\pos\((-?\d+),(-?\d+)\)',lambda m:f'{BS}pos({m.group(1)},{int(m.group(2))+sd})',sh)
                 sh=re.sub(r'\\move\((-?\d+),(-?\d+),(-?\d+),(-?\d+),',lambda m:f'{BS}move({m.group(1)},{int(m.group(2))+sd},{m.group(3)},{int(m.group(4))+sd},',sh)
@@ -421,9 +427,9 @@ def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,re
         if n+1<len(group):b=min(b,max(word['end'],a)+0.8)
         if b<=a:continue
         if anim=='one_by_one':visible=[n]
-        elif anim in ('build_up','pop_in'):visible=list(range(n+1))
+        elif anim in ('build_up','pop_in') and not keep_space:visible=list(range(n+1))
         else:visible=everyone
-        lines+=event(a,b,visible,n)
+        lines+=event(a,b,visible,n,range(n+1,len(group)) if keep_space else ())
     return lines
 
 def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,height=1920,anim='highlight',appearance=None):
@@ -471,7 +477,7 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
         if 'caption_shadow' in nk:
             extra=re.sub(r'\\4c&H[0-9A-Fa-f]+&','',extra)
             d=round(nk.get('caption_shadow_d',4)*scale)
-            if nk['caption_shadow']=='hard':extra+=BS+'shad'+str(d)+BS+'4c'+(ass_color(custom['caption_outline']) if 'caption_outline' in custom else _last(extra,'3c','&H00100B18&'))
+            if nk['caption_shadow']=='hard':extra+=BS+'shad'+str(d)+BS+'4a&H00&'+BS+'4c'+(ass_color(custom['caption_outline']) if 'caption_outline' in custom else _last(extra,'3c','&H00100B18&'))
             else:extra+=BS+'shad0'+BS+'4a&HFF&'
         ev_style=flags.get('style','Main');at=flags.get('active_tags','');rt=flags.get('rest_tags','')
         # Fit: libass does not wrap (WrapStyle 2), so a line wider than the safe width is shrunk with scx/scy; lines that fit stay untouched
@@ -492,7 +498,7 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
         if fancy:
             ass.extend(_fancy(group=group,begin=begin,end=end,cased=[cs(safe(w['text'])) for w in group],brk=brk,nk=nk,font=font,size=size,fit=fit,sc=sc,
                               width=width,position=position,extra=extra,rest=rest,active=active,at=at,rt=rt,pop=pop,anim=anim,ev_style=ev_style,
-                              punch=[is_punch(w['text']) for w in group],scale=scale,custom=custom,full=(anim=='full_line' or (style=='clean' and anim=='highlight' and 'caption_active' not in custom)) and 'caption_reveal' not in nk))
+                              punch=[is_punch(w['text']) for w in group],scale=scale,full=(anim=='full_line' or (style=='clean' and anim=='highlight' and 'caption_active' not in custom)) and 'caption_reveal' not in nk))
             continue
         if anim=='full_line' or (style=='clean' and anim=='highlight' and 'caption_active' not in custom):
             text='{'+pos+BS+'c'+rest+BS+'fad(90,0)}'+' '.join(('{'+BS+'c'+active+'}'+cs(safe(w['text']))+'{'+BS+'c'+rest+'}') if is_punch(w['text']) else cs(safe(w['text'])) for w in group)

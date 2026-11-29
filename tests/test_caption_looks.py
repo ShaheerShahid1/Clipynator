@@ -22,7 +22,7 @@ class Looks(unittest.TestCase):
         self.assertNotIn(r'\4c&H00FFCC00&',text);self.assertIn(r'\shad0',text)
     def test_shadow_hard_uses_outline_colour_and_distance(self):
         text=ass('karaoke',{'caption_shadow':'hard','caption_shadow_d':6})
-        self.assertIn(r'\shad6\4c&H00000000&',text)
+        self.assertIn(r'\shad6\4a&H00&\4c&H00000000&',text)
     def test_shadow_soft_adds_blurred_layer(self):
         lines=dialogues('karaoke',{'caption_shadow':'soft','caption_shadow_d':5})
         back=[l for l in lines if l.startswith('Dialogue: 0,') and r'\blur8' in l]
@@ -91,7 +91,8 @@ class Looks(unittest.TestCase):
         for tag in (r'\move',r'\fad',r'\t('):self.assertNotIn(tag,none)
     def test_in_and_reveal_override_anim(self):
         lines=[l for l in dialogues('karaoke',{'caption_reveal':'spoken','caption_in':'none'},anim='full_line') if l.startswith('Dialogue: 1,')]
-        self.assertEqual([visible(l) for l in lines[:3]],['GO','GO ON','GO ON IT'])
+        self.assertEqual([visible(l) for l in lines[:3]],['GO ON IT']*3)      # words keep their space; unspoken ones are transparent
+        self.assertEqual([l.count(r'\alpha&HFF&') for l in lines[:3]],[2,1,0])
         line=dialogues('karaoke',{'caption_reveal':'line'},anim='build_up')
         self.assertEqual(visible(line[0]),'GO ON IT')
     def test_no_new_keys_is_identical(self):
@@ -100,5 +101,41 @@ class Looks(unittest.TestCase):
             self.assertEqual(ass(style),expected,style)
     def test_width_key_alone_keeps_old_events(self):
         self.assertEqual(ass('karaoke',{'caption_width':92}),ass('karaoke'))
+
+class FixRound1(unittest.TestCase):
+    def test_line_fade_only_on_first_event(self):
+        lines=[l for l in dialogues('karaoke',{'caption_in':'fade','caption_reveal':'line'}) if l.startswith('Dialogue: 1,')]
+        group=[l for l in lines if start(l)<'0:00:01.65']
+        self.assertEqual(len(group),3)
+        self.assertIn(r'\fad(250,0)',group[0])
+        for l in group[1:]:self.assertNotIn(r'\fad(250,0)',l)
+    def test_spoken_reveal_keeps_space(self):
+        lines=dialogues('karaoke',{'caption_reveal':'spoken','caption_in':'none','caption_bg':'word'})
+        text=[l for l in lines if l.startswith('Dialogue: 1,')][:3]
+        self.assertEqual({visible(l) for l in text},{'GO ON IT'})
+        self.assertEqual({re.search(r'\\pos\(\d+,\d+\)',l).group(0) for l in text},{r'\pos(540,1450)'})
+        self.assertEqual([l.count(r'\alpha&HFF&') for l in text],[2,1,0])
+        def boxes(s):return [l for l in lines if r'\p1' in l and start(l)==s]
+        first=boxes('0:00:00.30')
+        self.assertEqual(len(first),3);self.assertEqual(sum(r'\1a&HFF&' in b for b in first),2)
+        where=lambda bs:[re.search(r'\\pos\((\d+),',b).group(1) for b in bs]
+        self.assertEqual(where(first),where(boxes('0:00:00.75')))
+    def test_style_pop_is_reset(self):
+        lines=[l for l in dialogues('karaoke',{'caption_bg':'word'}) if l.startswith('Dialogue: 1,')]
+        self.assertTrue(lines)
+        for l in lines:
+            self.assertRegex(l,r'\\t\(110,230,\\fscx100\\fscy100\)\}[A-Z]+\{\\fscx100\\fscy100\}')
+    def test_soft_shadow_copy_keeps_alpha_and_blur_with_fade(self):
+        lines=dialogues('karaoke',{'caption_shadow':'soft','caption_in':'fade','caption_reveal':'spoken'})
+        back=[l for l in lines if l.startswith('Dialogue: 0,')]
+        self.assertTrue(back)
+        for l in back:
+            self.assertNotIn(r'\alpha&H00&',l);self.assertNotIn(r'\blur0',l);self.assertNotIn(r'\blur3',l)
+        self.assertIn(r'\t(0,250,\alpha&H60&\blur8)',back[0])
+    def test_hard_shadow_is_opaque(self):
+        self.assertIn(r'\4a&H00&',ass('karaoke',{'caption_shadow':'hard'}))
+    def test_in_animates_each_word_of_one_by_one(self):
+        lines=[l for l in dialogues('karaoke',{'caption_in':'pop'},anim='one_by_one') if l.startswith('Dialogue: 1,')]
+        self.assertTrue(all(r'\fscx40' in l for l in lines[:3]))
 
 if __name__=='__main__':unittest.main()

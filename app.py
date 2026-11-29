@@ -191,7 +191,7 @@ def start_export(b,job=None):
  try:cam_fx=camfx.filter(b)
  except (ValueError,TypeError,OverflowError) as e:raise HTTPException(400,str(e))
  graph=render_graph(layout,rects,top,width,height,cam_fx)
- try:brands.appearance(b)
+ try:brands.appearance(b);caption_look.validate(b)
  except (ValueError,TypeError,OverflowError) as e:raise HTTPException(400,str(e))
  try:hooks.settings(b)
  except (ValueError,TypeError,OverflowError) as e:raise HTTPException(400,str(e))
@@ -722,8 +722,9 @@ def start_make(b, previous=None):
      if lang=='hinglish':text=ascii_fold(to_hinglish(text)).strip()
      if text:context_words.append({'start':max(0,a),'end':z,'text':text})
     if context_words:body['context_words']=context_words
-    for k in styling.KEYS+brands.KEYS+hooks.KEYS:
+    for k in styling.KEYS+brands.KEYS+hooks.KEYS+caption_look.KEYS:
      if b.get(k) not in (None,''):body[k]=b[k]
+    body.update(caption_look.new_clip_defaults({k:body[k] for k in caption_look.KEYS if k in body}))
     if b.get('credit_auto') and uploader and not body.get('credit'):body['credit']='Clip: '+uploader[:40]
     if acc!='fast' or not c.get('words'):
      # local speech model: only when you ask for Accurate / Best, or the video has no YouTube captions (local files, Twitch)
@@ -818,8 +819,9 @@ def live_render(sess,start,dur,why,chat_feature):
  W=learn.load_weights(DATA);viral=min(99,round(100*learn.score(feats,W)))
  body={'id':name,'start':0,'end':real,'layout':o.get('layout','blur'),'captions':want_caps,'caption_style':o.get('caption_style',captions.DEFAULT_STYLE),'language':None,'hook':hook,
        'aspect':o.get('aspect','vertical'),'resolution':o.get('resolution',1080),'fps':o.get('fps',0),'title':title,'post_caption':title,'cam':o['cam'],'game':o['game'],'top':o.get('top',.32),'words':words,'features':feats,'weights_used':W,'creator':o.get('creator')}
- for k in styling.KEYS+brands.KEYS+hooks.KEYS:
+ for k in styling.KEYS+brands.KEYS+hooks.KEYS+caption_look.KEYS:
   if o.get(k) not in (None,''):body[k]=o[k]
+ body.update(caption_look.new_clip_defaults({k:body[k] for k in caption_look.KEYS if k in body}))
  lap('score')
  ej=export(body)['job']
  while state.get(ej,{}).get('status')=='running':time.sleep(.3)
@@ -843,7 +845,7 @@ def start_live(target,opts,creator=None,before=24,after=14):
             'cam':opts.get('cam') or {'x':0,'y':0,'w':.25,'h':.3},'game':opts.get('game') or {'x':.25,'y':0,'w':.75,'h':1},
             'aspect':opts.get('aspect','vertical'),'resolution':opts.get('resolution',1080),'fps':opts.get('fps',0),'top':opts.get('top') if isinstance(opts.get('top'),(int,float)) else .32,'creator':creator,
             'captions':opts.get('captions',True) is not False,'hook_mode':opts.get('hook_mode') if opts.get('hook_mode') in ('ai','title','custom') else 'ai','hook_text':str(opts.get('hook_text') or '')[:70]}
- for k in styling.KEYS+brands.KEYS+hooks.KEYS:
+ for k in styling.KEYS+brands.KEYS+hooks.KEYS+caption_look.KEYS:
   if opts.get(k) not in (None,''):sess.opts[k]=opts[k]
  LIVE[sess.id]=sess;sess.start();return sess.id
 
@@ -853,6 +855,8 @@ def live_start(b:dict):
  try:target=live_session.parse_target(str(b.get('url','')))
  except ValueError as e:raise HTTPException(400,str(e))
  before=max(4,min(60,float(b.get('before',24))));after=max(2,min(40,float(b.get('after',14))))
+ try:caption_look.validate(b)
+ except ValueError as e:raise HTTPException(400,str(e))
  try:sid=start_live(target,b,None,before,after)
  except (RuntimeError,ValueError) as e:raise HTTPException(400,str(e))
  return {'live':sid}

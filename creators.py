@@ -26,7 +26,8 @@ ERROR_COOLDOWN = 300         # after a failed start, wait 5 minutes
 from styling import KEYS as STYLE_KEYS
 from brands import KEYS as BRAND_KEYS
 from hooks import KEYS as HOOK_KEYS
-OPT_KEYS = ('aspect','resolution','fps','layout', 'cam', 'cam_auto', 'game', 'top', 'caption_style', 'language', 'clip_every')+STYLE_KEYS+BRAND_KEYS+HOOK_KEYS
+import caption_look
+OPT_KEYS = ('aspect','resolution','fps','layout', 'cam', 'cam_auto', 'game', 'top', 'caption_style', 'language', 'clip_every')+STYLE_KEYS+BRAND_KEYS+HOOK_KEYS+caption_look.KEYS
 
 
 def parse_creator(text):
@@ -304,6 +305,10 @@ def attach(app, data, live, start_live):
                 clip_interval(body['clip_every'])
             except ValueError as err:
                 raise HTTPException(400, str(err)) from err
+        try:
+            caption_look.validate(body)
+        except ValueError as err:
+            raise HTTPException(400, str(err)) from err
         o = dict(old or {})
         for k in OPT_KEYS:
             if body.get(k) is not None:

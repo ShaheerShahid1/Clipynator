@@ -99,8 +99,10 @@ def text_width(text,font,libass_size):
         return _font(font,100).getlength(text)*pillow_size(font,libass_size)/100
     except OSError:return None      # font file missing/unreadable; an ImportError (broken dependency) must surface
 
-def fit_scale(text,font,libass_size,max_width,grow=1.0):
-    r"""Percent (50-100) for \fscx\fscy so the text, widened by `grow` (e.g. a pop scale), fits `max_width`; 100 when it fits or cannot be measured."""
+POP_GROW=1.18   # the active word pops to 112-118 %: lines are fitted as if 118 % wide
+
+def fit_scale(text,font,libass_size,max_width,grow=1.0,floor=50):
+    r"""Percent (floor-100, floor 50 unless given) for \fscx\fscy so the text, widened by `grow` (e.g. a pop scale), fits `max_width`; 100 when it fits or cannot be measured."""
     width=text_width(text,font,libass_size)
     if not width or width*grow<=max_width:return 100
-    return max(50,int(max_width*100/(width*grow)))
+    return max(floor,int(max_width*100/(width*grow)))

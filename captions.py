@@ -345,11 +345,9 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
         try:cw=float(look['caption_width']) if 60<=float(look.get('caption_width') or 0)<=92 else None
         except (TypeError,ValueError):cw=None
         safe_px=cw/100*width if cw else width-100*width/1080
+        cased_line=' '.join(cs(safe(w['text'])) for w in group)
         grows=bool(pop) or anim in ('pop_in','one_by_one') or look.get('caption_hl')=='scale'
-        fit=caption_look.fit_scale(' '.join(cs(safe(w['text'])) for w in group),font,size,safe_px,1.18 if grows else 1.0)
-        if fit<=50:   # fit_scale stops at 50 %; an unbreakable monster word needs more than that to stay on screen (never below 25 %)
-            raw=caption_look.text_width(' '.join(cs(safe(w['text'])) for w in group),font,size)
-            if raw and raw*(1.18 if grows else 1.0)*fit/100>safe_px:fit=max(25,int(safe_px*100/(raw*(1.18 if grows else 1.0))))
+        fit=caption_look.fit_scale(cased_line,font,size,safe_px,caption_look.POP_GROW if grows else 1.0,floor=25)
         sc=lambda v:str(round(v*fit/100))
         pos=(BS+'fscx'+str(fit)+BS+'fscy'+str(fit) if fit<100 else '')+BS+'pos('+str(width//2)+','+str(position)+')'+BS+'fs'+str(size)+extra
         if anim=='full_line' or (style=='clean' and anim=='highlight' and 'caption_active' not in custom):

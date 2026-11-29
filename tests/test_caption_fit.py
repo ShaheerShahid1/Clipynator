@@ -34,6 +34,19 @@ class Fit(unittest.TestCase):
         for l in dialogues('hormozi',text):
             m=re.match(r'Dialogue:[^{]*\{\\fscx(\d+)',l)
             self.assertTrue(m,l);self.assertLess(int(m.group(1)),100)
+    def test_below_floor_lands_between_25_and_50(self):
+        for l in dialogues('karaoke','UNBELIEVABLEEEEEEEE INCOMPREHENSIBLE',appearance={'caption_size':120}):
+            n=int(re.match(r'Dialogue:[^{]*\{\\fscx(\d+)',l).group(1))
+            self.assertTrue(25<=n<50,n)
+    def test_custom_caption_width_shrinks(self):
+        font=captions.STYLE_FONTS['karaoke'];size=round(captions.STYLES['karaoke'][3]*captions.FONT_SCALE[font])
+        text='W'
+        while caption_look.text_width(text+'W',font,size)*1.18<=980:text+='W'
+        self.assertGreater(caption_look.text_width(text,font,size)*1.18,756)   # too wide for 70 %
+        for l in dialogues('karaoke',text):self.assertNotRegex(l,r'^Dialogue:[^{]*\{\\fscx')
+        for l in dialogues('karaoke',text,appearance={'caption_width':70}):
+            n=int(re.match(r'Dialogue:[^{]*\{\\fscx(\d+)',l).group(1))
+            self.assertLess(n,100)
     def test_render_stays_inside(self):
         from PIL import Image
         import static_ffmpeg;static_ffmpeg.add_paths()

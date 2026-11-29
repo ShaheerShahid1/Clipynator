@@ -565,14 +565,14 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
             text='{'+pos+lead+'}'+' '.join(chunks)
             ass.append(f'Dialogue: 1,{stamp(a,True)},{stamp(b,True)},{ev_style},,0,0,0,,{text}')
     if hook.strip():
-        import hooks
+        import hooks,headings
         lines=hook_lines(hook,width=max(12,int(width/(82*scale*.6))))
         # The hook's box and wrap are measured for bold Arial. Montserrat Black at FONT_SCALE draws about as wide as that, so the hook
         # gets its own Montserrat style, every \fs is scaled by the same factor and the faux \b1 is dropped (the face is already black).
         hs=FONT_SCALE[HOOK_FONT]
         ass.insert(9,f'Style: Hook,{HOOK_FONT},72,&H00FFFFFF,&H0000FFFF,&H00100B18,&H99000000,0,0,0,0,100,100,0,0,1,5,2,5,50,50,0,1')
         ass.extend(re.sub(r'\\fs(\d+)',lambda m:BS+'fs'+str(round(int(m.group(1))*hs)),e.replace(',Main,,',',Hook,,',1).replace(BS+'b1',''))
-                   for e in hooks.events(lines,width,height,hook_y,scale,appearance or {}))
+                   for e in hooks.events(lines,width,height,hook_y,scale,appearance or {},drawable=headings.drawable(headings.clean(hook))))
     (folder/(name+'.ass')).write_text('\n'.join(ass),encoding='utf-8')
     (folder/(name+'.srt')).write_text('\n'.join(srt),encoding='utf-8')
     return name+'.ass',name+'.srt'

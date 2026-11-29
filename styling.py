@@ -130,6 +130,8 @@ class Plan:
         self.data = getattr(self, 'data', None)
         self.job = getattr(self, 'job', 'style')
         self.frame = getattr(self, 'frame', None)
+        self.heading = getattr(self, 'heading', None)
+        self.hook_text = getattr(self, 'hook_text', '')
 
     # ---- ffmpeg inputs
     def add_input(self, args):
@@ -141,7 +143,7 @@ class Plan:
     @property
     def active(self):
         return any((self.template != 'none', self.bg_mode, self.padding > 0, self.watermark, self.music, self.credit, self.outro_text,
-                    self.frame and self.template == 'none'))
+                    self.frame and self.template == 'none', self.heading and self.hook_on and self.template == 'none'))
 
     # ---- video graph
     def graph(self, base_graph, src, width, height, duration):
@@ -158,6 +160,8 @@ class Plan:
                 g = self._frame_graph(g, width, height)     # before the card, so the frame scales with it
             if self.bg_mode or self.padding > 0:
                 g = g.replace('[base]', '[lay]') + ';' + self._card_graph(width, height, fps, duration)
+            if self.heading:
+                g = self._heading_graph(g, width, height)   # after the card: the heading sits on the whole frame
         if self.watermark:
             idx = self.add_input(['-loop', '1', '-framerate', f'{fps:.3f}', '-i', str(self.watermark)])
             w = max(16, int(width * self.watermark_size / 100) // 2 * 2)
@@ -191,6 +195,22 @@ class Plan:
         head, tail = g.rsplit('[base]', 1)
         return (head + '[frbase]' + tail +
                 f';[{i}:v]format=rgba[frlayer];[frbase][frlayer]overlay={layer.x}:{layer.y}:shortest=1[base]')
+
+    def _heading_graph(self, g, W, H):
+        """Overlay the cached animated heading (new looks) on the last [base]: its entrance frames, then its last frame held
+        until hook_seconds and faded out over 0.3 s. Unchanged when the heading is off, empty or not drawable (ASS draws it)."""
+        import headings
+        text = headings.clean(self.hook_text)
+        if not (self.hook_on and text and headings.drawable(text)):
+            return g
+        layer = headings.render(self.heading, text, self.layout, self.top, W, H, self.out_fps or round(self.fps), self.data)
+        i = self.add_input(['-i', str(layer.path)])
+        hold = max(0, self.hook_seconds + .3 - layer.seconds)
+        head, tail = g.rsplit('[base]', 1)
+        return (head + '[hdbase]' + tail +
+                f';[{i}:v]format=rgba,tpad=stop_mode=clone:stop_duration={hold:.3f},'
+                f'fade=t=out:st={self.hook_seconds:.3f}:d=0.3:alpha=1[hdlayer]'
+                f';[hdbase][hdlayer]overlay={layer.x}:{layer.y}:eof_action=pass[base]')
 
     def _round(self, src, w, h, r, dst):
         """Graph piece that rounds the corners of [src] (w x h) into [dst]. Uses a cached mask PNG, so it is cheap per frame."""
@@ -396,8 +416,13 @@ def plan(body, data):
         tpl_name=body.get('tpl_name'), tpl_handle=body.get('tpl_handle'), hook=body.get('hook', ''),
     )
     import frames                       # here, not at the top: frames imports styling
+    import headings                     # (headings imports styling too)
     spec['frame'] = frames.settings(body)
-    if spec['frame']:
+    spec['heading'] = headings.settings(body)
+    if spec['heading']:
+        import hooks
+        spec.update(hook_seconds=hooks.settings(body)[0], hook_on=hooks.enabled(body))
+    if spec['frame'] or spec['heading']:
         try:
             top = float(body.get('top', .32))
         except (TypeError, ValueError):
@@ -406,7 +431,9 @@ def plan(body, data):
             out_fps = int(body.get('fps') or 0)
         except (TypeError, ValueError):
             raise ValueError('Choose a supported frame rate.')
-        spec.update(layout=str(body.get('layout') or 'stack'), top=top, out_fps=out_fps, name_text=frames.name_for(body, data))
+        spec.update(layout=str(body.get('layout') or 'stack'), top=top, out_fps=out_fps)
+        if spec['frame']:
+            spec['name_text'] = frames.name_for(body, data)
     if spec['watermark_pos'] not in WM_POS:
         raise ValueError('Watermark position must be tl, tr, bl or br.')
     for key, field, kind in (('bg_image', 'bg_image', 'image'), ('watermark', 'watermark_image', 'image'), ('music', 'music', 'audio')):

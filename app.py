@@ -82,7 +82,7 @@ def cover_image(id:str):
  return FileResponse(path,media_type='image/jpeg')
 @app.get('/assets/{name}')
 def assets(name:str):
- if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio-page.js','studio-page.css','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','framedraw.js','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','theme.css','upload.js','library-filters.js','tasks.js','creator-style.js','people.js','feedback.js','library-stats.js','feedback.css','publish-card.js'):raise HTTPException(404)
+ if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio-page.js','studio-page.css','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','framedraw.js','headdraw.js','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','theme.css','upload.js','library-filters.js','tasks.js','creator-style.js','people.js','feedback.js','library-stats.js','feedback.css','publish-card.js'):raise HTTPException(404)
  return FileResponse(ROOT/name)
 @app.post('/captions/preview')
 def caption_preview(b:dict):
@@ -226,7 +226,7 @@ def start_export(b,job=None):
    masked,spans=clip_effects.masked_words(words,censor_terms,dur) if censor_mode!='off' else (words,[])
    visual=clip_effects.video_filter(censor_mode,spans,camera_layer)
    if visual:g2=g2.replace('[base]','[effect_input]')+';'+visual
-   if plan:plan.data=DATA;plan.job=job;g2=plan.graph(g2,src,width,height,dur)
+   if plan:plan.data=DATA;plan.job=job;plan.hook_text=hook_text;g2=plan.graph(g2,src,width,height,dur)
    if plan and plan.template!='none':caption_pos=plan.template_caption_y;hook_text=''
    if b.get('loop_end') is True and dur>1:
     original,end_tag=g2.rsplit('[base]',1)

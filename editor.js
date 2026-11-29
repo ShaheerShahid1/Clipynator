@@ -35,7 +35,6 @@
     return '<svg viewBox="0 0 36 64" width="30" height="53">' + body + '</svg>';
   }
   const ASPECTS = [['vertical', '9:16'], ['square', '1:1'], ['portrait', '4:5'], ['threefour', '3:4'], ['landscape', '16:9']];
-  const HOOKS = [['impact', 'Impact'], ['neon', 'Neon'], ['banner', 'Banner'], ['box', 'Box']];
   const PRESETS = [['shorts', 'YouTube Shorts', 180], ['tiktok', 'TikTok', 600], ['reels', 'Instagram Reels', 90]];
   const FONTS = ['Montserrat Black', 'Montserrat ExtraBold', 'Poppins Black', 'Poppins ExtraBold', 'Poppins SemiBold', 'Anton', 'Bebas Neue', 'Bangers', 'Luckiest Guy', 'Archivo Black',
     'Arial', 'Arial Black', 'Impact', 'Verdana', 'Georgia', 'Nirmala UI', 'DejaVu Sans', 'Liberation Sans'];
@@ -126,7 +125,7 @@
       '<div class="ed-gloss-add"><input id="ed-gl-from" placeholder="Written as (pulis)" maxlength="60"><span>→</span><input id="ed-gl-to" placeholder="Should be (police)" maxlength="60"><button type="button" class="mini-btn" id="ed-gl-add">Add</button></div></div></div>' +
       '<video id="ed-src" preload="auto" playsinline style="display:none"></video>';
     $('library-view').after(sec);
-    $('ed-tabs').innerHTML = [['captions', 'Captions'], ['framing', 'Framing'], ['frame', 'Facecam frame'], ['audio', 'Audio'], ['effects', 'Effects']].map(([k, n]) => '<button type="button" data-tab="' + k + '">' + n + '</button>').join('');
+    $('ed-tabs').innerHTML = [['captions', 'Captions'], ['heading', 'Heading'], ['framing', 'Framing'], ['frame', 'Facecam frame'], ['audio', 'Audio'], ['effects', 'Effects']].map(([k, n]) => '<button type="button" data-tab="' + k + '">' + n + '</button>').join('');
     $('ed-tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; drawPane(); paint(); } };
     $('ed-sort').onclick = () => { sortBest = !sortBest; $('ed-sort').textContent = 'Sort: ' + (sortBest ? 'best first' : 'newest'); loadList(); };
     $('ed-undo').onclick = () => jump(undo, redo); $('ed-redo').onclick = () => jump(redo, undo);
@@ -203,6 +202,7 @@
       pieces: (s.segments && s.segments.length ? s.segments : [{ start: Number(s.start || 0), end: Number(s.end || 0) }]).map(p => ({ start: Number(p.start), end: Number(p.end) })), words: [], base: base.duration || 0,
     };
     if (window.FrameDraw) FrameDraw.load(st, s, info);
+    if (window.HeadDraw) HeadDraw.load(st, s, info);
     const seen = new Set();
     (s.words || []).forEach(w => { let off = 0; for (const p of st.pieces) { const l = p.end - p.start; if (w.start < off + l) { const a = p.start + (w.start - off), b = p.start + (Math.min(w.end, off + l) - off), k = a.toFixed(2) + w.text; if (!seen.has(k)) { seen.add(k); st.words.push({ a, b, text: w.text }); } break; } off += l; } });
     for (const word of s.context_words || []) {
@@ -272,6 +272,7 @@
       else if (L === 'circle') { cover(ctx, v, game, 0, 0, W, H); const d = W * .46, cy = H - d / 2 - 90; ctx.save(); ctx.beginPath(); ctx.arc(W / 2, cy, d / 2, 0, 7); ctx.clip(); cover(ctx, v, cam, W / 2 - d / 2, cy - d / 2, d, d); ctx.restore(); ctx.lineWidth = 5; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(W / 2, cy, d / 2, 0, 7); ctx.stroke(); }
       else { cover(ctx, v, game, 0, 0, W, H); const w = W * .4, h = Math.min(H * .3, w * ar), m = 24, x = L.endsWith('r') ? W - w - m : m, y = L.startsWith('pip_t') ? m + 120 : H - h - m - 120; cover(ctx, v, cam, x, y, w, h); ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.strokeRect(x, y, w, h); }
     }
+    if (window.HeadDraw) HeadDraw.paint(ctx, st, vt, W, H);
     drawCaption(); markPlayhead();
   }
   // ---------- captions on the preview. The look comes from the server (/captions/preview = the code that burns the captions in), so
@@ -644,6 +645,7 @@
         '<h4>Export for</h4><div class="ed-row">' + PRESETS.map(([k, n]) => chip('data-preset="' + k + '"', n, st.preset === k)).join('') + '</div><p class="muted">' + presetNote() + '</p>';
       drawFrame();
     } else if (tab === 'frame' && window.FrameDraw) { pane.innerHTML = FrameDraw.pane(st, info);
+    } else if (tab === 'heading' && window.HeadDraw) { pane.innerHTML = HeadDraw.pane(st, info);
     } else if (tab === 'audio') {
       pane.innerHTML = '<h4>Volume</h4><div class="ed-row">' + VOLUMES.map(([n, v]) => chip('data-vol="' + v + '"', (v === 0 ? '🔇 ' : '🔊 ') + n, st.voice_volume === v)).join('') + '</div>' +
         '<label class="ed-chk"><input type="checkbox" data-key="fade_inout"' + (st.fade_inout ? ' checked' : '') + '> Fade in and out</label>';
@@ -658,9 +660,6 @@
         '<label class="ed-chk"><input type="checkbox" data-key="loop_end"' + (st.loop_end ? ' checked' : '') + '> Blend the ending into the opening frame</label>' +
         '<h4>Censor spoken words</h4><div class="ed-row">' + [['off','Off'],['mute','Mute'],['bleep','Bleep'],['bar','Mute + bar'],['blur','Mute + blur']].map(([value,label]) => chip('data-censor="' + value + '"',label,(st.censor_mode || 'off') === value)).join('') + '</div>' +
         '<label>Words to censor<input type="text" data-key="censor_words" maxlength="1000" placeholder="Separate words with commas" value="' + esc(st.censor_words) + '"></label>' +
-        '<h4>Heading</h4><label class="ed-chk"><input type="checkbox" data-key="hook_enabled"' + (st.hook_enabled ? ' checked' : '') + '> Opening heading</label>' +
-        '<input type="text" data-key="hook" maxlength="65" value="' + esc(st.hook) + '" placeholder="Opening line" class="ed-text">' +
-        '<div class="ed-row">' + HOOKS.map(([k, n]) => chip('data-hook="' + k + '"', n, st.hook_style === k)).join('') + '</div>' +
         '<h4>Camera look</h4><div class="ed-row">' + LOOKS.map(([n, b, c, s, k]) => chip('data-look="' + [b, c, s, k].join(',') + '"', n, st.cam_brightness === b && st.cam_contrast === c && st.cam_saturation === s && st.cam_clarity === k)).join('') + '</div>';
     }
   }
@@ -694,6 +693,7 @@
   function onClick(e) {
     if (!st) return;
     if (window.FrameDraw && FrameDraw.event(e, st, commit)) return;
+    if (window.HeadDraw && HeadDraw.event(e, st, commit, paint)) return;
     const q = sel2 => e.target.closest(sel2); let b;
     if ((b = q('.ed-grp > summary'))) { const d = b.parentElement; if (d.open) openGroups.delete(d.dataset.grp); else openGroups.add(d.dataset.grp); saveGroups(); return; }
     if ((b = q('[data-cpreset]'))) applyPreset(b.dataset.cpreset);
@@ -727,7 +727,6 @@
       Object.assign(st, recipe, { captions: true, recipe: b.dataset.recipe });
     });
     else if (q('#ed-brand-save')) saveCaptionProfile();
-    else if ((b = q('[data-hook]'))) commit(() => { st.hook_style = b.dataset.hook; });
     else if ((b = q('[data-look]'))) commit(() => { const [br, co, sa, cl] = b.dataset.look.split(',').map(Number); st.cam_brightness = br; st.cam_contrast = co; st.cam_saturation = sa; st.cam_clarity = cl; });
     else if ((b = q('[data-pa]'))) pieceAction(b.dataset.pa);
     else if ((b = q('[data-seek]'))) seekTo(Number(b.dataset.seek));
@@ -737,6 +736,7 @@
   function onChange(e) {
     if (!st) return; const t = e.target;
     if (window.FrameDraw && FrameDraw.event(e, st, commit)) return;
+    if (window.HeadDraw && HeadDraw.event(e, st, commit, paint)) return;
     if (t.id === 'ed-brand-profile') {
       const profile = Object.hasOwn(captionProfiles, t.value) ? captionProfiles[t.value] : null;
       if (profile) {
@@ -870,6 +870,7 @@
     if (!st || !who) return;
     const opts = { cam_auto: false };
     if (window.FrameDraw) Object.assign(opts, FrameDraw.changes(st));
+    if (window.HeadDraw) Object.assign(opts, HeadDraw.changes(st));
     STYLE_KEYS_FOR_CREATOR.forEach(k => { if (st[k] !== undefined && st[k] !== '') opts[k] = st[k]; });
     if (!opts.caption_shadow) opts.caption_shadow = 'off';      // creator styles saved from now on carry the no-shadow default
     await req('/creators/' + who.id + '/layout?only=1', opts);
@@ -901,6 +902,7 @@
     // its new version is ready, and the server refuses a second Apply on clips that are still being updated.
     const anchor = file, label = (info && info.settings && info.settings.title) || 'clip';
     if (window.FrameDraw) Object.assign(changes, FrameDraw.changes(st));
+    if (window.HeadDraw) Object.assign(changes, HeadDraw.changes(st));
     exporting = true; updateButtons();
     try {
       const { job, clips: n } = await req('/clips/reedit', body);

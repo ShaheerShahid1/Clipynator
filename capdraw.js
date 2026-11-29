@@ -90,6 +90,7 @@
     const spec = layoutSpecs[layout]; if (!spec) return;
     const duration = Number($('hook-duration') && $('hook-duration').value || 8);
     if (!still && v.currentTime - Number($('start').value) > duration) return;
+    if (window.HeadDraw && HeadDraw.pagePreview(pc, spec, text, still ? 99 : v.currentTime - Number($('start').value))) return;
     const factor = pc.canvas.width / spec.width, scale = Math.min(spec.width / 1080, spec.height / 1920);
     let lines = [], line = ''; const width = Math.max(12, Math.floor(spec.width / (82 * scale * .6)));
     for (const word of text.slice(0, 60).toUpperCase().split(/\s+/)) { if (line && (line + ' ' + word).length > width) { lines.push(line); line = word; } else line += (line ? ' ' : '') + word; }

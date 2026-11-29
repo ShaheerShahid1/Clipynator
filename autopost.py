@@ -85,10 +85,14 @@ def db(data):
         con.execute('create table if not exists reviews(id text primary key, clip text, status text, title text, description text,'
                     ' tags text, score integer, streamer text, source_url text, game text, created real, decided real,'
                     ' message_id text, youtube_id text, error text)')
-        try:      # log_id: the clip's one-line entry in #uploaded (added later; older databases get the column here)
-            con.execute('alter table reviews add column log_id text')
-        except sqlite3.OperationalError:
-            pass
+        # added later; older databases get the columns here. log_id: the clip's one-line entry in #uploaded.
+        # channel: the YouTube channel id it goes / went to (youtube_channels.py); empty = the default (waiting) or, for an
+        # upload made before channels were stored, the first channel ever connected
+        for col in ('log_id', 'channel'):
+            try:
+                con.execute(f'alter table reviews add column {col} text')
+            except sqlite3.OperationalError:
+                pass
         # posts made by hand (TikTok share kit): "I posted it" records them so My clips, filters and #uploaded know
         con.execute('create table if not exists manual_posts(id text primary key, clip text, platform text, url text, title text,'
                     ' at real, log_id text)')
@@ -144,17 +148,61 @@ def rate(data, clip_id, stars):
     return int(stars)
 
 
+def _channels(data):
+    import youtube_channels
+    return youtube_channels.read(data)
+
+
+def _went_to(reg, value):
+    """The channel id an upload went to: the stored one, or (uploaded before channels were stored) the first channel."""
+    return value or reg['legacy'] or ''
+
+
+def _goes_to(reg, value):
+    """The channel id a waiting review will go to: the one picked for it, or the default ('' when none is registered)."""
+    return value or reg['default'] or ''
+
+
+def target_channel(data, r):
+    return _goes_to(_channels(data), r.get('channel'))
+
+
+def channel_options(data, r):
+    """The channel choice for a waiting review (Discord select): [{'id','name','selected'}], or [] with fewer than 2 channels."""
+    reg = _channels(data)
+    if len(reg['channels']) < 2:
+        return []
+    cur = _goes_to(reg, r.get('channel'))
+    return [{'id': c['id'], 'name': c['name'], 'selected': c['id'] == cur} for c in reg['channels']]
+
+
+def set_review_channel(data, rid, cid):
+    """Pick the YouTube channel a waiting review will be published to. Returns the channel's name."""
+    import youtube_channels
+    r = row(data, rid)
+    if not r:
+        raise ValueError('This clip is no longer in the queue.')
+    if r['status'] not in ('pending', 'writing', 'failed'):
+        raise ValueError('This clip was already decided.')
+    if not cid or not youtube_channels.find(_channels(data), cid):
+        raise ValueError(youtube_channels.GONE)
+    update(data, rid, channel=cid)
+    return youtube_channels.name(data, cid)
+
+
 def uploads_by_moment(data):
-    """{moment id: [{'platform','id','url','at','title'}]} for My clips' "Uploaded to" badges. Keyed by moment (learn.moment_id)
-    so a clip that was uploaded and then re-edited still shows where it went."""
+    """{moment id: [{'platform','id','url','at','title', YouTube also 'channel' (name), 'channel_id'}]} for My clips' "Uploaded
+    to" badges. Keyed by moment (learn.moment_id) so a clip that was uploaded and then re-edited still shows where it went."""
     import learn
     out = {}
     try:
         with db(data) as con:
-            rows = con.execute("select clip, youtube_id, decided, title from reviews where status='published' and youtube_id is not null"
+            rows = con.execute("select clip, youtube_id, decided, title, channel from reviews where status='published' and youtube_id is not null"
                                " order by (log_id = 'dup'), decided").fetchall()
     except sqlite3.Error:
         return out
+    reg = _channels(data)
+    names = {c['id']: c['name'] for c in reg['channels']}
     seen = set()
     for r in rows:
         # one entry per YouTube video: a Discord review closed because the clip was uploaded another way carries the same
@@ -162,8 +210,10 @@ def uploads_by_moment(data):
         if r['youtube_id'] in seen:
             continue
         seen.add(r['youtube_id'])
+        cid = _went_to(reg, r['channel'])
         out.setdefault(learn.moment_id(data, r['clip']), []).append(
-            {'platform': 'youtube', 'id': r['youtube_id'], 'url': f"https://youtube.com/shorts/{r['youtube_id']}", 'at': r['decided'], 'title': r['title']})
+            {'platform': 'youtube', 'id': r['youtube_id'], 'url': f"https://youtube.com/shorts/{r['youtube_id']}", 'at': r['decided'], 'title': r['title'],
+             'channel': names.get(cid, ''), 'channel_id': cid})
     try:
         with db(data) as con:
             manual = con.execute('select clip, platform, url, at, title, id, state from manual_posts').fetchall()
@@ -176,11 +226,12 @@ def uploads_by_moment(data):
     return out
 
 
-def youtube_uploads(data):
-    """Like uploads_by_moment, YouTube only: what the double-upload guard and the Discord tidy-up look at."""
+def youtube_uploads(data, channel=None):
+    """Like uploads_by_moment, YouTube only: what the double-upload guard and the Discord tidy-up look at. With `channel`
+    (a channel id, '' = no channel registered) only the uploads to that channel: the same clip may go to two channels."""
     out = {}
     for moment, ups in uploads_by_moment(data).items():
-        yt = [u for u in ups if u['platform'] == 'youtube']
+        yt = [u for u in ups if u['platform'] == 'youtube' and (channel is None or u['channel_id'] == channel)]
         if yt:
             out[moment] = yt
     return out
@@ -507,9 +558,10 @@ def write_metadata(clip, context):
 
 
 # ---------- offering a finished clip for review
-def offer(data, clip, context=None, force=False, meta=None):
+def offer(data, clip, context=None, force=False, meta=None, channel=None):
     """Queue a finished clip for review in Discord. Never raises. Returns the review id or None.
-    `meta` ({'title','description','tags'}, e.g. edited in the Upload dialog) skips the AI writing step."""
+    `meta` ({'title','description','tags'}, e.g. edited in the Upload dialog) skips the AI writing step.
+    `channel`: the YouTube channel id picked in the Upload dialog (None = the default; it can still be changed in Discord)."""
     try:
         cfg = settings(data)
         score = int(clip.get('viral') or clip.get('score') or 0)
@@ -520,10 +572,10 @@ def offer(data, clip, context=None, force=False, meta=None):
         context = with_profile(data, context)
         rid = uuid.uuid4().hex[:12]
         with db(data) as con:
-            con.execute('insert into reviews(id,clip,status,title,description,tags,score,streamer,source_url,game,created)'
-                        ' values(?,?,?,?,?,?,?,?,?,?,?)',
+            con.execute('insert into reviews(id,clip,status,title,description,tags,score,streamer,source_url,game,created,channel)'
+                        ' values(?,?,?,?,?,?,?,?,?,?,?,?)',
                         (rid, clip['file'], 'writing', str(clip.get('title') or ''), '', '[]', score, context.get('streamer') or '',
-                         context.get('source_url') or '', context.get('game') or '', time.time()))
+                         context.get('source_url') or '', context.get('game') or '', time.time(), channel or None))
         threading.Thread(target=_prepare, args=(data, rid, clip, context, meta), daemon=True).start()
         return rid
     except Exception:      # noqa: BLE001 - auto-publish must never break clipping
@@ -666,22 +718,24 @@ def campaign_for(data, clip_id):
         return None
 
 
-def upload_now(data, clip_id, title, description, tags, privacy, progress=None):
-    """The Upload button: straight to YouTube with the text from the dialog (still counted against the daily limit)."""
+def upload_now(data, clip_id, title, description, tags, privacy, progress=None, channel=None):
+    """The Upload button: straight to YouTube with the text from the dialog (still counted against the daily limit).
+    `channel`: a connected channel id (None = the default channel)."""
     clip, ctx = clip_record(data, clip_id)
     if not str(title).strip():
         raise ValueError('Give the video a title.')
     rid = uuid.uuid4().hex[:12]
     with db(data) as con:
-        con.execute('insert into reviews(id,clip,status,title,description,tags,score,streamer,source_url,game,created)'
-                    ' values(?,?,?,?,?,?,?,?,?,?,?)',
+        con.execute('insert into reviews(id,clip,status,title,description,tags,score,streamer,source_url,game,created,channel)'
+                    ' values(?,?,?,?,?,?,?,?,?,?,?,?)',
                     (rid, clip_id, 'pending', str(title).strip()[:100], str(description)[:5000], json.dumps(_clean_tags(tags), ensure_ascii=False),
-                     int(clip['viral'] or 0), ctx['streamer'], ctx['source_url'], ctx['game'], time.time()))
-    return publish(data, rid, privacy, progress)
+                     int(clip['viral'] or 0), ctx['streamer'], ctx['source_url'], ctx['game'], time.time(), channel or None))
+    return publish(data, rid, privacy, progress, channel)
 
 
-def publish(data, rid, privacy=None, progress=None):
-    """Upload the reviewed clip to YouTube. Returns the video id. Raises ValueError with a plain message on failure."""
+def publish(data, rid, privacy=None, progress=None, channel=None):
+    """Upload the reviewed clip to YouTube. Returns the video id. Raises ValueError with a plain message on failure.
+    `channel`: a connected channel id; None = the one picked for this review, else the default channel."""
     with _lock:
         r = row(data, rid)
         if not r:
@@ -690,18 +744,22 @@ def publish(data, rid, privacy=None, progress=None):
             return r['youtube_id']
         cfg = settings(data)
         import learn
-        done = youtube_uploads(data).get(learn.moment_id(data, r['clip']))      # this moment is already on YouTube
+        import youtube_channels
+        cid, _ = youtube_channels.resolve(data, channel or r.get('channel'))      # a removed channel is refused here
+        done = youtube_uploads(data, cid).get(learn.moment_id(data, r['clip']))  # this moment is already on that channel
         if done:
-            raise ValueError(f"This clip is already on YouTube: {done[0]['url']}")
-        if published_today(data) >= cfg['daily_cap']:
+            several = len(_channels(data)['channels']) > 1
+            raise ValueError(f"This clip is already on YouTube{' (' + youtube_channels.name(data, cid) + ')' if several else ''}: {done[0]['url']}")
+        if published_today(data) >= cfg['daily_cap']:      # one limit for all channels: the API quota belongs to the Google app
             raise ValueError(f"Today's limit of {cfg['daily_cap']} uploads is reached. Publish again tomorrow, or raise the limit in Settings.")
         import campaign_rules
         why = campaign_rules.check(r['description'], campaign_for(data, r['clip']), 'youtube')
         if why:
             raise ValueError(why)
-        update(data, rid, status='uploading', error=None)
+        update(data, rid, status='uploading', error=None, channel=cid or None)
     try:
-        vid = upload_youtube(Path(data) / (r['clip'] + '.mp4'), r['title'], r['description'], r['tags'], privacy or cfg['privacy'], progress)
+        vid = upload_youtube(Path(data) / (r['clip'] + '.mp4'), r['title'], r['description'], r['tags'], privacy or cfg['privacy'], progress,
+                             channel=cid or None)
     except Exception as e:      # noqa: BLE001
         update(data, rid, status='pending', error=str(e)[-300:])
         raise ValueError(str(e)[-300:]) from None
@@ -711,16 +769,19 @@ def publish(data, rid, privacy=None, progress=None):
 
 
 def sync_uploaded(data, rid):
-    """After an upload: every other review of the same moment (e.g. a Discord post waiting for Publish) is marked uploaded too,
-    and Discord is told, so nobody publishes the clip twice. Never raises."""
+    """After an upload: every other review of the same moment waiting for the same channel (e.g. a Discord post waiting for
+    Publish) is marked uploaded too, and Discord is told, so nobody publishes the clip twice to one channel. Never raises."""
     try:
         import learn
         r = row(data, rid)
         moment = learn.moment_id(data, r['clip'])
+        reg = _channels(data)
+        went = _went_to(reg, r.get('channel'))
         others = [x['id'] for x in queue(data, 1000) if x['id'] != rid and x['status'] in ('pending', 'writing', 'failed')
-                  and learn.moment_id(data, x['clip']) == moment]
+                  and learn.moment_id(data, x['clip']) == moment and _goes_to(reg, x.get('channel')) == went]
         for oid in others:
-            update(data, oid, status='published', youtube_id=r['youtube_id'], decided=time.time(), error=None, log_id='dup')
+            update(data, oid, status='published', youtube_id=r['youtube_id'], decided=time.time(), error=None, log_id='dup',
+                   channel=r.get('channel'))
         import discord_bot
         discord_bot.announce_upload(data, rid, others)
     except Exception:      # noqa: BLE001 - Discord being offline must never fail an upload
@@ -737,33 +798,39 @@ CHUNK = 8 * 1024 * 1024            # resumable upload in 8 MB pieces (a multiple
                                    # connection loses one piece instead of the whole clip
 
 
-def start_upload(data, clip_id, title, description, tags, privacy):
+def start_upload(data, clip_id, title, description, tags, privacy, channel=None):
     """Start an Upload-dialog upload in the background; poll JOBS[job] (GET /autopost/job/<id>)."""
+    import youtube_channels
     clip_record(data, clip_id)                           # fail fast on a missing clip
+    cid, _ = youtube_channels.resolve(data, channel)     # ... or a channel that is not connected any more
     cfg = settings(data)
     if published_today(data) >= cfg['daily_cap']:
         raise ValueError(f"Today's limit of {cfg['daily_cap']} uploads is reached. Upload again tomorrow, or raise the limit in Settings.")
+    where = youtube_channels.name(data, cid) if len(_channels(data)['channels']) > 1 else ''
     jid = uuid.uuid4().hex[:12]
-    JOBS[jid] = {'status': 'running', 'stage': 'Starting upload', 'progress': 0, 'title': str(title)[:100], 'clip': clip_id}
+    JOBS[jid] = {'status': 'running', 'stage': 'Starting upload', 'progress': 0, 'title': str(title)[:100], 'clip': clip_id, 'channel': where}
 
     def work():
         try:
             vid = upload_now(data, clip_id, title, description, tags, privacy,
-                             lambda p: JOBS[jid].update(stage='Uploading to YouTube', progress=round(p, 3)))
-            JOBS[jid].update(status='done', stage='Uploaded', progress=1, youtube_id=vid, url=f'https://youtube.com/shorts/{vid}')
+                             lambda p: JOBS[jid].update(stage='Uploading to ' + (where or 'YouTube'), progress=round(p, 3)), cid or None)
+            JOBS[jid].update(status='done', stage='Uploaded' + (' to ' + where if where else ''), progress=1, youtube_id=vid,
+                             url=f'https://youtube.com/shorts/{vid}')
         except Exception as e:      # noqa: BLE001
             JOBS[jid].update(status='error', error=str(e)[-300:])
     threading.Thread(target=work, daemon=True).start()
     return jid
 
 
-def upload_youtube(path, title, description, tags, privacy, progress=None):
-    """Resumable upload with the full Shorts metadata: title, description, tags, Gaming category, not made for kids."""
+def upload_youtube(path, title, description, tags, privacy, progress=None, channel=None):
+    """Resumable upload with the full Shorts metadata: title, description, tags, Gaming category, not made for kids.
+    `channel`: the connected channel id to upload to (None = the default channel)."""
     import social
+    account = 'youtube:' + channel if channel else 'youtube'      # social_accounts finds that channel's tokens
     size = path.stat().st_size
     meta = {'snippet': {'title': title[:100], 'description': description[:5000], 'tags': tags, 'categoryId': CATEGORY_GAMING},
             'status': {'privacyStatus': privacy, 'selfDeclaredMadeForKids': False, 'embeddable': True}}
-    response = social.call('POST', 'https://www.googleapis.com/upload/youtube/v3/videos', 'youtube',
+    response = social.call('POST', 'https://www.googleapis.com/upload/youtube/v3/videos', account,
                            params={'uploadType': 'resumable', 'part': 'snippet,status'},
                            headers={'X-Upload-Content-Length': str(size), 'X-Upload-Content-Type': 'video/mp4'}, json=meta)
     dest = social.upload_url(response.headers['Location'], {'www.googleapis.com', 'youtube.googleapis.com'})
@@ -773,7 +840,7 @@ def upload_youtube(path, title, description, tags, privacy, progress=None):
         while True:
             piece = f.read(CHUNK)
             end = pos + len(piece) - 1
-            headers = {'Authorization': 'Bearer ' + social.token('youtube'), 'Content-Type': 'video/mp4',
+            headers = {'Authorization': 'Bearer ' + social.token(account), 'Content-Type': 'video/mp4',
                        'Content-Range': f'bytes {pos}-{end}/{size}' if piece else f'bytes */{size}'}
             try:
                 r = requests.put(dest, data=piece, headers=headers, timeout=(10, 300), allow_redirects=False)
@@ -808,17 +875,25 @@ def attach(app, data):
         if request.client is None or request.client.host not in ('127.0.0.1', '::1', 'localhost'):
             raise HTTPException(403, 'Open auto-publish settings on this PC.')
 
+    import youtube_channels
+    if social_accounts.DATA is None:        # tokens of "youtube:<channel id>" are found through this folder's channel list
+        social_accounts.DATA = data
+
     def youtube_state(check):
         app_saved = bool(social_accounts.app_credentials('youtube').get('client_id'))
-        try:
-            connected = bool(social_accounts.vault('youtube').get('access_token'))
-        except ValueError:
-            connected = False
-        out = {'app_saved': app_saved, 'connected': connected, 'channel': None, 'error': ''}
+        chans = youtube_channels.listing(data)       # registers a connection made before several channels (once, 1 API call)
+        connected = bool(chans['channels'])
+        if not connected:
+            try:
+                connected = bool(social_accounts.vault('youtube').get('access_token'))
+            except ValueError:
+                connected = False
+        default = next((c['name'] for c in chans['channels'] if c['default']), None)
+        out = {'app_saved': app_saved, 'connected': connected, 'channel': default, 'channels': chans['channels'], 'error': ''}
         if check and connected:
             try:
                 import social
-                out['channel'] = social.account('youtube')['name']
+                out['channel'] = social.account('youtube')['name']       # the default channel
             except ValueError as e:
                 out['error'] = str(e)
         return out
@@ -845,6 +920,28 @@ def attach(app, data):
                 'discord': {**{k: discord_bot.status[k] for k in ('state', 'error', 'guild', 'channel')},
                             'token_saved': bool(discord_token()), 'invite_url': discord_bot.invite_url()},
                 'youtube': {**youtube_state(check), 'redirect': 'http://127.0.0.1:' + os.getenv('NEONCLIPPING_PORT', '8770') + '/social-callback'}}
+
+    # ---------- connected YouTube channels (adding one is POST /social/connect/youtube, the same Google sign-in)
+    @app.get('/autopost/channels')
+    def ap_channels(request: Request):
+        local(request)
+        return youtube_channels.listing(data)
+
+    @app.post('/autopost/channels/default')
+    def ap_channel_default(request: Request, body: dict):
+        local(request)
+        try:
+            return youtube_channels.set_default(data, str(body.get('id') or ''))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post('/autopost/channels/remove')
+    def ap_channel_remove(request: Request, body: dict):
+        local(request)
+        try:
+            return youtube_channels.remove(data, str(body.get('id') or ''))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     @app.post('/autopost/settings')
     def ap_settings(request: Request, body: dict):
@@ -955,7 +1052,8 @@ def attach(app, data):
         if not m['title']:
             raise HTTPException(400, 'Give the video a title.')
         try:      # runs in the background: the app stays usable, the progress tray (tasks.js) follows it
-            return {'job': start_upload(data, str(body.get('clip') or ''), m['title'], m['description'], m['tags'], privacy)}
+            return {'job': start_upload(data, str(body.get('clip') or ''), m['title'], m['description'], m['tags'], privacy,
+                                        str(body.get('channel') or '') or None)}
         except ValueError as e:
             raise HTTPException(400, str(e))
 
@@ -976,7 +1074,11 @@ def attach(app, data):
             clip, ctx = clip_record(data, str(body.get('clip') or ''))
         except ValueError as e:
             raise HTTPException(404, str(e))
-        rid = offer(data, clip, ctx, force=True, meta=_meta(body))
+        try:      # the channel picked in the dialog; it can still be changed on the Discord post
+            channel = youtube_channels.resolve(data, str(body.get('channel') or '') or None)[0] if body.get('channel') else None
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        rid = offer(data, clip, ctx, force=True, meta=_meta(body), channel=channel)
         if not rid:
             raise HTTPException(500, 'Could not send it to Discord.')
         return {'review': rid}

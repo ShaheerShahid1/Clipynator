@@ -74,6 +74,23 @@ class DrawTests(unittest.TestCase):
                 first = imgs[0].tobytes()
                 self.assertTrue(any(im.tobytes() != first for im in imgs[1:]))
 
+    def test_loops_without_a_jump(self):
+        """The last frame flows into frame 0: it is far closer to frame 0 than the most different frame of the cycle."""
+        import numpy as np
+        looks = [(s, {}) for s in ('neon', 'ring', 'hud', 'sticker')] + [('glass', {'frame_live': True})]
+        for style, extra in looks:
+            with self.subTest(style=style):
+                imgs = frames.draw(fs_for(style, **extra), SMALL, 288, 512, 30)[0]
+                arr = [np.asarray(im.convert('RGBa'), np.float32) for im in imgs]     # what shows: premultiplied
+                diff = [float(np.abs(a - arr[0]).mean()) for a in arr]
+                self.assertLess(diff[-1], max(diff) / 3)
+
+    def test_sticker_swings_back(self):
+        imgs = frames.draw(fs_for('sticker'), SMALL, 288, 512, 30)[0]
+        n = len(imgs)
+        for i in (5, 20, 40):
+            self.assertEqual(imgs[i].tobytes(), imgs[n - i].tobytes())
+
     def test_overlay_inside_output(self):
         fs = fs_for('neon', frame_glow=40, frame_thickness=10, frame_name=True, frame_name_text='W' * 30)
         for box in (CARD, {'x': 700, 'y': 1300, 'w': 380, 'h': 380}, {'x': 0, 'y': 0, 'w': 1080, 'h': 600}):
@@ -143,6 +160,27 @@ class CacheTests(unittest.TestCase):
             self.assertTrue(still.path.endswith('.png'))
             self.assertTrue(still.still)
             self.assertEqual(sorted(p.suffix for p in (Path(data) / 'frame_cache').iterdir()), ['.mov', '.png'])
+
+    def test_another_export_wrote_the_same_clip(self):
+        """Windows: os.replace fails while another export's ffmpeg holds the finished clip open. Use that clip."""
+        fs = fs_for('glass')
+        with tempfile.TemporaryDirectory() as data:
+            real = os.replace
+
+            def busy(src, dst):
+                Path(dst).write_bytes(b'png from the other export')
+                raise PermissionError(5, 'Access is denied')
+            with mock.patch.object(frames.os, 'replace', side_effect=busy):
+                layer = frames.render(fs, SMALL, 288, 512, 30, data)
+            self.assertEqual(Path(layer.path).read_bytes(), b'png from the other export')
+            self.assertEqual([p.suffix for p in (Path(data) / 'frame_cache').iterdir()], ['.png'])     # temp file gone
+
+            def failing(src, dst):
+                raise PermissionError(5, 'Access is denied')
+            with mock.patch.object(frames.os, 'replace', side_effect=failing):          # no clip there: the error stands
+                with self.assertRaises(PermissionError):
+                    frames.render(fs_for('glass', frame_c1='#00FF00'), SMALL, 288, 512, 30, data)
+            self.assertIs(os.replace, real)
 
     def test_prune(self):
         with tempfile.TemporaryDirectory() as d:

@@ -547,7 +547,7 @@ def _sticker(g, fs):
             part = layer.transform((sx1 - sx0, sy1 - sy0), Image.AFFINE, coeffs, Image.BILINEAR)
             im.paste(part.convert('RGBA'), (sx0 - g.ox, sy0 - g.oy))
         return im
-    return make
+    return lambda p: make(round(_swing(p), 6))         # eased there and back: -2.5 deg at p=0, +1.5 deg at p=.5
 
 
 def _bracket(colour, k, th, blur):
@@ -674,9 +674,16 @@ def render(fs, box, out_w, out_h, fps, data, name_text=''):
             frames[0].save(tmp, 'PNG')
         else:
             _encode(frames, fps, tmp)
-        os.replace(tmp, path)
+        try:
+            os.replace(tmp, path)
+        except OSError:         # Windows: another export wrote this clip first and its ffmpeg has it open; use that one
+            if not path.is_file():
+                raise
     finally:
-        tmp.unlink(missing_ok=True)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
     prune(folder)
     return FrameLayer(str(path), ox, oy, still)
 

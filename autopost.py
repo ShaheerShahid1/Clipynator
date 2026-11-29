@@ -636,7 +636,8 @@ def write_metadata(clip, context):
     if follow:
         lines.append(follow)
     import campaign_rules        # campaign: the creator's tag is the first line of every post
-    return {'title': t, 'description': campaign_rules.with_tag('\n\n'.join(lines), context.get('campaign'), 'youtube')[:4900], 'tags': tags}
+    return {'title': campaign_rules.with_title_tag(t, context.get('campaign'), 'youtube'),
+            'description': campaign_rules.with_tag('\n\n'.join(lines), context.get('campaign'), 'youtube')[:4900], 'tags': tags}
 
 
 # ---------- offering a finished clip for review
@@ -835,9 +836,14 @@ def publish(data, rid, privacy=None, progress=None, channel=None):
         youtube_channels.check_ready(data, cid)                                   # its Google app was switched: sign in again
         app = _over_limit(data, cid, cfg)        # the API quota (and so the daily limit) belongs to the channel's Google app
         import campaign_rules
-        why = campaign_rules.check(r['description'], campaign_for(data, r['clip']), 'youtube')
+        camp = campaign_for(data, r['clip'])
+        why = campaign_rules.check(r['description'], camp, 'youtube')
         if why:
             raise ValueError(why)
+        tagged = campaign_rules.with_title_tag(r['title'], camp, 'youtube')     # '@FoltynFamily   …' even after an edit
+        if tagged != r['title']:
+            r['title'] = tagged
+            update(data, rid, title=tagged)
         update(data, rid, status='uploading', error=None, channel=cid or None)
     try:
         vid = upload_youtube(Path(data) / (r['clip'] + '.mp4'), r['title'], r['description'], r['tags'], privacy or cfg['privacy'], progress,

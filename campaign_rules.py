@@ -144,6 +144,20 @@ def with_tag(text, rules, platform):
     return tag + '\n' + body if body else tag
 
 
+TITLE_GAP = '   '        # '@FoltynFamily   Unexpected GTA VI Twist 😲': how the owner tags campaign titles
+
+
+def with_title_tag(title, rules, platform, limit=100):
+    """`title` starting with the campaign tag, e.g. '@FoltynFamily   Unexpected GTA VI Twist 😲' (once, within `limit`)."""
+    tag = tag_line(rules, platform)
+    title = str(title or '').strip()
+    if not tag:
+        return title[:limit]
+    if title.lower().startswith(tag.lower()):
+        title = title[len(tag):].strip()
+    return (tag + TITLE_GAP + title[:max(0, limit - len(tag) - len(TITLE_GAP))]).strip()
+
+
 def prompt_rules(rules):
     """Lines for the AI writing titles / captions."""
     if not rules:

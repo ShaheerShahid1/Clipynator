@@ -86,6 +86,19 @@ class Uploads(unittest.TestCase):
             with mock.patch('discord_bot.announce_upload'):
                 self.assertEqual(autopost.upload_now(self.d, self.clip, 'Title', '@FoltynFamily\nok', [], 'public'), 'v1')
 
+    def test_title_starts_with_the_tag(self):
+        clip, ctx = autopost.clip_record(self.d, self.clip)
+        with mock.patch('smart._model', return_value='m'), mock.patch('llm.complete', return_value='{"title": "Unexpected GTA VI Twist 😲"}'):
+            self.assertEqual(autopost.write_metadata(clip, ctx)['title'], '@FoltynFamily   Unexpected GTA VI Twist 😲')
+        self.assertEqual(cr.with_title_tag('@foltynfamily Big jump', Applying.R, 'youtube'), '@FoltynFamily   Big jump')   # once
+        self.assertLessEqual(len(cr.with_title_tag('x' * 120, Applying.R, 'youtube')), 100)
+        self.assertEqual(cr.with_title_tag('Big jump', None, 'youtube'), 'Big jump')
+
+    def test_an_edited_title_gets_the_tag_back_before_upload(self):
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v2') as up, mock.patch('discord_bot.announce_upload'):
+            autopost.upload_now(self.d, self.clip, 'Big jump', '@FoltynFamily\nok', [], 'public')
+        self.assertEqual(up.call_args[0][1], '@FoltynFamily   Big jump')
+
     def test_campaign_off_changes_nothing(self):
         rows = json.loads((Path(self.d) / 'creators.store').read_text()); rows[0]['campaign']['on'] = False
         (Path(self.d) / 'creators.store').write_text(json.dumps(rows))

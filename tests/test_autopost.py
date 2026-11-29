@@ -250,8 +250,10 @@ class TikTokKit(unittest.TestCase):
             self.assertTrue(autopost.mark_posted(self.d, self.clip, 'tiktok', ''))       # the link is optional
 
     def test_phone_link_serves_only_that_clip_and_expires(self):
-        import share, urllib.request, urllib.error
-        with mock.patch.object(share, 'lan_ip', return_value='127.0.0.1'), mock.patch.object(share, 'PORT', 8779):
+        import share, socket, urllib.request, urllib.error
+        with socket.socket() as s:          # a free port: a fixed one clashes with other test runs (Windows lets two processes bind it)
+            s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
+        with mock.patch.object(share, 'lan_ip', return_value='127.0.0.1'), mock.patch.object(share, 'PORT', port), mock.patch.object(share, '_server', None):
             url, qr = share.link(Path(self.d) / (self.clip + '.mp4'), 'Big <jump>', 'caption & tags')
             self.assertIn('<svg', qr)
             page = urllib.request.urlopen(url, timeout=5).read().decode()

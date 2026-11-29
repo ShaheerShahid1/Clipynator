@@ -1,0 +1,217 @@
+"""Several YouTube channels: the registry (data/youtube_channels.json), the one-time migration of the old single connection,
+which credential-store key a new sign-in lands in, and tokens looked up per channel. Nothing here talks to Google or the
+real credential store: HTTP and keyring are mocked."""
+import json, sys, tempfile, time, unittest
+from pathlib import Path
+from unittest import mock
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import social_accounts
+import youtube_channels as yc
+
+
+class FakeVault:
+    """Stands in for the Windows credential store (service 'NeonClipping Social')."""
+    def __init__(self, **entries):
+        self.store = {k.replace('__', ':'): json.dumps(v) for k, v in entries.items()}
+
+    def get(self, service, key):
+        return self.store.get(key) if service == 'NeonClipping Social' else None
+
+    def set(self, service, key, value):
+        self.store[key] = value
+
+    def delete(self, service, key):
+        self.store.pop(key, None)
+
+    def read(self, key):
+        return json.loads(self.store.get(key, '{}'))
+
+    def patch(self):
+        return mock.patch.multiple('keyring', get_password=mock.DEFAULT, set_password=mock.DEFAULT, delete_password=mock.DEFAULT)
+
+    def __enter__(self):
+        self._p = self.patch()
+        m = self._p.__enter__()
+        m['get_password'].side_effect = self.get
+        m['set_password'].side_effect = self.set
+        m['delete_password'].side_effect = self.delete
+        return self
+
+    def __exit__(self, *a):
+        self._p.__exit__(*a)
+
+
+def live(token):
+    return {'access_token': token, 'refresh_token': 'r-' + token, 'expires_at': time.time() + 3600}
+
+
+def mine_answer(cid, name):
+    r = mock.Mock()
+    r.json.return_value = {'items': [{'id': cid, 'snippet': {'title': name}}]}
+    return r
+
+
+class Registry(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        yc._failed.clear()
+
+    def test_nothing_connected_means_no_registry_and_no_api_call(self):
+        with FakeVault(), mock.patch('social.call') as call:
+            self.assertEqual(yc.listing(self.d), {'default': None, 'channels': []})
+        call.assert_not_called()
+        self.assertFalse((Path(self.d) / 'youtube_channels.json').exists())
+
+    def test_old_single_connection_is_registered_once_as_the_default(self):
+        with FakeVault(youtube=live('old')), mock.patch('social.call', return_value=mine_answer('UCold', 'Old Channel')) as call:
+            first = yc.listing(self.d)
+            second = yc.listing(self.d)
+        self.assertEqual(call.call_count, 1)                               # one channels.list call, ever
+        self.assertEqual(call.call_args[0][2], 'youtube')                  # with the old tokens
+        self.assertEqual(first, second)
+        self.assertEqual(first, {'default': 'UCold', 'channels': [{'id': 'UCold', 'name': 'Old Channel', 'default': True}]})
+        saved = json.loads((Path(self.d) / 'youtube_channels.json').read_text(encoding='utf-8'))
+        self.assertEqual(saved['channels'], [{'id': 'UCold', 'name': 'Old Channel', 'key': 'youtube'}])
+        self.assertNotIn('token', json.dumps(saved))                       # no tokens in the file
+
+    def test_a_failed_migration_is_not_retried_at_once(self):
+        with FakeVault(youtube=live('old')), mock.patch('social.call', side_effect=ValueError('Platform returned HTTP 401')) as call:
+            self.assertEqual(yc.listing(self.d)['channels'], [])
+            self.assertEqual(yc.listing(self.d)['channels'], [])
+        self.assertEqual(call.call_count, 1)
+
+    def test_first_sign_in_uses_the_old_key_and_becomes_default(self):
+        with FakeVault() as v, mock.patch('social.call', return_value=mine_answer('UCa', 'A')) as call:
+            ch = yc.connected(self.d, live('a'))
+        self.assertEqual(ch, {'id': 'UCa', 'name': 'A'})
+        self.assertEqual(call.call_args.kwargs['headers'], {'Authorization': 'Bearer a'})     # asked with the new token
+        self.assertEqual(v.read('youtube')['access_token'], 'a')
+        self.assertEqual(yc.read(self.d)['default'], 'UCa')
+
+    def test_another_channel_gets_its_own_key_and_the_default_stays(self):
+        with FakeVault() as v:
+            with mock.patch('social.call', return_value=mine_answer('UCa', 'A')):
+                yc.connected(self.d, live('a'))
+            with mock.patch('social.call', return_value=mine_answer('UCb', 'B')):
+                yc.connected(self.d, live('b'))
+        self.assertEqual(v.read('youtube')['access_token'], 'a')               # the first channel's tokens are untouched
+        self.assertEqual(v.read('youtube:UCb')['access_token'], 'b')
+        reg = yc.read(self.d)
+        self.assertEqual(reg['default'], 'UCa')
+        self.assertEqual([(c['id'], c['key']) for c in reg['channels']], [('UCa', 'youtube'), ('UCb', 'youtube:UCb')])
+
+    def test_signing_in_to_a_registered_channel_again_replaces_its_tokens(self):
+        with FakeVault() as v:
+            with mock.patch('social.call', return_value=mine_answer('UCa', 'A')):
+                yc.connected(self.d, live('a'))
+            with mock.patch('social.call', return_value=mine_answer('UCb', 'B')):
+                yc.connected(self.d, live('b'))
+            with mock.patch('social.call', return_value=mine_answer('UCb', 'B renamed')):
+                yc.connected(self.d, live('b2'))
+        self.assertEqual(v.read('youtube:UCb')['access_token'], 'b2')
+        self.assertEqual([c['name'] for c in yc.read(self.d)['channels']], ['A', 'B renamed'])
+
+    def test_adding_a_channel_before_the_old_one_was_registered_keeps_the_old_one(self):
+        def answer(method, url, platform=None, **kw):
+            return mine_answer('UCold', 'Old') if platform == 'youtube' else mine_answer('UCnew', 'New')
+        with FakeVault(youtube=live('old')) as v, mock.patch('social.call', side_effect=answer):
+            yc.connected(self.d, live('new'))
+        self.assertEqual(v.read('youtube')['access_token'], 'old')
+        self.assertEqual(v.read('youtube:UCnew')['access_token'], 'new')
+        self.assertEqual(yc.read(self.d)['default'], 'UCold')
+
+    def test_a_google_account_without_a_channel_is_refused(self):
+        empty = mock.Mock(); empty.json.return_value = {'items': []}
+        with FakeVault() as v, mock.patch('social.call', return_value=empty):
+            with self.assertRaises(ValueError):
+                yc.connected(self.d, live('x'))
+        self.assertEqual(v.store, {})
+
+    def test_make_default_and_remove(self):
+        with FakeVault() as v:
+            for cid, tok in (('UCa', 'a'), ('UCb', 'b'), ('UCc', 'c')):
+                with mock.patch('social.call', return_value=mine_answer(cid, cid[2:].upper())):
+                    yc.connected(self.d, live(tok))
+            yc.set_default(self.d, 'UCb')
+            self.assertEqual(yc.read(self.d)['default'], 'UCb')
+            yc.remove(self.d, 'UCb')                                          # the default goes: the next one takes over
+            self.assertNotIn('youtube:UCb', v.store)
+            reg = yc.read(self.d)
+            self.assertEqual((reg['default'], [c['id'] for c in reg['channels']]), ('UCa', ['UCa', 'UCc']))
+            yc.remove(self.d, 'UCa')
+            self.assertNotIn('youtube', v.store)
+            self.assertEqual(yc.read(self.d)['default'], 'UCc')
+            with self.assertRaises(ValueError):
+                yc.set_default(self.d, 'UCgone')
+            with self.assertRaises(ValueError):
+                yc.remove(self.d, 'UCgone')
+
+    def test_resolve_picks_the_default_or_refuses_an_unknown_channel(self):
+        self.assertEqual(yc.resolve(self.d), ('', 'youtube'))                     # nothing registered: the old single connection
+        with FakeVault():
+            for cid in ('UCa', 'UCb'):
+                with mock.patch('social.call', return_value=mine_answer(cid, cid)):
+                    yc.connected(self.d, live(cid))
+        self.assertEqual(yc.resolve(self.d), ('UCa', 'youtube:UCa'))
+        self.assertEqual(yc.resolve(self.d, 'UCb'), ('UCb', 'youtube:UCb'))
+        with self.assertRaises(ValueError) as caught:
+            yc.resolve(self.d, 'UCgone')
+        self.assertEqual(str(caught.exception), 'That YouTube channel is not connected any more.')
+
+
+class Tokens(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        (Path(self.d) / 'youtube_channels.json').write_text(json.dumps(
+            {'default': 'UCb', 'channels': [{'id': 'UCa', 'name': 'A', 'key': 'youtube'}, {'id': 'UCb', 'name': 'B', 'key': 'youtube:UCb'}]}),
+            encoding='utf-8')
+        self._data = mock.patch.object(social_accounts, 'DATA', self.d)
+        self._data.start()
+        self.addCleanup(self._data.stop)
+
+    def test_each_channel_uses_its_own_tokens(self):
+        with FakeVault(youtube=live('tok-a'), youtube__UCb=live('tok-b')):
+            self.assertEqual(social_accounts.access_token('youtube:UCa'), 'tok-a')     # the old key
+            self.assertEqual(social_accounts.access_token('youtube:UCb'), 'tok-b')
+            self.assertEqual(social_accounts.access_token('youtube'), 'tok-b')         # plain 'youtube' = the default channel
+
+    def test_an_expired_token_is_renewed_under_that_channels_key(self):
+        stale = {'access_token': 'old-b', 'refresh_token': 'rb', 'expires_at': 0}
+        with FakeVault(youtube=live('tok-a'), youtube__UCb=stale) as v, \
+                mock.patch.object(social_accounts, 'config', return_value=('cid', 'secret', 'http://127.0.0.1/cb')) as cfg, \
+                mock.patch.object(social_accounts, 'exchange', return_value={'access_token': 'new-b', 'expires_at': time.time() + 3600}) as ex:
+            self.assertEqual(social_accounts.access_token('youtube:UCb'), 'new-b')
+        cfg.assert_called_with('youtube')
+        self.assertEqual(ex.call_args[0][0], social_accounts.PROVIDERS['youtube'][1])
+        self.assertEqual(ex.call_args[0][1]['refresh_token'], 'rb')
+        self.assertEqual(v.read('youtube:UCb')['access_token'], 'new-b')
+        self.assertEqual(v.read('youtube')['access_token'], 'tok-a')
+
+    def test_other_platforms_cannot_use_a_channel_suffix(self):
+        with self.assertRaises(ValueError):
+            social_accounts.access_token('tiktok:x')
+
+    def test_youtube_sign_in_asks_which_account(self):
+        with mock.patch.object(social_accounts, 'config', return_value=('cid', '', 'http://127.0.0.1:8770/social-callback')), \
+                mock.patch.object(social_accounts, 'vault', return_value={}):
+            url = social_accounts.begin('youtube')['url']
+        self.assertIn('prompt=select_account+consent', url)
+        self.assertIn('access_type=offline', url)
+
+    def test_finish_registers_the_youtube_channel(self):
+        with mock.patch.object(social_accounts, 'config', return_value=('cid', '', 'http://127.0.0.1:8770/social-callback')), \
+                mock.patch.object(social_accounts, 'vault', return_value={}):
+            url = social_accounts.begin('youtube')['url']
+        state = url.split('state=')[1].split('&')[0]
+        with mock.patch.object(social_accounts, 'config', return_value=('cid', '', 'http://127.0.0.1:8770/social-callback')), \
+                mock.patch.object(social_accounts, 'exchange', return_value=live('fresh')), \
+                mock.patch('youtube_channels.connected', return_value={'id': 'UCc', 'name': 'C'}) as conn, \
+                mock.patch.object(social_accounts, 'vault') as vault:
+            out = social_accounts.finish(f'http://127.0.0.1:8770/social-callback?state={state}&code=abc')
+        self.assertEqual(out, {'platform': 'youtube', 'channel': 'C'})
+        self.assertEqual(conn.call_args[0][0], self.d)
+        vault.assert_not_called()                     # connected() stores the tokens under the channel's key
+
+
+if __name__ == '__main__':
+    unittest.main()

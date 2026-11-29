@@ -23,6 +23,7 @@ PROVIDERS={
 }
 pending={}
 lock=threading.RLock()
+DATA=None          # the app's data folder (set by attach): where youtube_channels.json lives
 
 
 def config(platform):
@@ -58,6 +59,25 @@ def vault(platform,value=None):
         raise ValueError("Install keyring and unlock the OS credential store, or configure a platform token in the environment.") from None
 
 
+def forget(key):
+    """Delete the tokens saved under `key` from the credential store."""
+    try:
+        import keyring
+        try:keyring.delete_password("NeonClipping Social",key)
+        except keyring.errors.PasswordDeleteError:pass
+    except Exception:
+        raise ValueError("Could not remove the account from the Windows credential store.") from None
+
+
+def _key(platform):
+    """(provider, credential-store key) for "youtube" (the default channel), "youtube:<channel id>" or another platform."""
+    base=str(platform).split(":",1)[0]
+    if base not in PROVIDERS or (base!="youtube" and base!=platform):raise ValueError("Unknown platform.")
+    if base!="youtube":return base,base
+    import youtube_channels
+    return base,youtube_channels.vault_key(DATA,platform)
+
+
 def begin(platform):
     client,_,redirect=config(platform)
     if os.getenv("NEONCLIPPING_"+platform.upper()+"_TOKEN"):
@@ -75,7 +95,7 @@ def begin(platform):
         digest=hashlib.sha256(verifier.encode())
         challenge=digest.hexdigest() if platform=="tiktok" else base64.urlsafe_b64encode(digest.digest()).decode().rstrip("=")
         args.update(code_challenge=challenge,code_challenge_method="S256")      # TikTok desktop login wants the hex SHA256
-    if platform=="youtube":args.update(access_type="offline",prompt="consent")
+    if platform=="youtube":args.update(access_type="offline",prompt="select_account consent")     # pick any Google account / brand channel
     return {"url":PROVIDERS[platform][0]+"?"+urlencode(args)}
 
 
@@ -112,16 +132,20 @@ def finish(raw):
     if platform=="instagram":
         result=exchange("https://graph.instagram.com/access_token",{"grant_type":"ig_exchange_token","client_secret":secret,
                         "access_token":result["access_token"]},"GET")
+    if platform=="youtube" and DATA is not None:          # one of several channels: stored under that channel's own key
+        import youtube_channels
+        return {"platform":platform,"channel":youtube_channels.connected(DATA,result)["name"]}
     vault(platform,result)
     return {"platform":platform}
 
 
 def access_token(platform):
-    if platform not in PROVIDERS:raise ValueError("Unknown platform.")
+    """A valid access token for "youtube" (the default channel), "youtube:<channel id>", "instagram" or "tiktok"."""
+    platform,key=_key(platform)
     env=os.getenv("NEONCLIPPING_"+platform.upper()+"_TOKEN")
     if env:return env
     with lock:
-        record=vault(platform)
+        record=vault(key)
         if not record.get("access_token"):raise ValueError("Connect your account first.")
         if record.get("expires_at",0)>time.time()+(86400 if platform=="instagram" else 120):return record["access_token"]
         if platform=="instagram":
@@ -132,11 +156,13 @@ def access_token(platform):
             payload={"client_key" if platform=="tiktok" else "client_id":client,"refresh_token":record["refresh_token"],"grant_type":"refresh_token"}
             if secret:payload["client_secret"]=secret
             result=exchange(PROVIDERS[platform][1],payload)
-        vault(platform,{**record,**result})
+        vault(key,{**record,**result})
         return result["access_token"]
 
 
-def attach(app):
+def attach(app,data=None):
+    global DATA
+    if data is not None:DATA=data
     from fastapi.responses import HTMLResponse
     class RedactCallback(logging.Filter):
         def filter(self,record):
@@ -177,6 +203,6 @@ def attach(app):
         <p id="message">Connecting your account…</p><script>
         const redirect=location.href;history.replaceState(null,'',location.pathname);
         fetch('/social/authorize',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({redirect})})
-        .then(async r=>{const v=await r.json();document.getElementById('message').textContent=r.ok?'Account connected. Return to Clipynator and check the account.':v.detail;})
+        .then(async r=>{const v=await r.json();document.getElementById('message').textContent=r.ok?(v.channel?'Connected '+v.channel+'. ':'Account connected. ')+'Return to Clipynator and check the account.':v.detail;})
         .catch(()=>document.getElementById('message').textContent='The local app could not finish authorization.');
         </script>""",headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})

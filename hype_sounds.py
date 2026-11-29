@@ -1,0 +1,238 @@
+"""Hype edit: the sound library. Packs live in data/sounds/<pack>/sounds.json (one level deep); the meme pack's tags come
+from MEME by file name, the seven basics are generated once with FFmpeg, and data/sounds/music holds the music beds."""
+import hashlib
+import json
+import logging
+import subprocess
+from pathlib import Path
+
+import hype
+
+log = logging.getLogger(__name__)
+
+BASICS = {'whoosh': .45, 'boom': .9, 'impact': .5, 'riser': 1.2, 'ding': 1.0, 'pop': .15, 'sting': 1.2}
+_LIMIT = 'alimiter=limit=0.85:level=disabled'                  # -1.4 dBFS peak ceiling, no auto-levelling
+_WHOOSH = ('anoisesrc=d=0.45:c=pink:r=48000:a=0.9', 'lowpass=f=3200,highpass=f=300,volume=4,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.25')
+_RECIPES = {
+    'whoosh': _WHOOSH,
+    'boom': ("aevalsrc='0.9*sin(2*PI*(110*t-60*t*t))*exp(-4*t)':d=0.9:s=48000", 'afade=t=in:d=0.004,afade=t=out:st=0.78:d=0.12'),
+    'impact': ("aevalsrc='0.8*sin(2*PI*(180*t-150*t*t))*exp(-9*t)+0.3*(random(0)*2-1)*exp(-30*t)':d=0.5:s=48000",
+               'afade=t=in:d=0.002,afade=t=out:st=0.4:d=0.1'),
+    'riser': ("aevalsrc='0.6*sin(2*PI*(200*t+330*t*t))*(t/1.2)':d=1.2:s=48000", 'volume=1.5,afade=t=out:st=1.12:d=0.08'),
+    'ding': ("aevalsrc='0.6*(sin(2*PI*880*t)*exp(-5*t)+0.4*sin(2*PI*1760*t)*exp(-8*t))':d=1.0:s=48000",
+             'afade=t=in:d=0.002,afade=t=out:st=0.9:d=0.1'),
+    'pop': ("aevalsrc='0.9*sin(2*PI*(900*t-3000*t*t))*exp(-25*t)':d=0.15:s=48000", 'afade=t=in:d=0.001,afade=t=out:st=0.12:d=0.03'),
+    'sting': ("aevalsrc='0.3*(sin(2*PI*220*t)+sin(2*PI*277.18*t)+sin(2*PI*329.63*t)+0.5*sin(2*PI*440*t))*exp(-2.5*t)':d=1.2:s=48000",
+              'afade=t=in:d=0.005,afade=t=out:st=1.1:d=0.1'),
+}
+
+_generic = lambda *tags: (tags, False)       # noqa: E731
+_famous = lambda *tags: (tags, True)         # noqa: E731
+MEME = {
+    '01-windows-error.wav': _famous('fail', 'shock'),
+    '02-microsoft-windows-startup.wav': _famous('transition', 'sting'),
+    '03-goat-scream.wav': _generic('laugh', 'shock'),
+    '04-who-are-you.wav': _generic('shock'),
+    '05-fbi-open-up.wav': _generic('impact', 'shock'),
+    '06-dramatic-fart.wav': _generic('laugh'),
+    '07-taco-bell.wav': _famous('impact', 'hype'),
+    '08-a-few-moments-later.wav': _famous('transition'),
+    '09-gta-5-wasted.wav': _famous('fail', 'shock'),
+    '10-distorted-windows-startup.wav': _famous('fail', 'transition'),
+    '11-no-god-please-no.wav': _generic('shock'),
+    '12-oh-my-god-ninja.wav': _famous('shock', 'hype'),
+    '13-heavenly-music.wav': _famous('wholesome', 'sting'),
+    '14-dramatic-sound.wav': _generic('sting', 'shock'),
+    '15-just-do-it.wav': _famous('hype'),
+    '16-hey-that-s-pretty-good.wav': _famous('wholesome', 'laugh'),
+    '17-2-hours-later.wav': _famous('transition'),
+    '18-dolphins.wav': _famous('wholesome', 'laugh'),
+    '19-drum-roll.wav': _generic('riser'),
+    '20-mario-kart-start.wav': _famous('riser', 'hype'),
+    '21-easy.wav': _famous('hype', 'wholesome'),
+    '22-explosion.wav': _generic('boom', 'impact'),
+    '23-hey-what-happened.wav': _generic('shock'),
+    '24-crowd-laughing.wav': _generic('laugh'),
+    '25-inception-horns.wav': _famous('boom', 'sting'),
+    '26-rubber-duck.wav': _generic('pop', 'laugh'),
+    '27-cartoon-running.wav': _generic('whoosh'),
+    '28-falcon-punch.wav': _famous('impact', 'hype'),
+    '29-crickets.wav': _generic('awkward'),
+    '30-distortion.wav': _generic('impact', 'boom'),
+    '31-shots-fired.wav': _generic('impact'),
+    '32-titanic-flute-fail.wav': _famous('fail', 'sting'),
+}
+
+_usable_cache = {}
+
+
+def sounds_dir(data):
+    path = Path(data) / 'sounds'
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def usable(path):
+    """True when ffprobe finds an audio stream with a duration above zero (cached per path, mtime and size)."""
+    path = Path(path)
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if key in _usable_cache:
+        return _usable_cache[key]
+    ok = False
+    try:
+        run = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_type:format=duration',
+                              '-of', 'json', str(path)], capture_output=True, text=True, timeout=30)
+        info = json.loads(run.stdout or '{}')
+        ok = run.returncode == 0 and bool(info.get('streams')) and float(info.get('format', {}).get('duration') or 0) > 0
+    except Exception:      # noqa: BLE001 - a broken file or a missing ffprobe is just "not usable"
+        ok = False
+    _usable_cache[key] = ok
+    return ok
+
+
+def _make_basic(name, target):
+    source, filters = _RECIPES[name]
+    tmp = target.with_name(f'.{name}.tmp.wav')
+    cmd = ['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', source, '-af', f'{filters},{_LIMIT}', '-ac', '2', '-ar', '48000',
+           '-c:a', 'pcm_s16le', '-t', f'{BASICS[name]}', str(tmp)]
+    try:
+        run = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        if run.returncode != 0:
+            raise RuntimeError(run.stderr.strip()[-300:])
+        tmp.replace(target)
+        return True
+    except Exception as e:      # noqa: BLE001 - never raised: that cue is simply silent
+        log.warning('hype basic sound %s could not be generated: %s', name, e)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def ensure_basics(data):
+    """Write the missing or unusable basics (and basic/sounds.json). Existing good files are left alone."""
+    folder = sounds_dir(data) / 'basic'
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for name in BASICS:
+        target = folder / f'{name}.wav'
+        if (target.exists() and usable(target)) or _make_basic(name, target):
+            paths.append(target)
+    rows = [{'file': f'{p.stem}.wav', 'name': p.stem, 'seconds': BASICS[p.stem], 'tags': [p.stem], 'famous': False} for p in paths]
+    text = json.dumps(rows, indent=1)
+    index = folder / 'sounds.json'
+    try:
+        if not index.exists() or index.read_text(encoding='utf-8') != text:
+            index.write_text(text, encoding='utf-8')
+    except OSError as e:
+        log.warning('hype basics index could not be written: %s', e)
+    return paths
+
+
+def _clean_tags(value):
+    return [t for t in value if isinstance(t, str) and t] if isinstance(value, list) else None
+
+
+def library(data):
+    """Every sound of every pack: {'file': '<pack>/<name>', 'name', 'seconds', 'tags', 'famous', 'pack'}, sorted by (pack, file)."""
+    root = sounds_dir(data)
+    out = []
+    for folder in sorted(p for p in root.iterdir() if p.is_dir() and p.name != 'music'):
+        try:
+            rows = json.loads((folder / 'sounds.json').read_text(encoding='utf-8'))
+            if isinstance(rows, dict):
+                rows = rows.get('sounds')
+            if not isinstance(rows, list):
+                continue
+        except (OSError, ValueError):
+            continue
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get('file'), str):
+                continue
+            name = row['file']
+            if '/' in name or '\\' in name or name.startswith('.') or not (folder / name).is_file():
+                continue
+            tags, famous = _clean_tags(row.get('tags')), row.get('famous')
+            if folder.name == 'meme' and name in MEME:
+                tags = list(MEME[name][0]) if tags is None else tags
+                famous = MEME[name][1] if not isinstance(famous, bool) else famous
+            try:
+                seconds = round(float(row.get('seconds') or 0), 3)
+            except (TypeError, ValueError):
+                seconds = 0.0
+            out.append({'file': f'{folder.name}/{name}', 'name': str(row.get('name') or Path(name).stem), 'seconds': seconds,
+                        'tags': tags or [], 'famous': famous if isinstance(famous, bool) else False, 'pack': folder.name})
+    out.sort(key=lambda e: (e['pack'], e['file']))
+    return out
+
+
+def _index(seed, count):
+    return int(hashlib.sha1(str(seed).encode('utf-8')).hexdigest(), 16) % count
+
+
+def pick(lib, tags, famous, seed, used=()):
+    """The file for the first tag that has candidates (famous ones only when `famous`), seeded and avoiding `used`."""
+    for tag in tags:
+        found = [e for e in lib if tag in e.get('tags', ()) and (famous or not e.get('famous'))]
+        if not found:
+            continue
+        fresh = [e for e in found if e['file'] not in used]
+        found = fresh or found
+        return found[_index(seed, len(found))]['file']
+    return None
+
+
+def music_tracks(data):
+    folder = sounds_dir(data) / 'music'
+    if not folder.is_dir():
+        return []
+    return sorted(p.name for p in folder.iterdir() if p.is_file() and p.suffix.lower() in hype.MUSIC_EXT)
+
+
+def music_for(data, choice, seed):
+    """None for 'none' or nothing usable; 'auto' picks a track by seed; a name is used only when it exists and plays."""
+    if choice == 'none' or not isinstance(choice, str):
+        return None
+    folder = sounds_dir(data) / 'music'
+    if choice == 'auto':
+        tracks = [t for t in music_tracks(data) if usable(folder / t)]
+        return folder / tracks[_index(seed, len(tracks))] if tracks else None
+    if choice not in music_tracks(data):
+        return None
+    path = folder / choice
+    return path if usable(path) else None
+
+
+def path_of(data, file):
+    """The file's path when it stays inside data/sounds and exists, else None."""
+    if not isinstance(file, str) or not file or '\\' in file or ':' in file or file.startswith('/'):
+        return None
+    root = sounds_dir(data).resolve()
+    try:
+        path = (root / file).resolve()
+        path.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    return path if path.is_file() else None
+
+
+def attach(app, data):
+    from fastapi import HTTPException
+    from fastapi.responses import FileResponse
+
+    @app.get('/hype/sounds')
+    def sounds():
+        ensure_basics(data)
+        return {'sounds': library(data), 'music': music_tracks(data)}
+
+    @app.get('/hype/sound/{pack}/{name}')
+    def sound(pack: str, name: str):
+        path = path_of(data, f'{pack}/{name}')
+        if path is None:
+            raise HTTPException(404, 'Sound not found.')
+        return FileResponse(path)

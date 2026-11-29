@@ -1109,6 +1109,7 @@ attach_reedit(app,DATA,state,probe,export,app.neon['save'])
 import bundles
 import editor_export;editor_export.attach(app,DATA,probe)
 bundles.attach(app,DATA)
+import hype_sounds;hype_sounds.attach(app,DATA)
 
 import jobs
 import social, social_accounts

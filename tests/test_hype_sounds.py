@@ -1,0 +1,205 @@
+"""Hype sound library: meme-pack tags, FFmpeg-generated basics, music folder, picking and the two endpoints."""
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import hype_sounds
+
+try:
+    import static_ffmpeg
+    static_ffmpeg.add_paths()
+    FFMPEG = subprocess.run(['ffmpeg', '-version'], capture_output=True).returncode == 0
+except Exception:      # noqa: BLE001
+    FFMPEG = False
+
+FAMOUS = {'01-windows-error', '02-microsoft-windows-startup', '10-distorted-windows-startup', '09-gta-5-wasted',
+          '20-mario-kart-start', '07-taco-bell', '08-a-few-moments-later', '17-2-hours-later', '25-inception-horns',
+          '13-heavenly-music', '15-just-do-it', '12-oh-my-god-ninja', '16-hey-that-s-pretty-good', '21-easy',
+          '28-falcon-punch', '18-dolphins', '32-titanic-flute-fail'}
+GENERIC = {'03-goat-scream': ['laugh', 'shock'], '04-who-are-you': ['shock'], '05-fbi-open-up': ['impact', 'shock'],
+           '06-dramatic-fart': ['laugh'], '11-no-god-please-no': ['shock'], '14-dramatic-sound': ['sting', 'shock'],
+           '19-drum-roll': ['riser'], '22-explosion': ['boom', 'impact'], '23-hey-what-happened': ['shock'],
+           '24-crowd-laughing': ['laugh'], '26-rubber-duck': ['pop', 'laugh'], '27-cartoon-running': ['whoosh'],
+           '29-crickets': ['awkward'], '30-distortion': ['impact', 'boom'], '31-shots-fired': ['impact']}
+
+
+def tone(path, seconds=.3):
+    subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', f'sine=f=440:d={seconds}', '-ar', '48000', str(path)], check=True)
+
+
+def probe(path):
+    out = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a:0',
+                          '-show_entries', 'stream=sample_rate,channels,codec_name:format=duration',
+                          '-of', 'json', str(path)], capture_output=True, text=True, check=True).stdout
+    data = json.loads(out)
+    stream = data['streams'][0]
+    return int(stream['sample_rate']), stream['channels'], stream['codec_name'], float(data['format']['duration'])
+
+
+def peak_db(path):
+    err = subprocess.run(['ffmpeg', '-v', 'info', '-i', str(path), '-af', 'volumedetect', '-f', 'null', '-'],
+                         capture_output=True, text=True).stderr
+    return float(re.search(r'max_volume: (-?[\d.]+) dB', err).group(1))
+
+
+class Temp(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, True)
+
+
+class Mapping(unittest.TestCase):
+    def test_meme_mapping(self):
+        self.assertEqual(len(hype_sounds.MEME), 32)
+        self.assertEqual({k for k, v in hype_sounds.MEME.items() if v[1]}, {n + '.wav' for n in FAMOUS})
+        for name, tags in GENERIC.items():
+            self.assertEqual(list(hype_sounds.MEME[name + '.wav'][0]), tags, name)
+            self.assertFalse(hype_sounds.MEME[name + '.wav'][1])
+        allowed = {'fail', 'sting', 'riser', 'boom', 'impact', 'wholesome', 'hype', 'shock', 'laugh', 'transition'}
+        for name in FAMOUS:
+            tags = hype_sounds.MEME[name + '.wav'][0]
+            self.assertTrue(tags and set(tags) <= allowed, name)
+
+
+@unittest.skipUnless(FFMPEG, 'ffmpeg not available')
+class Library(Temp):
+    def test_basics_generated(self):
+        paths = hype_sounds.ensure_basics(self.d)
+        self.assertEqual({p.stem for p in paths}, set(hype_sounds.BASICS))
+        before = {}
+        for name, seconds in hype_sounds.BASICS.items():
+            p = hype_sounds.sounds_dir(self.d) / 'basic' / f'{name}.wav'
+            self.assertTrue(p.exists(), name)
+            rate, channels, codec, duration = probe(p)
+            self.assertEqual((rate, channels, codec), (48000, 2, 'pcm_s16le'))
+            self.assertAlmostEqual(duration, seconds, delta=.05, msg=name)
+            self.assertLessEqual(peak_db(p), -1.0, name)
+            before[name] = p.stat().st_mtime_ns
+        hype_sounds.ensure_basics(self.d)
+        after = {n: (hype_sounds.sounds_dir(self.d) / 'basic' / f'{n}.wav').stat().st_mtime_ns for n in before}
+        self.assertEqual(before, after)
+
+    def test_unusable_basic_is_rewritten(self):
+        hype_sounds.ensure_basics(self.d)
+        bad = hype_sounds.sounds_dir(self.d) / 'basic' / 'pop.wav'
+        bad.write_text('junk')
+        hype_sounds.ensure_basics(self.d)
+        self.assertTrue(hype_sounds.usable(bad))
+
+    def test_library(self):
+        pack = hype_sounds.sounds_dir(self.d) / 'meme'
+        pack.mkdir()
+        rows = []
+        for name in ('09-gta-5-wasted', '22-explosion', '24-crowd-laughing'):
+            tone(pack / f'{name}.wav')
+            rows.append({'file': f'{name}.wav', 'name': name, 'seconds': .3})
+        tone(pack / 'own.wav')
+        rows.append({'file': 'own.wav', 'name': 'own', 'seconds': .3, 'tags': ['ding']})
+        rows.append({'file': 'gone.wav', 'name': 'gone', 'seconds': 1})
+        (pack / 'sounds.json').write_text(json.dumps(rows))
+        library = hype_sounds.library(self.d)
+        lib = {e['file']: e for e in library}
+        self.assertEqual(lib['meme/22-explosion.wav']['tags'], ['boom', 'impact'])
+        self.assertFalse(lib['meme/22-explosion.wav']['famous'])
+        self.assertTrue(lib['meme/09-gta-5-wasted.wav']['famous'])
+        self.assertEqual(lib['meme/own.wav']['tags'], ['ding'])
+        self.assertFalse(lib['meme/own.wav']['famous'])
+        self.assertNotIn('meme/gone.wav', lib)
+        self.assertEqual(lib['meme/22-explosion.wav']['pack'], 'meme')
+        keys = [(e['pack'], e['file']) for e in library]
+        self.assertEqual(keys, sorted(keys))
+
+    def test_corrupt_pack_skipped(self):
+        pack = hype_sounds.sounds_dir(self.d) / 'bad'
+        pack.mkdir()
+        (pack / 'sounds.json').write_text('{not json')
+        tone(pack / 'x.wav')
+        hype_sounds.ensure_basics(self.d)
+        files = [e['file'] for e in hype_sounds.library(self.d)]
+        self.assertFalse([f for f in files if f.startswith('bad/')])
+        self.assertIn('basic/boom.wav', files)
+
+    def test_no_packs_basics_only(self):
+        hype_sounds.ensure_basics(self.d)
+        lib = hype_sounds.library(self.d)
+        self.assertEqual([e['file'] for e in lib], sorted(f'basic/{n}.wav' for n in hype_sounds.BASICS))
+        self.assertEqual(hype_sounds.pick(lib, ('laugh', 'pop'), False, 's'), 'basic/pop.wav')
+
+    def test_usable(self):
+        hype_sounds.ensure_basics(self.d)
+        junk = self.d / 'x.wav'
+        junk.write_text('not audio')
+        self.assertFalse(hype_sounds.usable(junk))
+        self.assertFalse(hype_sounds.usable(self.d / 'nope.wav'))
+        self.assertTrue(hype_sounds.usable(hype_sounds.sounds_dir(self.d) / 'basic' / 'boom.wav'))
+
+    def test_music(self):
+        music = hype_sounds.sounds_dir(self.d) / 'music'
+        music.mkdir()
+        self.assertEqual(hype_sounds.music_tracks(self.d), [])
+        self.assertIsNone(hype_sounds.music_for(self.d, 'auto', 's'))
+        tone(music / 'b.wav', 1)
+        tone(music / 'a.wav', 1)
+        (music / 'notes.txt').write_text('x')
+        self.assertEqual(hype_sounds.music_tracks(self.d), ['a.wav', 'b.wav'])
+        self.assertIsNone(hype_sounds.music_for(self.d, 'none', 's'))
+        first = hype_sounds.music_for(self.d, 'auto', 's')
+        self.assertEqual(first, hype_sounds.music_for(self.d, 'auto', 's'))
+        self.assertIn(first.name, ('a.wav', 'b.wav'))
+        self.assertEqual(hype_sounds.music_for(self.d, 'b.wav', 's').name, 'b.wav')
+        self.assertIsNone(hype_sounds.music_for(self.d, 'missing.wav', 's'))
+        (music / 'bad.mp3').write_text('junk')
+        self.assertIsNone(hype_sounds.music_for(self.d, 'bad.mp3', 's'))
+
+    def test_endpoints(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        app = FastAPI()
+        hype_sounds.attach(app, self.d)
+        client = TestClient(app)
+        got = client.get('/hype/sounds').json()
+        self.assertIn('basic/boom.wav', [s['file'] for s in got['sounds']])
+        self.assertEqual(got['music'], [])
+        self.assertEqual(client.get('/hype/sound/basic/boom.wav').status_code, 200)
+        self.assertEqual(client.get('/hype/sound/basic/..%2F..%2Fapp.py').status_code, 404)
+        self.assertEqual(client.get('/hype/sound/basic/none.wav').status_code, 404)
+
+
+class Pick(unittest.TestCase):
+    LIB = [{'file': f'm/{i}.wav', 'tags': ['laugh'] if i % 2 else ['shock'], 'famous': i % 3 == 0} for i in range(12)]
+
+    def famous_of(self, file):
+        return next(e for e in self.LIB if e['file'] == file)['famous']
+
+    def test_pick(self):
+        for i in range(50):
+            self.assertFalse(self.famous_of(hype_sounds.pick(self.LIB, ('laugh', 'shock'), False, f's{i}')))
+            self.assertFalse(self.famous_of(hype_sounds.pick(self.LIB, ('shock',), False, f's{i}')))
+        self.assertTrue(any(self.famous_of(hype_sounds.pick(self.LIB, ('shock',), True, f's{i}')) for i in range(50)))
+        self.assertEqual(hype_sounds.pick(self.LIB, ('laugh',), False, 'x'), hype_sounds.pick(self.LIB, ('laugh',), False, 'x'))
+        first = hype_sounds.pick(self.LIB, ('laugh',), False, 'x')
+        for i in range(20):
+            self.assertNotEqual(hype_sounds.pick(self.LIB, ('laugh',), False, f'x{i}', used=(first,)), first)
+        self.assertIsNone(hype_sounds.pick(self.LIB, ('nope',), True, 's'))
+        only = [{'file': 'a/x.wav', 'tags': ['pop'], 'famous': False}]
+        self.assertEqual(hype_sounds.pick(only, ('pop',), False, 's', used=('a/x.wav',)), 'a/x.wav')
+
+    def test_path_of_is_safe(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / 'x.wav').write_text('x')
+        for bad in ('../x.wav', 'C:/x.wav', 'basic/../../x.wav', '/x.wav', 'basic\\..\\..\\x.wav'):
+            self.assertIsNone(hype_sounds.path_of(d, bad), bad)
+        (hype_sounds.sounds_dir(d) / 'basic').mkdir()
+        (hype_sounds.sounds_dir(d) / 'basic' / 'ok.wav').write_text('x')
+        self.assertIsNotNone(hype_sounds.path_of(d, 'basic/ok.wav'))
+        self.assertIsNone(hype_sounds.path_of(d, 'basic/missing.wav'))
+
+
+if __name__ == '__main__':
+    unittest.main()

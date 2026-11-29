@@ -571,7 +571,8 @@
   const presetOn = name => { const p = capPresets && capPresets[name]; return !!p && Object.entries(p).every(([k, v]) => sameVal(st[k], v)); };
   function applyPreset(name) {
     const p = capPresets && capPresets[name]; if (!p) return;
-    commit(() => { for (const [k, v] of Object.entries(p)) { st[k] = v; touch(k); } st.captions = true; });
+    // the look options the preset does not set go back to unset (the style's own look), as on Create clips: Karaoke after Hype has no stars
+    commit(() => { for (const k of LOOK_KEYS) if (!(k in p) && st[k] !== '') { st[k] = ''; touch(k); } for (const [k, v] of Object.entries(p)) { st[k] = v; touch(k); } st.captions = true; });
     const tile = document.querySelector('#ed-pane [data-cpreset="' + name + '"]');
     if (tile) { tile.classList.add('just'); setTimeout(() => tile.classList.remove('just'), 900); }
     note('✓ ' + ((CAPTION_PRESETS.find(x => x[0] === name) || [, name])[1]) + ' preset applied. Change any control below to adjust it.');

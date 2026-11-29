@@ -1,5 +1,6 @@
 """Hype caption preset: two-tone lines (white + a rotating accent keyword line) with a glow, per-word pop-in, stage directions
 (*STARTS RECORDING*), star-censoring (caption_star) and the cam/game seam position."""
+import json
 import re
 import shutil
 import subprocess
@@ -42,7 +43,9 @@ def _dialogues(ass):
 class Star(unittest.TestCase):
     def test_star(self):
         cases = {'shit': 'sh*t', 'SHIT!': 'SH*T!', 'fucking': 'f*cking', 'Fuck,': 'F*ck,', 'ass': 'a*s', 'wtf': 'w*f',
-                 'class': 'class', 'assassin': 'assassin', 'hello': 'hello', '': ''}
+                 'class': 'class', 'assassin': 'assassin', 'hello': 'hello', 'Hello': 'Hello', 'shitake': 'shitake', '': '',
+                 "shit's": "sh*t's", "SHIT'S!": "SH*T'S!", 'holy-shit': 'holy-sh*t', 'Holy-Shit-Bro': 'Holy-Sh*t-Bro',
+                 'motherfucking': 'motherf*cking', 'MOTHERFUCKING!': 'MOTHERF*CKING!', 'oh shit, bro': 'oh sh*t, bro'}
         for text, want in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(captions.star(text), want)
@@ -161,6 +164,7 @@ class Preset(unittest.TestCase):
         self.assertIs(p['caption_star'], True)
         self.assertEqual(p['caption_style'], 'hype')
         self.assertEqual(p['caption_active'], '#B266FF')
+        self.assertEqual(p['caption_outline_w'], 3)      # R8: the reference has a thin outline
         self.assertIn('caption_star', caption_look.KEYS)
         self.assertEqual(caption_look.validate({'caption_star': True}), {'caption_star': True})
         self.assertEqual(caption_look.validate({'caption_star': False}), {'caption_star': False})
@@ -217,6 +221,32 @@ class JsLists(unittest.TestCase):
         self.assertIn('id="cl-caption_star"', html)
         for name in ('editor.js', 'extras.js', 'right-bar.js', 'capdraw.js'):
             self.assertIn('/assets/' + name + '?v=20261130-hy', html)
+
+    @unittest.skipUnless(NODE, 'Node.js is not installed')
+    def test_editor_preset_switch_resets_look(self):
+        """editor.js applyPreset (its real source, run under Node): Karaoke after Hype unsets the look keys Karaoke does not set,
+        so the stars and the 2 lines go and the Karaoke tile shows as picked."""
+        src = (ROOT / 'editor.js').read_text(encoding='utf-8')
+        grab = lambda pattern: re.search(pattern, src, re.S).group(0)
+        parts = [grab(r'const LOOK_KEYS = \[.*?\];'), grab(r'const CAPTION_PRESETS = \[.*?\];'), grab(r'const sameVal = [^\n]*'),
+                 grab(r'const presetOn = [^\n]*'), grab(r'function applyPreset\(name\) \{.*?\n  \}')]
+        code = ('const PRESETS=' + json.dumps(caption_look.PRESETS) + ';let st={touched:[]};' + '\n'.join(parts) +
+                ';\nconst capPresets=PRESETS,commit=f=>f(),note=()=>{},document={querySelector:()=>null};'
+                'const touch=k=>{if(LOOK_KEYS.includes(k)&&!st.touched.includes(k))st.touched.push(k);};'
+                "for(const k of LOOK_KEYS)st[k]='';"
+                "applyPreset('hype');const hype={star:st.caption_star,lines:st.caption_lines,on:presetOn('hype')};"
+                "applyPreset('karaoke');console.log(JSON.stringify({hype,star:st.caption_star,lines:st.caption_lines,"
+                "karaoke:presetOn('karaoke'),hypeOn:presetOn('hype'),touched:st.touched.includes('caption_star'),style:st.caption_style}));")
+        run = subprocess.run([NODE, '-e', code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        got = json.loads(run.stdout)
+        self.assertEqual(got['hype'], {'star': True, 'lines': 2, 'on': True})
+        self.assertEqual(got['star'], '')          # unset = off (write() stars only when caption_star is True)
+        self.assertEqual(got['lines'], '')
+        self.assertTrue(got['karaoke'])
+        self.assertFalse(got['hypeOn'])
+        self.assertTrue(got['touched'], 'a saved clip that had stars gets the key cleared on Apply')
+        self.assertEqual(got['style'], 'karaoke')
 
     @unittest.skipUnless(NODE, 'Node.js is not installed')
     def test_node_check(self):

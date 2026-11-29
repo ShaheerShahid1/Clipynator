@@ -59,7 +59,7 @@ PRESETS={
  'softneon':_preset('softneon','upper',2,'soft','none','color','fade',3,color='#E9FBFF',active='#39F3FF',outline='#0A2A44'),
  'comic':_preset('comic','upper',6,'hard','none','scale','bounce',3,color='#FFE600',active='#FFFFFF'),
  # Hype: white line + a keyword line in a colour that changes every group (captions.HYPE_ACCENTS), glow, swears starred
- 'hype':{**_preset('hype','upper',6,'off','none','color','pop',3,color='#FFFFFF',active='#B266FF',outline='#000000'),'caption_lines':2,'caption_star':True},
+ 'hype':{**_preset('hype','upper',3,'off','none','color','pop',3,color='#FFFFFF',active='#B266FF',outline='#000000'),'caption_lines':2,'caption_star':True},
 }
 
 # ---- measuring. Only the bundled fonts/*.ttf and the system Arial are measurable; any other font name measures as Arial.

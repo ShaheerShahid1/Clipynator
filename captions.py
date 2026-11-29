@@ -216,21 +216,29 @@ def safe(text):return str(text).replace('\\','/').replace('{','(').replace('}','
 # ---- star-censoring (caption_star): a swear keeps its first letter and loses its first vowel, SH*T, F*CK
 _SWEAR_ROOTS=('fuck','shit','bitch','damn','ass','asshole','bastard','dick','crap','piss','cunt','motherfucker','bullshit','goddamn','dumbass','wtf',
               'chutiya','bhenchod','madarchod','gandu','bsdk','bc','mc')
-SWEARS=frozenset(root+end for root in _SWEAR_ROOTS for end in ('','s','es','ed','er','ers','ing','in','y'))
+SWEARS=frozenset(root+end for root in _SWEAR_ROOTS+('motherfuck',) for end in ('','s','es','ed','er','ers','ing','in','y'))
+_STAR_FROM={'motherf':7}      # compound swears starred in their swear part: motherf*cking, not m*therfucking
 
-def _star_word(token):
-    i,j=0,len(token)
-    while i<j and not token[i].isalnum():i+=1
-    while j>i and not token[j-1].isalnum():j-=1
-    core=token[i:j]
-    if len(core)<2 or core.lower() not in SWEARS:return token
-    at=next((x for x in range(1,len(core)-1) if core[x].lower() in 'aeiou'),1)
-    return token[:i]+core[:at]+'*'+core[at+1:]+token[j:]
+def _star_part(part):
+    """One hyphen-free piece of a word, starred in place when its letters/digits (apostrophes and other marks left out), or the
+    letters before its first mark ("shit" in "shit's"), are a swear."""
+    pos=[i for i,ch in enumerate(part) if ch.isalnum()]
+    if len(pos)<2:return part
+    lead=0
+    while lead<len(pos) and pos[lead]==pos[0]+lead:lead+=1      # the letters before the first mark inside the word
+    for n in (len(pos),lead):
+        core=''.join(part[i] for i in pos[:n]).lower()
+        if n<2 or core not in SWEARS:continue
+        start=next((v for k,v in _STAR_FROM.items() if core.startswith(k)),1)
+        at=next((x for x in range(start,n-1) if core[x] in 'aeiou'),start if start<n else 1)
+        return part[:pos[at]]+'*'+part[pos[at]+1:]
+    return part
 
 def star(text):
-    """`text` with each swear (SWEARS, by its lower-case letters/digits) starred at its first vowel after the first letter (else its
-    second letter); punctuation and letter case are kept: 'SHIT!' -> 'SH*T!', 'ass' -> 'a*s'."""
-    return re.sub(r'\S+',lambda m:_star_word(m.group(0)),str(text))
+    """`text` with each swear (SWEARS, matched on its lower-case letters/digits) starred at its first vowel after the first letter
+    (else its second letter), each hyphen part on its own; punctuation and letter case are kept: 'SHIT!' -> 'SH*T!',
+    "shit's" -> "sh*t's", 'holy-shit' -> 'holy-sh*t', 'ass' -> 'a*s'."""
+    return re.sub(r'\S+',lambda m:'-'.join(_star_part(p) for p in m.group(0).split('-')),str(text))
 
 PAUSE=0.6     # a silence this long always starts a new line: a word not yet spoken must not show next to one already said
 

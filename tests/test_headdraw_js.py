@@ -363,8 +363,9 @@ class HeadDrawJs(unittest.TestCase):
         self.assertIn('HeadDraw.lookName(', (ROOT / 'creator-style.js').read_text(encoding='utf-8'))
         self.assertEqual(node('console.log(JSON.stringify(D.lookName("impact2")))'), 'Impact (better)')
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
-        for name in ('right-bar.js', 'app.js', 'creator-style.js', 'capdraw.js', 'composer.js'):
+        for name in ('right-bar.js', 'creator-style.js', 'capdraw.js', 'composer.js'):
             self.assertIn('/assets/' + name + '?v=20261129-hd1"', index)
+        self.assertNotIn('/assets/app.js?v=20261128', index)        # app.js has a newer tag than the headings change (30 Nov: preview copies)
         self.assertIn('/assets/extras.js?v=20261129-hd2"', index)
         for name in ('headdraw.js', 'extras.js', 'right-bar.js', 'app.js', 'creator-style.js', 'capdraw.js'):
             out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)

@@ -480,3 +480,5 @@ const camReset=document.getElementById('cam-reset');if(camReset)camReset.onclick
  q('llm-test').onclick=async()=>{note('Testing...');try{await request('/llm/settings',{enabled:q('llm-on').checked,base_url:q('llm-url').value,model:q('llm-model').value,api_key:q('llm-key').value});q('llm-key').value='';const r=await request('/llm/test',{});await load();note(r.ok?('Works: '+r.model+' answered in '+r.ms+' ms'):('Failed: '+r.error));}catch(e){note(e.message);}};
  q('llm-forget').onclick=async()=>{try{await request('/llm/forget-key',{});await load();note('Key removed from this computer.');}catch(e){note(e.message);}};
  load();})();
+// Downloads always get the full-quality file: on other devices /media/<id> serves a light preview copy (proxies.py)
+document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[download]');if(!a)return;const h=a.getAttribute('href')||'';if(/^\/media\/[A-Za-z0-9]+$/.test(h))a.setAttribute('href',h+'?full=1');},true);

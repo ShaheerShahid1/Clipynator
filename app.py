@@ -11,7 +11,7 @@ import encoders  # picks NVENC / VideoToolbox / x264 by what works on this compu
 import languages
 import yt_dlp
 from standalone import attach, source_height, source_format, source_sort, quality_label, LONG_SECONDS
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse
 import uvicorn
 import math
@@ -63,10 +63,15 @@ async def upload(file:UploadFile=File(...)):
   p.unlink(missing_ok=True);raise HTTPException(400,'Choose a playable video file.')
  return {'id':id,**m}
 @app.get('/media/{id}')
-def media(id:str):
+def media(id:str,request:Request,full:int=0):
  if not id.isalnum():raise HTTPException(404)
  p=DATA/(id+'.mp4')
  if not p.exists():raise HTTPException(404)
+ import proxies      # other devices get a light 540p copy (proxies.py); downloads (?full=1) and this PC get the original
+ if not full and proxies.is_remote(request):
+  light=proxies.ready(DATA,id)
+  if light:return FileResponse(light,media_type='video/mp4')
+  proxies.request(DATA,id)
  return FileResponse(p,media_type='video/mp4')
 @app.get('/cover/{id}')
 def cover_image(id:str):
@@ -83,7 +88,7 @@ def cover_image(id:str):
 @app.get('/assets/{name}')
 def assets(name:str):
  if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio-page.js','studio-page.css','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','framedraw.js','headdraw.js','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','creator-content.js','theme.css','upload.js','library-filters.js','tasks.js','creator-style.js','people.js','feedback.js','library-stats.js','feedback.css','publish-card.js'):raise HTTPException(404)
- return FileResponse(ROOT/name)
+ return FileResponse(ROOT/name,headers={'Cache-Control':'public, max-age=604800'})      # every page link carries ?v=, so a change gets a new URL
 @app.post('/captions/preview')
 def caption_preview(b:dict):
  """Editor preview: the caption groups and look the export will burn in (captions.preview), placed like start_export places them."""

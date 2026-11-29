@@ -171,6 +171,13 @@ async def _announce(rid, others):
         await _remove_post(oid)
 
 
+def _uploaded_to(r):
+    """The channel name for an #uploaded line, when 2+ YouTube channels are connected; '' otherwise."""
+    import youtube_channels
+    reg = youtube_channels.read(_data)
+    return youtube_channels.name(_data, r.get('channel') or reg['legacy']) if len(reg['channels']) > 1 else ''
+
+
 async def _log_upload(rid):
     """The clip's one compact line in #uploaded, written once."""
     import discord
@@ -182,8 +189,9 @@ async def _log_upload(rid):
         return
     link = f"https://youtube.com/shorts/{r['youtube_id']}"
     when = time.strftime('%d %b %H:%M', time.localtime(r['decided'] or time.time()))
+    chan = _uploaded_to(r)
     e = discord.Embed(title=r['title'][:256], url=link, colour=0x3ddc84,
-                      description=f"▶ {link}" + (f" · 🎮 {r['streamer'][:60]}" if r['streamer'] else '') + f" · {when}")
+                      description=f"▶ {link}" + (f" · 📺 {chan[:60]}" if chan else '') + (f" · 🎮 {r['streamer'][:60]}" if r['streamer'] else '') + f" · {when}")
     try:
         msg = await _client.get_channel(_log_id).send(embed=e)
         autopost.update(_data, rid, log_id=str(msg.id))
@@ -395,7 +403,24 @@ def _buttons(rid, disabled=False):
         for n in range(1, 6):
             view.add_item(discord.ui.Button(label=f'{n}★', row=1, custom_id=f'clip:r{n}:{rid}',
                                             style=discord.ButtonStyle.primary if n <= stars else discord.ButtonStyle.secondary))
+        options = autopost.channel_options(_data, r) if r else []
+        if options:           # third row, with 2+ YouTube channels connected: which one Publish uploads to
+            view.add_item(discord.ui.Select(custom_id=f'clip:chan:{rid}', row=2, placeholder='📺 Upload to: pick a channel',
+                                            options=[discord.SelectOption(label=f"Upload to: {o['name']}"[:100], value=o['id'], emoji='📺',
+                                                                          default=o['selected']) for o in options[:25]]))
     return view
+
+
+def _channel_name(r):
+    """The YouTube channel a review goes to, when there is a choice (2+ channels connected); '' otherwise."""
+    return next((o['name'] for o in autopost.channel_options(_data, r) if o['selected']), '') if r else ''
+
+
+def _pick_channel(rid, values):
+    """The 📺 select on a review post: store the picked channel. Returns the note shown on the post; raises ValueError."""
+    cid = (values or [''])[0]
+    name = autopost.set_review_channel(_data, rid, cid)
+    return f'Publish uploads this to **{name}**.'
 
 
 def _embed(r, note=''):
@@ -406,6 +431,9 @@ def _embed(r, note=''):
     e.add_field(name='Score', value=str(r['score']))
     if r['streamer']:
         e.add_field(name='Creator', value=r['streamer'][:100])
+    channel = _channel_name(r) if r['status'] in ('pending', 'writing', 'failed', 'uploading') else ''
+    if channel:
+        e.add_field(name='Channel', value='📺 ' + channel[:100])
     tags = ', '.join(r['tags'])
     e.add_field(name=f"Tags ({len(r['tags'])})", value=(tags[:200] + ('…' if len(tags) > 200 else '')) or '—', inline=False)
     stars = autopost.rating(_data, r['clip'])
@@ -517,7 +545,8 @@ try:
             uploaded = autopost.youtube_uploads(_data)
             import learn
             for r in sorted(autopost.queue(_data, 1000), key=lambda x: x['decided'] or x['created']):   # catch up and tidy
-                done = uploaded.get(learn.moment_id(_data, r['clip']))
+                goes = autopost.target_channel(_data, r)                    # the same clip may still go to another channel
+                done = [u for u in uploaded.get(learn.moment_id(_data, r['clip']), []) if u['channel_id'] == goes]
                 if r['status'] == 'pending' and done:                       # uploaded elsewhere: not waiting any more
                     autopost.update(_data, r['id'], status='published', youtube_id=done[0]['id'], decided=done[0]['at'], log_id='dup')
                     await _remove_post(r['id'])
@@ -553,6 +582,14 @@ try:
             r = autopost.row(_data, rid)
             if not r:
                 await interaction.response.send_message('This clip is no longer in the queue.', ephemeral=True)
+                return
+            if action == 'chan':          # 📺 which YouTube channel Publish uploads to
+                try:
+                    note = _pick_channel(rid, (interaction.data or {}).get('values'))
+                except ValueError as e:
+                    await interaction.response.send_message(f'❗ {e}', ephemeral=True)
+                    return
+                await interaction.response.edit_message(embed=_embed(autopost.row(_data, rid), note), view=_buttons(rid))
                 return
             if action[:1] == 'r' and action[1:].isdigit():      # star buttons: same rating as the app's My clips
                 n = int(action[1:])
@@ -598,8 +635,9 @@ try:
                                                         view=_buttons(rid, True), attachments=[])
                 await _remove_post(rid, 5)
             elif action == 'pub':
+                where = _channel_name(r) or 'YouTube'
                 autopost.update(_data, rid, status='uploading')
-                await interaction.response.edit_message(embed=_embed(autopost.row(_data, rid), 'Uploading to YouTube…'), view=_buttons(rid, True))
+                await interaction.response.edit_message(embed=_embed(autopost.row(_data, rid), f'Uploading to {where}…'), view=_buttons(rid, True))
                 try:
                     vid = await asyncio.get_running_loop().run_in_executor(None, autopost.publish, _data, rid)
                 except ValueError as e:
@@ -607,7 +645,7 @@ try:
                         autopost.update(_data, rid, status='pending')      # failed before the upload started: back to waiting
                     await interaction.message.edit(embed=_embed(autopost.row(_data, rid), f'❗ Not uploaded: {e}'), view=_buttons(rid))
                     return
-                await interaction.message.edit(content=f'✅ Published: https://youtube.com/shorts/{vid} · logged in #uploaded',
+                await interaction.message.edit(content=f'✅ Published{" to " + where if where != "YouTube" else ""}: https://youtube.com/shorts/{vid} · logged in #uploaded',
                                                embed=None, view=_buttons(rid, True), attachments=[])
                 await _log_upload(rid)
                 await _remove_post(rid, 8)

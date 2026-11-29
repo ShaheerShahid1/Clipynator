@@ -535,49 +535,96 @@ def _clean_tags(tags):
     return out[:15]
 
 
-def _hashtags(tags):
-    out = ['#Shorts']
-    for t in tags:
-        h = '#' + re.sub(r'\W', '', t)
-        if len(h) > 2 and h.lower() not in (x.lower() for x in out):
+# Descriptions the owner's channel found work best on Shorts (29 Nov): one short story line with 1-2 emoji, then 8-15 lowercase
+# hashtags: the creator, their short name, the game, what happens, general reach tags, and #shorts #youtubeshorts last.
+STYLE_EXAMPLES = (
+    "Speed can't believe people actually think his GTA 6 gameplay is recorded after staying up for 49 hours to entertain his "
+    "viewers. 😭🔥 #ishowspeed #speed #gta6 #gta6gameplay #gaming #livestream #funny #viral #shorts #youtubeshorts",
+    "Speed helped a homeless NPC in GTA 6, then showed the same kindness in real life. ❤️🥹\n\n"
+    "#ishowspeed #speed #gta6 #kindness #wholesome #shorts",
+    "Speed couldn't believe his eyes when he found Watkins Auto Parts in GTA 6! His family's name in the game made him so "
+    "proud. 🥹❤️ #ishowspeed #speed #gta6 #gta6reaction #gaming #emotional #family #watkins #speedclips #ishowspeedclips "
+    "#shorts #youtubeshorts #viralshorts #gta6gameplay #gta",
+)
+# well-known games -> the hashtags people search for (used when the AI is off, and to top up the AI's list)
+GAME_TAGS = {'grand theft auto vi': ('gta6', 'gta6gameplay', 'gta'), 'grand theft auto v': ('gta5', 'gta'),
+             'gta vi': ('gta6', 'gta6gameplay', 'gta'), 'gta 6': ('gta6', 'gta6gameplay', 'gta'), 'gta v': ('gta5', 'gta'),
+             'minecraft': ('minecraft',), 'fortnite': ('fortnite',), 'valorant': ('valorant',), 'roblox': ('roblox',),
+             'call of duty': ('cod', 'callofduty'), 'counter-strike 2': ('cs2',), 'ea sports fc 25': ('fc25', 'eafc')}
+END_TAGS = ('shorts', 'youtubeshorts')
+
+
+def _tag(word):
+    return re.sub(r'[^\w]', '', str(word or '').lower())
+
+
+def _hashtags(tags, streamer='', aliases=(), game='', ordered=False):
+    """8-15 lowercase hashtags in the order that works: creator, short name, game, the moment's own tags, reach tags,
+    then #shorts #youtubeshorts. `ordered`: `tags` are the AI's hashtags, already in that order; only the creator and the
+    game are added when it left them out."""
+    g = str(game or '').strip().lower()
+    game_first = list(GAME_TAGS.get(g, ())[:1]) or ([_tag(game)] if game else [])
+    if ordered:
+        first = [_tag(streamer)] + [_tag(t) for t in tags[:2]] + game_first
+        rest = [_tag(t) for t in tags[2:]] + list(GAME_TAGS.get(g, ())[1:]) + ['gaming']
+    else:
+        first = [_tag(streamer)] + [_tag(a) for a in aliases][:2] + game_first
+        rest = [_tag(t) for t in tags] + list(GAME_TAGS.get(g, ())[1:]) + ['gaming']
+    out = []
+    skip = {_tag(game)} if g in GAME_TAGS else set()      # "#grandtheftautovi": nobody searches the long name
+    for h in first + rest:
+        if 2 <= len(h) <= 30 and h not in out and h not in END_TAGS and h not in skip and 'unknown' not in h:
             out.append(h)
-    return out[:6]
+    out = out[:13] + list(END_TAGS)
+    return ['#' + h for h in out]
 
 
 def write_metadata(clip, context):
-    """{'title','description','tags'} for YouTube. Uses the Cloud AI / local model when set up, else the clip's own title and tags."""
+    """{'title','description','tags'} for YouTube. Uses the Cloud AI / local model when set up, else the clip's own title and tags.
+    The description follows STYLE_EXAMPLES: the story line with emoji, then the hashtags; credit and links come after."""
     title = str(clip.get('title') or 'Stream moment').strip()
     hook = str(clip.get('hook') or '').strip()
     streamer, url, game = context.get('streamer') or '', context.get('source_url') or '', context.get('game') or ''
+    aliases = list(context.get('aliases') or [])
     words = ' '.join(str(w.get('text', '')) for w in (context.get('words') or []))[:1500]
     ai = {}
     try:
         import llm, smart
+        examples = '\n'.join(f'- {e}' for e in STYLE_EXAMPLES)
         prompt = ('You write YouTube Shorts metadata for a gaming clip channel that clips live streams. Reply ONLY with JSON: '
-                  '{"title": "...", "summary": "...", "tags": ["...", ...]}.\n'
+                  '{"title": "...", "caption": "...", "hashtags": ["...", ...], "tags": ["...", ...]}.\n'
                   'title: max 70 characters, punchy and specific to what happens, no false claims, at most one emoji, no hashtags.\n'
-                  'summary: 1-2 short sentences saying what happens in the clip, in plain English.\n'
-                  'tags: 10-15 search tags (the creator\'s name, game, what happens, "funny moments", "stream highlights"), no #.\n'
-                  'Call the creator by their name in the title and summary (e.g. "Speed"), never "the streamer", "this streamer" or "this guy".\n'
+                  'caption: the description\'s first line. 1-2 short sentences that tell the moment as a little story with feeling '
+                  '(surprise, pride, kindness, rage, funny) and make people want to watch; end with 1-2 emoji that match the mood '
+                  '(e.g. 😭🔥, ❤️🥹, 🥹❤️, 💀😂). Plain English, no hashtags.\n'
+                  'hashtags: 8-15, lowercase, no # and no spaces, in this order: the creator\'s channel name, their short name, the game '
+                  '(e.g. gta6), 2-5 about this exact moment (e.g. gta6reaction, kindness, watkins), a few reach tags (gaming, funny, '
+                  'viral, emotional), and always end with shorts, youtubeshorts.\n'
+                  'tags: 10-15 search tags for YouTube (the creator\'s name, game, what happens, "funny moments", "stream highlights"), no #.\n'
+                  'Call the creator by their name (e.g. "Speed"), never "the streamer", "this streamer" or "this guy".\n'
                   'If the creator or game is unknown, leave it out; never write "unknown".\n'
-                  f'Creator: {streamer or "unknown"}' + (f' (also known as {", ".join(context.get("aliases") or [])})' if context.get('aliases') else '') +
+                  f'Captions and hashtags that work on this channel (copy this style, not the facts):\n{examples}\n'
+                  f'Creator: {streamer or "unknown"}' + (f' (also known as {", ".join(aliases)})' if aliases else '') +
                   f'\nGame: {game or "unknown"}\nCurrent title: {title}\nHook: {hook}\n'
                   f'What is said in the clip: {words}')
         import campaign_rules
         prompt += campaign_rules.prompt_rules(context.get('campaign'))
         model = smart._model()
         if model:
-            raw = llm.complete(model, {'model': model, 'prompt': prompt, 'stream': False, 'format': 'json', 'options': {'num_predict': 400, 'temperature': .4}})
+            raw = llm.complete(model, {'model': model, 'prompt': prompt, 'stream': False, 'format': 'json', 'options': {'num_predict': 500, 'temperature': .5}})
             ai = llm.parse_json(raw) or {}
     except Exception:      # noqa: BLE001 - no AI is not a failure: fall back to what the clip already has
         ai = {}
     t = str(ai.get('title') or title).strip().replace('\n', ' ')[:100]
     tags = _clean_tags(list(ai.get('tags') or []) + list(clip.get('hashtags') or []) + ([streamer] if streamer else [])
-                       + list(context.get('aliases') or [])[:2] + ([game] if game else []))
-    lines = [hook] if hook else []
-    summary = str(ai.get('summary') or clip.get('description') or '').strip()
-    if summary:
-        lines.append(summary)
+                       + aliases[:2] + ([game] if game else []))
+    story = str(ai.get('caption') or ai.get('summary') or '').strip()
+    if not story:                           # no AI: the clip's hook, then its own description
+        story = ' '.join(x for x in (hook, str(clip.get('description') or '').strip()) if x)
+    story = re.sub(r'\s*#\w+', '', story).strip()      # hashtags belong on their own line
+    ai_tags = [x for x in (ai.get('hashtags') or []) if isinstance(x, str)]
+    hashtags = _hashtags(ai_tags or tags, streamer, aliases, game, ordered=bool(ai_tags))
+    lines = [(story + '\n\n' if story else '') + ' '.join(hashtags)]
     credit = []
     if streamer:
         credit.append(f'🎮 {streamer}')
@@ -588,7 +635,6 @@ def write_metadata(clip, context):
     follow = _follow(streamer, context.get('links') or {})
     if follow:
         lines.append(follow)
-    lines.append(' '.join(_hashtags(tags)))
     import campaign_rules        # campaign: the creator's tag is the first line of every post
     return {'title': t, 'description': campaign_rules.with_tag('\n\n'.join(lines), context.get('campaign'), 'youtube')[:4900], 'tags': tags}
 

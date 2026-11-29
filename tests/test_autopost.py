@@ -19,7 +19,11 @@ class Metadata(unittest.TestCase):
         self.assertIn('All credit to IShowSpeed', m['description'])
         self.assertNotIn('streamer', m['description'].lower())
         self.assertIn('📺 Full stream: https://www.youtube.com/watch?v=x', m['description'])
-        self.assertIn('#Shorts', m['description'])
+        self.assertIn('#shorts #youtubeshorts', m['description'])                    # the hashtag style that works (STYLE_EXAMPLES)
+        tags_line = next(l for l in m['description'].split('\n') if l.startswith('#'))
+        self.assertTrue(tags_line.startswith('#ishowspeed #gta6 '), tags_line)       # creator, game, then the rest
+        self.assertNotIn('#grandtheftautovi', tags_line)
+        self.assertTrue(m['description'].startswith('He did NOT see that coming'))   # the story line comes first
         self.assertIn('ishowspeed', [t.lower() for t in m['tags']])                   # once, whatever its capitals
 
     def test_ai_answer_is_used_and_cleaned(self):
@@ -29,6 +33,16 @@ class Metadata(unittest.TestCase):
         self.assertEqual(m['title'], 'Speed vs the cops')
         self.assertIn('A chase goes wrong.', m['description'])
         self.assertEqual(m['tags'][:3], ['gta 6', 'funny moments', 'xy'])          # '#' and <> stripped, duplicates gone
+
+    def test_ai_caption_and_hashtags_follow_the_working_style(self):
+        answer = ('{"title": "Speed finds his family name in GTA 6", "caption": "Speed found Watkins Auto Parts in GTA 6! 🥹❤️ #extra", '
+                  '"hashtags": ["ishowspeed", "speed", "gta6", "gta6reaction", "watkins", "emotional", "shorts", "youtubeshorts"], "tags": ["speed"]}')
+        with mock.patch('smart._model', return_value='m'), mock.patch('llm.complete', return_value=answer) as call:
+            m = autopost.write_metadata(CLIP, CTX)
+        self.assertIn('Speed helped a homeless NPC', call.call_args[0][1]['prompt'])     # the working examples are in the prompt
+        first, tags_line = m['description'].split('\n\n')[:2]
+        self.assertEqual(first, 'Speed found Watkins Auto Parts in GTA 6! 🥹❤️')         # hashtags never stay in the story line
+        self.assertEqual(tags_line, '#ishowspeed #speed #gta6 #gta6reaction #watkins #emotional #gta6gameplay #gta #gaming #shorts #youtubeshorts')
 
     def test_unknown_placeholders_are_not_tags(self):
         self.assertEqual(autopost._clean_tags(['unknown streamer', 'GTA 6', 'Unknown']), ['GTA 6'])

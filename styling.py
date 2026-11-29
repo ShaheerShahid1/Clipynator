@@ -180,7 +180,8 @@ class Plan:
         lf = frames.layout_frame(self.frame, self.layout, W)
         if lf and lf['radius'] > 0 and not cam.get('circle'):     # same test as layouts.render_graph, which consumes [fmask]
             w, h = cam['w'], cam['h']
-            idx = self.add_input(['-loop', '1', '-framerate', f'{self.fps:.3f}', '-i', str(self._mask_png(w, h, lf['radius']))])
+            r = min(lf['radius'], w // 2, h // 2)                  # clamped like frames._Geo, so cam and frame meet exactly
+            idx = self.add_input(['-loop', '1', '-framerate', f'{self.fps:.3f}', '-i', str(self._mask_png(w, h, r))])
             g += f';[{idx}:v]format=gray,scale={w}:{h}[fmask]'
         layer = frames.render(self.frame, cam, W, H, self.out_fps or round(self.fps), self.data, self.name_text)
         if layer.still:

@@ -69,7 +69,7 @@ def layout_frame(body, layout, width):
 
 
 # ---------- drawing: shared helpers
-VERSION = 1                     # bump when the drawing changes: old cached clips are then never reused
+VERSION = 2                     # bump when the drawing changes: old cached clips are then never reused
 CACHE_CAP = 500 * 2**20
 FrameLayer = namedtuple('FrameLayer', 'path x y still')
 CYCLES = {'neon': 1.8, 'ring': 3.0, 'hud': 2.4, 'sticker': 3.0, 'live': 1.2, 'glitch': 2.2, 'gold': 2.6, 'duo': 2.0}
@@ -456,7 +456,15 @@ def _gold(g, fs):
         _over(buf, s['band'], cols)
         buf *= s['out'][:, None]
         return buf
-    return _states(_animate(g, arr, paint, arr['band'] > 0), lambda p: min(p, .6))
+    sweep, held = _animate(g, arr, paint, arr['band'] > 0), []
+
+    def frame(p):               # the sweep is drawn per frame (not kept: a slow 4K cycle would hold ~1 GB); the held end once
+        if p < .6:
+            return sweep(p)
+        if not held:
+            held.append(sweep(.6))
+        return held[0]
+    return frame
 
 
 def _duo(g, fs):
@@ -580,7 +588,7 @@ def _hud(g, fs):
     corners = [(x - 6 * k, y - 6 * k, None, (pad, pad)), (x + w + 6 * k, y - 6 * k, Image.FLIP_LEFT_RIGHT, (far, pad)),
                (x - 6 * k, y + h + 6 * k, Image.FLIP_TOP_BOTTOM, (pad, far)), (x + w + 6 * k, y + h + 6 * k, Image.ROTATE_180, (far, far))]
     sprites = [sprite if f is None else sprite.transpose(f) for _, _, f, _ in corners]
-    rec = [_pill('REC', 10, k, (0, 0, 0, .6), dot=(RED + (a,), 7, 5), spacing=.5) for a in (1, 0)]
+    rec = [None if fs['frame_live'] else _pill('REC', 10, k, (0, 0, 0, .6), dot=(RED + (a,), 7, 5), spacing=.5) for a in (1, 0)]  # LIVE takes that spot
 
     def frame(p):
         im = base.copy()
@@ -648,7 +656,8 @@ def draw(fs, box, out_w, out_h, fps, name_text=''):
 
 def _key(fs, box, out_w, out_h, fps, name_text):
     x, y, w, h = _ibox(box)
-    blob = json.dumps([VERSION, fs['frame_style'], {k: fs[k] for k in sorted(fs)}, name_text, [x, y, w, h, bool(box.get('circle'))],
+    keep = {k: fs[k] for k in sorted(fs) if k != 'frame_name_text'}      # the drawn name is name_text ('' when the tag is off)
+    blob = json.dumps([VERSION, fs['frame_style'], keep, name_text, [x, y, w, h, bool(box.get('circle'))],
                        [out_w, out_h], round(float(fps), 4)], sort_keys=True)
     return hashlib.sha1(blob.encode('utf-8')).hexdigest()
 
@@ -684,7 +693,7 @@ def render(fs, box, out_w, out_h, fps, data, name_text=''):
             tmp.unlink(missing_ok=True)
         except OSError:
             pass
-    prune(folder)
+    prune(folder, keep=path)
     return FrameLayer(str(path), ox, oy, still)
 
 
@@ -731,12 +740,15 @@ def _encode(frames, fps, path):
         raise RuntimeError('Could not write the facecam frame clip: ' + (err.strip()[-300:] or 'ffmpeg failed'))
 
 
-def prune(folder, cap=CACHE_CAP):
-    """Keep the cache folder under `cap` bytes: the oldest clips (by mtime) go first."""
+def prune(folder, cap=None, keep=None):
+    """Keep the cache folder under `cap` bytes (default CACHE_CAP): the oldest clips (by mtime) go first; `keep` (the clip
+    just written, about to be used) never goes."""
+    cap = CACHE_CAP if cap is None else cap
+    keep = Path(keep).resolve() if keep else None
     try:
         files = []
         for p in Path(folder).iterdir():
-            if p.suffix in ('.mov', '.png'):
+            if p.suffix in ('.mov', '.png') and (keep is None or p.resolve() != keep):
                 st = p.stat()
                 files.append((st.st_mtime, st.st_size, p))
     except OSError:

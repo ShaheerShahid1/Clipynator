@@ -115,6 +115,8 @@ class DrawTests(unittest.TestCase):
         base = plain[0].crop(region).tobytes()
         for text in ('Foltyn', '🎮 Foltyn', '🎮', 'W' * 30):
             with self.subTest(text=text):
+                if text == '🎮' and not frames.EMOJI.exists():
+                    continue            # emoji only: nothing to draw without the emoji font (CI on Linux / macOS)
                 imgs, ox2, oy2 = frames.draw(fs_for('glass', frame_name=True), CARD, 1080, 1920, 30, text)
                 self.assertEqual((ox2, oy2), (ox, oy))
                 self.assertNotEqual(imgs[0].crop(region).tobytes(), base)
@@ -122,6 +124,24 @@ class DrawTests(unittest.TestCase):
         self.assertEqual(imgs[0].crop(region).tobytes(), base)
         for pos in ('bottom', 'corner'):        # LIVE pill and both tag places together: no exceptions
             frames.draw(fs_for('neon', frame_name=True, frame_name_pos=pos, frame_live=True), SMALL, 288, 512, 30, '🎮 Foltyn ✨')
+
+    def test_gold_keeps_only_the_held_state(self):
+        """Gold's sweep frames are drawn on demand, not all held in memory; only the held state (p >= .6) is reused."""
+        import gc, weakref
+        imgs = frames.draw(fs_for('gold', frame_speed=.3), SMALL, 288, 512, 30)[0]
+        n = len(imgs)
+        refs = [weakref.ref(imgs[i]) for i in range(0, int(n * .6) - 1)]
+        gc.collect()
+        self.assertEqual([r for r in refs if r() is not None], [])
+        late = [i for i in range(n) if i / n >= .6]
+        self.assertIs(imgs[late[0]], imgs[late[-1]])
+
+    def test_hud_live_has_no_rec(self):
+        """HUD with the LIVE pill: the REC pill (same top-left spot) is left out."""
+        for live, want in ((False, True), (True, False)):
+            with self.subTest(live=live), mock.patch.object(frames, '_pill', wraps=frames._pill) as pill:
+                frames.draw(fs_for('hud', frame_live=live), SMALL, 288, 512, 30)[0][0]
+                self.assertEqual(any(c.args[0] == 'REC' for c in pill.call_args_list), want)
 
     def test_name_for(self):
         self.assertEqual(frames.name_for({'frame_name_text': 'Mine', 'uploader': 'up'}, tempfile.gettempdir()), 'Mine')
@@ -143,6 +163,26 @@ class CacheTests(unittest.TestCase):
             d = frames.render(fs_for('glass', frame_c1='#FF0000'), SMALL, 288, 512, 30, data)
             self.assertEqual(len({a.path, c.path, d.path}), 3)
             self.assertEqual(draw.call_count, 3)
+
+    def test_cache_key_ignores_unused_name_text(self):
+        with tempfile.TemporaryDirectory() as data, mock.patch.object(frames, 'draw', wraps=frames.draw) as draw:
+            a = frames.render(fs_for('glass', frame_name_text='Neo'), SMALL, 288, 512, 30, data, 'Neo')
+            b = frames.render(fs_for('glass', frame_name_text='Trin'), SMALL, 288, 512, 30, data, 'Trin')
+            self.assertEqual(a.path, b.path)            # name tag off: the text is not drawn, so the clip is the same
+            self.assertEqual(draw.call_count, 1)
+            c = frames.render(fs_for('glass', frame_name=True), SMALL, 288, 512, 30, data, 'Neo')
+            d = frames.render(fs_for('glass', frame_name=True), SMALL, 288, 512, 30, data, 'Trin')
+            self.assertNotEqual(c.path, d.path)
+            self.assertEqual(draw.call_count, 3)
+
+    def test_render_never_prunes_its_own_clip(self):
+        with tempfile.TemporaryDirectory() as data, mock.patch.object(frames, 'CACHE_CAP', 1):
+            old = Path(data) / 'frame_cache' / 'old.png'
+            old.parent.mkdir()
+            old.write_bytes(b'x' * 64)
+            layer = frames.render(fs_for('glass'), SMALL, 288, 512, 30, data)
+            self.assertTrue(Path(layer.path).is_file())
+            self.assertFalse(old.exists())
 
     @unittest.skipUnless(FFMPEG, 'needs ffmpeg')
     def test_render_writes_mov_and_png(self):
@@ -192,6 +232,8 @@ class CacheTests(unittest.TestCase):
                 os.utime(f, (now - 100 + i, now - 100 + i))
             frames.prune(folder, cap=2560)
             self.assertEqual(sorted(p.name for p in folder.iterdir()), ['2.mov', '3.mov'])
+            frames.prune(folder, cap=0, keep=folder / '2.mov')       # the clip just written / in use stays
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ['2.mov'])
 
 
 if __name__ == '__main__':

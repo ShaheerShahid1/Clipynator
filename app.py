@@ -191,7 +191,7 @@ def start_export(b,job=None):
  import camfx
  try:cam_fx=camfx.filter(b)
  except (ValueError,TypeError,OverflowError) as e:raise HTTPException(400,str(e))
- graph=render_graph(layout,rects,top,width,height,cam_fx,frame)
+ graph=render_graph(layout,rects,top,width,height,cam_fx,frame)  # with a frame, styling.Plan adds the [fmask] input its rounded cam uses
  try:brands.appearance(b)
  except (ValueError,TypeError,OverflowError) as e:raise HTTPException(400,str(e))
  try:hooks.settings(b)

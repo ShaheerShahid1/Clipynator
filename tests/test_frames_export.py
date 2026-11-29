@@ -85,6 +85,22 @@ class FrameGraph(Base):
         self.assertNotIn('-stream_loop', p.inputs)
         self.assertTrue(g.endswith('overlay=10:20:shortest=1[base]'))
 
+    def test_mask_radius_is_clamped_like_the_frame(self):
+        """Roundness 60 on a small camera corner: the mask uses the frame's clamped radius, so no gameplay shows between them."""
+        from PIL import Image
+        body = {'frame_style': 'neon', 'layout': 'pip_tr', 'top': .2, 'frame_radius': 60}
+        p = styling.plan(body, self.data)
+        p.data = self.data
+        g = layouts.render_graph('pip_tr', RECTS, .2, 1080, 1920, '', frames.layout_frame(body, 'pip_tr', 1080))
+        p.graph(g, self.src, 1080, 1920, 5.0)
+        cam = next(l for l in layouts.geometry('pip_tr', .2, 1080, 1920)['layers'] if l['source'] == 'cam')
+        mask = next(Path(a) for a in p.inputs if 'round_' in str(a))
+        geo = frames._Geo(frames.settings(body), cam, 1080, 1920)
+        self.assertEqual(mask.name, f"round_{cam['w']}x{cam['h']}_{int(geo.r)}.png")
+        im = Image.open(mask).convert('L')
+        self.assertEqual(im.getpixel((cam['w'] // 2, 0)), 255)        # top edge centre: cam, not a gap
+        self.assertEqual(im.getpixel((2, cam['h'] // 2)), 255)
+
     def test_circle_has_no_mask(self):
         p, g = self.build({'frame_style': 'ring', 'layout': 'circle'}, 'circle')
         self.assertNotIn('[fmask]', g)

@@ -1,6 +1,6 @@
 # Facecam frames, headings and captions — design
 
-Date: 2026-11-29 · Status: approved · Captions delivered (Plan 1) · Mockups: `.superpowers/brainstorm/82-1795907863/content/` (frames-v2, headings, captions)
+Date: 2026-11-29 · Status: approved · Captions delivered (Plan 1) · Frames delivered (Plan 2) · Mockups: `.superpowers/brainstorm/82-1795907863/content/` (frames-v2, headings, captions)
 
 ## Why
 
@@ -106,7 +106,7 @@ New keys, all optional; absent = today's behaviour. They join `styling.KEYS`-sty
 - **Headings, old looks.** impact / neon / banner / box stay exactly as they are (ASS), so existing clips do not change. "Impact (better)" is a new look id `impact2` drawn by Pillow like the other new looks. The entrance, position, key word, colours and size controls apply to the new looks; the Editor hides them for the 4 old looks (and shows a hint to pick a new look for animation).
 - **Text drawn by Pillow** (headings, name tags, caption word-box measuring) supports Latin text and emoji: bundled Poppins / Montserrat / Anton / Bangers / Bebas Neue / Luckiest Guy plus a bundled colour emoji font (Noto Color Emoji). Headings and captions are already written in Roman letters (Hinglish rule), so Devanagari is not drawn by Pillow; a heading containing Devanagari falls back to the old ASS look. Caption fonts set to a system font keep rendering through libass as today; for Pillow-drawn headings a system font maps to the closest bundled one.
 
-- **Frames on edge-to-edge facecams** (stack, bottom, side): when a frame is on, the facecam becomes a **floating card** as in the approved mockups: the gameplay fills the whole frame behind it, and the cam is inset (margin ≈ 4 % of the width), rounded with `frame_radius` through an alpha mask, with the frame drawn around it. Captions and headings keep their positions relative to the card. With no frame (`frame_style` none/absent) layouts are exactly as today.
+- **Frames on edge-to-edge facecams** (stack, bottom, side): *(changed by the owner after delivery)* the layout keeps its sections: the gameplay stays in its own part and the cam fills its whole section edge to edge (square, no black margin); the frame is drawn just inside the section's edges (`frames.frame_box`). The earlier floating-card idea was dropped. With no frame (`frame_style` none/absent) layouts are exactly as today.
 
 Status: approved by the owner on 2026-11-29 ("implement the design").
 

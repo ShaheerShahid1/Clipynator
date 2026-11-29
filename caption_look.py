@@ -24,6 +24,7 @@ def validate(body):
             value=value.upper()
         else:
             lo,hi=_RANGES[key]
+            if isinstance(value,bool):raise ValueError(f'{_LABELS[key]} must be a whole number {lo}–{hi}.')
             try:number=float(value)
             except (TypeError,ValueError):raise ValueError(f'{_LABELS[key]} must be a whole number {lo}–{hi}.')
             if not math.isfinite(number) or number!=int(number) or not lo<=number<=hi:raise ValueError(f'{_LABELS[key]} must be a whole number {lo}–{hi}.')
@@ -96,7 +97,7 @@ def text_width(text,font,libass_size):
     try:
         if not _has_glyphs(font,text):return None
         return _font(font,100).getlength(text)*pillow_size(font,libass_size)/100
-    except Exception:return None
+    except OSError:return None      # font file missing/unreadable; an ImportError (broken dependency) must surface
 
 def fit_scale(text,font,libass_size,max_width,grow=1.0):
     """Percent (50-100) for \fscx\fscy so the text, widened by `grow` (e.g. a pop scale), fits `max_width`; 100 when it fits or cannot be measured."""

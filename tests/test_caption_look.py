@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import brands
 import caption_look as cl
@@ -52,6 +53,23 @@ class CaptionLookTests(unittest.TestCase):
         self.assertEqual(cl.fit_scale('🎮🎮🎮','Poppins Black',84,5),100)
         self.assertEqual(cl.fit_scale('你好','Poppins Black',84,5),100)
         self.assertEqual(cl.fit_scale('','Poppins Black',84,5),100)
+
+    def test_validate_rejects_booleans(self):
+        for key in ('caption_lines','caption_width','caption_outline_w','caption_shadow_d','caption_bg_a'):
+            for value in (True,False):
+                with self.subTest(key=key,value=value):
+                    with self.assertRaises(ValueError):cl.validate({key:value})
+
+    def test_missing_dependency_is_not_swallowed(self):
+        cl._CMAP_CACHE.clear()
+        with mock.patch.dict('sys.modules',{'fontTools':None,'fontTools.ttLib':None}):
+            with self.assertRaises(ImportError):cl.text_width('A','Poppins Black',84)
+            with self.assertRaises(ImportError):cl.fit_scale('A','Poppins Black',84,5)
+
+    def test_missing_font_file_is_unmeasurable(self):
+        cl._CMAP_CACHE.clear()
+        with mock.patch.object(cl,'_path',return_value=cl._FONTS_SRC/'nope.ttf'):
+            self.assertIsNone(cl.text_width('A','Poppins Black',84))
 
 
 if __name__=='__main__':unittest.main()

@@ -1,5 +1,6 @@
 // Right sidebar: Live Preview (9:16) of the clip you are making, with Caption / Layout / Heading / Output tabs, plus what is being made right now.
-// It mirrors the page's own preview canvas, so what you see is the real caption style, layout and heading, and its tabs press the page's real controls.
+// It mirrors the page's own preview canvas (the base caption style, layout and heading; the newer caption look options such as a bar
+// background or letter case are not drawn there, only on the preset tiles), and its tabs press the page's real controls.
 (function () {
   const $ = id => document.getElementById(id);
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

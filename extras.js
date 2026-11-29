@@ -140,7 +140,9 @@
   const lookListeners = [];
   const openLook = new Set(['presets']);
   try { const saved = JSON.parse(localStorage.getItem('neon-cl-groups') || 'null'); if (Array.isArray(saved)) { openLook.clear(); saved.forEach(g => openLook.add(String(g))); } } catch (e) { /* the default: Presets open */ }
-  let lookPresets = null, presetsFailed = false, lastNote = '', applying = false;
+  let lookPresets = null, presetsFailed = false, lastNote = '', applying = false, selfInput = false;
+  // a brand-* field changed here tells its listeners, without our own redraw-on-typing listener redrawing under the pointer
+  const setBrand = (el, value) => { el.value = value; selfInput = true; try { el.dispatchEvent(new Event('input', { bubbles: true })); } finally { selfInput = false; } };
   const escLook = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const same = (a, b) => String(a == null ? '' : a).toUpperCase() === String(b == null ? '' : b).toUpperCase();
   const brandValue = key => { const el = $('brand-' + key); return el ? el.value : ''; };
@@ -153,7 +155,8 @@
   const choiceLabel = (key, v) => { const f = choicesOf(key).find(x => same(x[0], v)); return f ? f[1] : String(v); };
   const presetName = name => (PRESET_NAMES.find(x => x[0] === name) || [, name])[1];
   const currentOf = key => key === 'caption_style' ? pageStyle() : BRAND_KEYS.includes(key) ? brandValue(key) : CAPTION_LOOK_KEYS.includes(key) ? lookValue(key) : '';
-  const presetOn = name => { const p = lookPresets && lookPresets[name]; return !!p && Object.entries(p).every(([k, v]) => same(currentOf(k), v)); };
+  // a preset is on when every value it sets is on the page and no other look option is set (applyPreset clears them)
+  const presetOn = name => { const p = lookPresets && lookPresets[name]; return !!p && Object.entries(p).every(([k, v]) => same(currentOf(k), v)) && CAPTION_LOOK_KEYS.every(k => k in p || lookValue(k) === ''); };
   const matchedPreset = () => PRESET_NAMES.find(([k]) => presetOn(k));
   const useNote = () => editingSaved() ? ' Apply the edit to update the saved clip.' : ' New clips use it.';
   function setLook(key, value) {
@@ -185,8 +188,9 @@
     const choice = document.querySelector('.caption-choice[data-style="' + p.caption_style + '"]');
     applying = true;
     try { if (choice) choice.click(); else { try { style = p.caption_style; } catch (e) { /* no Create clips page */ } } } finally { applying = false; }
-    for (const key of BRAND_KEYS) if (key in p) { const el = $('brand-' + key); if (el) el.value = p[key]; }
-    for (const key of CAPTION_LOOK_KEYS) if (key in p) setLook(key, p[key]);
+    for (const key of BRAND_KEYS) if (key in p) { const el = $('brand-' + key); if (el) setBrand(el, p[key]); }
+    // the look options the preset does not set go back to unset, so the controls show exactly the preset
+    for (const key of CAPTION_LOOK_KEYS) if (key in p) setLook(key, p[key]); else if (lookValue(key) !== '') setLook(key, '');
     const caps = $('captions'), turnedOn = !!caps && !caps.checked;
     if (turnedOn) { caps.checked = true; caps.dispatchEvent(new Event('change', { bubbles: true })); }
     lookChanged();
@@ -266,7 +270,7 @@
     const fallback = target === 'cl-caption_bg_c' ? '#000000' : '', cur = el.value || fallback;
     if (same(cur, c) && !el.value) { lookNote('Already ' + c + '.'); return; }
     const value = same(cur, c) ? '' : c.toUpperCase();      // pressing the chosen colour again goes back to the style's colour
-    if (target.startsWith('cl-')) setLook(target.slice(3), value); else el.value = value;
+    if (target.startsWith('cl-')) setLook(target.slice(3), value); else setBrand(el, value);
     lookChanged();
     lookNote('✓ ' + COLOUR_LABEL[target] + ': ' + (value || 'the caption style\'s own colour') + '.' + useNote());
   }
@@ -276,6 +280,8 @@
     catch (e) { presetsFailed = true; }
     lookChanged();
   }
+  // a new video (app.js setSource) closes the saved clip being edited: the Shadow row drops its "Style" option again
+  if (typeof setSource === 'function') { const prevSetSource = window.setSource; window.setSource = function () { const r = prevSetSource.apply(this, arguments); lookChanged(); return r; }; }
   window.captionLook = {
     presetTiles, applyPreset, choose: chooseLook, shown, choices: choicesOf, label: choiceLabel, note: () => lastNote, matched: () => matchedPreset(),
     onChange: fn => { lookListeners.push(fn); }, retry: loadLookPresets,
@@ -301,7 +307,7 @@
       else if ((b = t.closest('[data-clw]'))) {
         const el = $('brand-caption_max_words'), v = b.dataset.clw; if (!el) return;
         if (same(el.value, v)) { lookNote('Already ' + (v ? v + ' words per line' : 'the style\'s own number of words') + '.'); return; }
-        el.value = v; lookChanged(); lookNote('✓ Words per line: ' + (v || 'the caption style\'s own number') + '.' + useNote());
+        setBrand(el, v); lookChanged(); lookNote('✓ Words per line: ' + (v || 'the caption style\'s own number') + '.' + useNote());
       }
       else if ((b = t.closest('[data-clc]'))) { const i = b.dataset.clc.lastIndexOf(':'); pickColour(b.dataset.clc.slice(0, i), b.dataset.clc.slice(i + 1)); }
     });
@@ -310,7 +316,7 @@
     groups.addEventListener('input', e => {
       const t = e.target;
       if (t.dataset.clr) { setLook(t.dataset.clr, Number(t.value)); const out = t.parentElement.querySelector('output'); if (out) out.textContent = t.value + LOOK_SLIDERS[t.dataset.clr][3]; }
-      else if (t.dataset.clpick) { const value = t.value.toUpperCase(); if (t.dataset.clpick.startsWith('cl-')) setLook(t.dataset.clpick.slice(3), value); else { const el = $(t.dataset.clpick); if (el) el.value = value; } t.closest('.ed-sw')?.querySelectorAll('.ed-swatch.on').forEach(s => s.classList.remove('on')); }
+      else if (t.dataset.clpick) { const value = t.value.toUpperCase(); if (t.dataset.clpick.startsWith('cl-')) setLook(t.dataset.clpick.slice(3), value); else { const el = $(t.dataset.clpick); if (el) setBrand(el, value); } t.closest('.ed-sw')?.querySelectorAll('.ed-swatch.on').forEach(s => s.classList.remove('on')); }
     });
     groups.addEventListener('change', e => {
       const t = e.target;
@@ -320,7 +326,7 @@
     // keep the highlights true when the base style or the step 04 caption fields change elsewhere on the page
     document.addEventListener('click', e => { if (!applying && e.target.closest && e.target.closest('.caption-choice,.caption-brand button')) setTimeout(lookChanged, 0); });
     let typing = 0;
-    document.addEventListener('input', e => { if (e.target.id && e.target.id.startsWith('brand-')) { clearTimeout(typing); typing = setTimeout(lookChanged, 250); } });
+    document.addEventListener('input', e => { if (!selfInput && e.target.id && e.target.id.startsWith('brand-')) { clearTimeout(typing); typing = setTimeout(lookChanged, 250); } });
     document.addEventListener('change', e => { if (e.target.id === 'brand-profiles') setTimeout(lookChanged, 0); });
     loadLookPresets();
   }

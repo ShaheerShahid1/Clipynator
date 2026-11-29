@@ -177,3 +177,17 @@ html body .ed-fixask .mini-btn.hot,html body .ed-gloss-add .mini-btn{background:
   .ed-stage{max-height:50vh}
 }
 
+/* Selected states. The page's global "html body button{background…;border-color…!important}" rules (style.css, feedback.css) would
+   paint every button the same, so these match that weight with the view's id: the same orange look as Create clips and the right bar. */
+html body #clip-editor-view :is(.ed-style,.ed-lay,.ed-chip,.ed-clip,.ed-tabs button){border-color:#2c3038!important}
+html body #clip-editor-view :is(.ed-style,.ed-lay,.ed-chip,.ed-clip,.ed-tabs button):hover{border-color:#5a606d!important}
+html body #clip-editor-view .ed-style{background:#0b0c0e!important}
+html body #clip-editor-view :is(.ed-lay,.ed-chip,.ed-clip,.ed-tabs button){background:#16181d!important}
+html body #clip-editor-view :is(.ed-style,.ed-lay,.ed-clip).on{border-color:#ff6a3d!important;box-shadow:0 0 0 1px #ff6a3d}
+html body #clip-editor-view :is(.ed-style,.ed-lay).on{background:#1f1410!important}
+html body #clip-editor-view .ed-chip.on{border-color:#ff6a3d!important;background:#ff6a3d!important;color:#ffffff!important;font-weight:700}
+html body #clip-editor-view .ed-tabs button.on{border-color:#ff6a3d!important;color:#ff6a3d!important;background:#1c1e23!important}
+html body #clip-editor-view .ed-seg button{background:transparent!important;border:0!important;color:#c9ced8!important}
+html body #clip-editor-view .ed-seg button:hover{background:#1c1e23!important;color:#ffffff!important}
+html body #clip-editor-view .ed-seg button.on{background:#ff6a3d!important;color:#ffffff!important;font-weight:700}
+html body #clip-editor-view .ed-swatch.on{border-color:#ffffff!important;box-shadow:0 0 0 2px #ff6a3d}

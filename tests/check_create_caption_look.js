@@ -14,7 +14,7 @@ const check = (ok, what) => { if (!ok) failures.push(what); };
 const classList = () => { const s = new Set(); return { add: c => s.add(c), remove: c => s.delete(c), toggle: (c, on) => (on === undefined ? !s.has(c) : on) ? s.add(c) : s.delete(c), contains: c => s.has(c) }; };
 function element(id, type, value) {
   return { id, type: type || 'text', value: value === undefined ? '' : String(value), checked: false, textContent: '', innerHTML: '', hidden: false, dataset: {}, style: {},
-    classList: classList(), offsetWidth: 0, addEventListener() {}, dispatchEvent() { return true; }, querySelector() { return null; }, querySelectorAll() { return []; }, closest() { return null; } };
+    classList: classList(), offsetWidth: 0, addEventListener() {}, dispatchEvent(e) { (this.events = this.events || []).push(e.type); return true; }, querySelector() { return null; }, querySelectorAll() { return []; }, closest() { return null; } };
 }
 const els = {};
 const add = (id, type, value) => { els[id] = element(id, type, value); };
@@ -33,7 +33,7 @@ const context = {
   Event: class { constructor(type, o) { this.type = type; Object.assign(this, o || {}); } },
   document: { readyState: 'complete', getElementById: id => els[id] || null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, createElement: tag => element('', tag), body: element('body') },
   fetch: async url => url === '/captions/presets' ? { ok: true, json: async () => presets } : { ok: false, json: async () => ({}) },
-  style: 'karaoke', editingClip: null,
+  style: 'karaoke', editingClip: null, setSource() { context.editingClip = null; },
   request: (p, body) => { sent.push({ path: p, body }); return Promise.resolve({}); },
   exportSettings: () => ({}), openSavedClip: async () => {},
 };
@@ -54,7 +54,9 @@ const report = { make_bodies: {} };
   report.make_bodies.plain = last();
   check(last().caption_shadow === 'off' && lookKeysIn(last()).length === 1, 'Make with nothing chosen sends only caption_shadow off: ' + JSON.stringify(lookKeysIn(last())));
 
-  // 2. Boxed line preset: the step 05 tile is highlighted and Make clips carries the preset (look keys, colours, words, base style).
+  // 2. Boxed line preset: the tile is highlighted and Make clips carries the preset (look keys, colours, words, base style).
+  //    Look options it does not set (chosen earlier) go back to unset, so the controls match the tile.
+  w.captionLook.choose('caption_lines', '2'); els['cl-caption_width'].value = '70';
   check(w.captionLook.applyPreset('boxed') === true, 'applyPreset(boxed) works once the presets loaded');
 
   check(w.style === presets.boxed.caption_style, 'base style is the preset style, got ' + w.style);
@@ -64,6 +66,7 @@ const report = { make_bodies: {} };
   check(/✓ Boxed line preset applied/.test(els['cl-note'].textContent), 'a confirmation note is shown: ' + els['cl-note'].textContent);
   w.window.request('/make', { url: 'https://example.com/v', count: 1 });
   report.make_bodies.boxed = last();
+  check(!('caption_lines' in last()) && !('caption_width' in last()), 'options chosen before the preset are not carried into it: ' + JSON.stringify(lookKeysIn(last())));
   for (const [k, v] of Object.entries(presets.boxed)) if (k !== 'caption_style') check(String(last()[k]).toUpperCase() === String(v).toUpperCase(), 'Make body has the preset ' + k + '=' + v + ', got ' + last()[k]);
   check(last().caption_bg === 'line' && last().caption_shadow === 'off', 'Boxed line: bar behind the line and no shadow');
   check(typeof last().caption_outline_w === 'number' && typeof last().caption_max_words === 'number', 'numbers are sent as numbers');
@@ -107,6 +110,19 @@ const report = { make_bodies: {} };
   // 8. Choices give feedback; choosing what is already shown says so and changes nothing.
   check(w.captionLook.choose('caption_shadow', 'off') === false && /^Already Off/.test(els['cl-note'].textContent), 'choosing the shown shadow says Already Off');
   check(w.captionLook.choose('caption_shadow', 'soft') === true && /✓ Shadow: Soft/.test(els['cl-note'].textContent), 'choosing a shadow confirms it');
+
+  // 9. Preset leftovers were cleared; changing an option the preset does not set un-highlights the tile.
+  w.captionLook.applyPreset('boxed');
+  check(els['cl-caption_lines'].value === '' && els['cl-caption_width'].value === '', 'the preset clears look options it does not set');
+  check(w.captionLook.matched()[0] === 'boxed', 'boxed matches right after it is applied');
+  w.captionLook.choose('caption_lines', '2');
+  check(!w.captionLook.matched() && /Custom look/.test(els['cl-groups'].innerHTML), 'setting lines after the preset makes it a custom look');
+  check((els['brand-caption_color'].events || []).includes('input'), 'a preset tells the brand colour field it changed (input event)');
+  // 10. A new video (setSource) closes the saved clip: the Shadow row loses its Style option.
+  w.editingClip = 'oldclip'; w.captionLook.choose('caption_lines', '1');
+  check(/data-cl="caption_shadow" data-v=""/.test(els['cl-groups'].innerHTML), 'a saved clip being edited shows the Style shadow option');
+  w.setSource({ id: 'new' });
+  check(!/data-cl="caption_shadow" data-v=""/.test(els['cl-groups'].innerHTML), 'loading a new video redraws the Shadow row without Style');
 
   report.failures = failures;
   process.stdout.write(JSON.stringify(report));

@@ -59,7 +59,7 @@ body.rb-open .right-bar{transform:none}
 html body :is(#cl-block,#right-bar) .ed-seg button{background:transparent!important;border:0!important;color:#c9ced8!important}
 html body :is(#cl-block,#right-bar) .ed-seg button:hover{background:#1c1e23!important;color:#fff!important}
 html body :is(#cl-block,#right-bar) .ed-seg button.on{background:#ff6a3d!important;color:#fff!important;font-weight:700}
-html body :is(#cl-block,#right-bar) .ed-preset{border:1px solid #2c3038!important;background:#0b0c0e!important}
+html body :is(#cl-block,#right-bar) .ed-preset,html body #right-bar .rb-style{border:1px solid #2c3038!important;background:#0b0c0e!important}
 html body :is(#cl-block,#right-bar) .ed-preset.on{border-color:#ff6a3d!important;background:#1f1410!important;box-shadow:0 0 0 1px #ff6a3d}
 html body :is(#cl-block,#right-bar) .ed-preset.on.just{animation:ed-applied .9s ease-out}
 #right-bar .ed-presets{grid-template-columns:repeat(2,1fr);gap:6px}
@@ -77,5 +77,6 @@ html body :is(#cl-block,#right-bar) .ed-preset.on.just{animation:ed-applied .9s 
 html body #right-bar .rb-more{background:transparent!important;border:1px dashed #3a3e47!important;color:#c9ced8!important;border-radius:10px;padding:7px 10px;font-size:12px;text-align:left}
 html body #right-bar .rb-more:hover{border-color:#ff6a3d!important;color:#fff!important}
 html body #right-bar :is(.rb-chip,.rb-lay,.rb-style).on{border-color:#ff6a3d!important;box-shadow:0 0 0 1px #ff6a3d}
+html body #right-bar .rb-style.on{background:#1f1410!important}
 html body #right-bar .rb-chip.on{background:#ff6a3d!important;color:#fff!important;font-weight:700}
 html body #right-bar .rb-tabs button.on{border-color:#ff6a3d!important;color:#ff6a3d!important;background:#1c1e23!important}

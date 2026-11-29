@@ -263,6 +263,7 @@ def attach(app,data,state,probe,export,save):
                     old['superseded_by']=child
                     path=data/(file+'.json');temp=path.with_suffix('.json.tmp')
                     temp.write_text(json.dumps(old,ensure_ascii=False,indent=2),encoding='utf-8');temp.replace(path)
+                    import autopost;autopost.clip_replaced(data,file,child)      # its Discord review follows it, new preview
                     clips.append({'file':child,'previous':file,'was':ancestors(data,file),'title':settings.get('title','Edited clip'),'srt':result.get('srt')})
                     save(job,{'clips':clips,'progress':(i+1)/len(prepared),'stage':f'Updated {i+1}/{len(prepared)}'})
                 save(job,{'status':'done','stage':'Edits applied','elapsed_seconds':round(time.monotonic()-began,2)})

@@ -26,7 +26,7 @@ _live_id = None         # #live-alerts
 
 
 def invite_url():
-    return (f"https://discord.com/oauth2/authorize?client_id={status['app_id']}&scope=bot&permissions={PERMISSIONS}"
+    return (f"https://discord.com/oauth2/authorize?client_id={status['app_id']}&scope=bot%20applications.commands&permissions={PERMISSIONS}"
             if status['app_id'] else None)
 
 
@@ -71,6 +71,91 @@ def post_review(data, rid):
     """Called from any thread when a review is ready. If the bot is not connected yet it posts it once it is."""
     if _client and _loop and status['state'] == 'ready':
         asyncio.run_coroutine_threadsafe(_post(rid), _loop)
+
+
+def refresh_review(data, rid):
+    """Called from any thread after a clip was re-edited: its review post shows the new version."""
+    if _client and _loop and status['state'] == 'ready':
+        asyncio.run_coroutine_threadsafe(_refresh(rid), _loop)
+
+
+async def _refresh(rid):
+    import discord
+    r = autopost.row(_data, rid)
+    if not r or r['status'] != 'pending' or not _channel_id:
+        return
+    if not r['message_id']:
+        await _post(rid)
+        return
+    preview = Path(_data) / (r['clip'] + '.preview.mp4')
+    try:
+        msg = await _client.get_channel(_channel_id).fetch_message(int(r['message_id']))
+        await msg.edit(content='🔄 **Updated in Clipynator**: this is the new version. Watch it, then tap **Publish**, **Edit** or **Skip**.',
+                       embed=_embed(r), view=_buttons(rid),
+                       attachments=[discord.File(str(preview), filename='preview.mp4')] if preview.is_file() else [])
+    except discord.NotFound:          # the post was deleted by hand: post it again
+        autopost.update(_data, rid, message_id='')
+        await _post(rid)
+    except Exception as e:      # noqa: BLE001
+        autopost.update(_data, rid, error='Discord update failed: ' + str(e)[-200:])
+
+
+def _ago(ts):
+    s = max(0, time.time() - ts)
+    return f'{int(s // 60)} min ago' if s < 3600 else f'{int(s // 3600)} h ago' if s < 86400 else f'{int(s // 86400)} d ago'
+
+
+def _post_link(r):
+    ch = _client.get_channel(_channel_id) if _client and _channel_id else None
+    return f"https://discord.com/channels/{ch.guild.id}/{ch.id}/{r['message_id']}" if ch and r.get('message_id') else ''
+
+
+async def _recent(interaction):
+    """/clips: the newest clips; pick one and it is posted in #clip-review with Publish / Edit / Skip."""
+    import discord
+    if not _allowed(interaction):
+        await interaction.response.send_message('Only the server owner or an admin can do that.', ephemeral=True)
+        return
+    rows = await asyncio.get_running_loop().run_in_executor(None, autopost.recent_clips, _data, 25)
+    if not rows:
+        await interaction.response.send_message('No finished clips yet. Make some in Clipynator first.', ephemeral=True)
+        return
+    options = []
+    for c in rows:
+        bits = [f"Score {c['score']}" if c['score'] is not None else '', _ago(c['created']),
+                'on YouTube' if c['on_youtube'] else 'waiting in #clip-review' if c['review'] else '']
+        options.append(discord.SelectOption(label=c['title'][:100], value=c['id'], description=' · '.join(b for b in bits if b)[:100],
+                                            emoji='✅' if c['on_youtube'] else '⏳' if c['review'] else '🎬'))
+    view = discord.ui.View(timeout=600)
+    view.add_item(discord.ui.Select(custom_id='pick:clip', placeholder='Pick a clip to review and publish…', options=options))
+    await interaction.response.send_message(f'**Your {len(rows)} newest clips.** Pick one: it is posted in #clip-review with '
+                                            'Publish / Edit / Skip. ✅ = already on YouTube, ⏳ = already waiting for you.',
+                                            view=view, ephemeral=True)
+
+
+async def _picked(interaction, clip_id):
+    if not _allowed(interaction):
+        await interaction.response.send_message('Only the server owner or an admin can do that.', ephemeral=True)
+        return
+    rows = await asyncio.get_running_loop().run_in_executor(None, autopost.recent_clips, _data, 200)
+    row = next((c for c in rows if c['id'] == clip_id), None)
+    if row and row['review']:
+        link = _post_link(row['review'])
+        await interaction.response.send_message('⏳ That clip is already waiting in #clip-review' + (f': {link}' if link else '.'),
+                                                ephemeral=True)
+        return
+    try:
+        clip, ctx = autopost.clip_record(_data, clip_id)
+    except ValueError as e:
+        await interaction.response.send_message(f'❗ {e}', ephemeral=True)
+        return
+    rid = autopost.offer(_data, clip, ctx, force=True)
+    if not rid:
+        await interaction.response.send_message('❗ Could not queue that clip. Check Settings > Auto-publish in Clipynator.', ephemeral=True)
+        return
+    warn = ' It is already on YouTube, so Publish will tell you that.' if row and row['on_youtube'] else ''
+    await interaction.response.send_message(f"⏳ **{clip.get('title') or 'Clip'}**: writing the title and making the preview. "
+                                            f'It appears in #clip-review in a moment.{warn}', ephemeral=True)
 
 
 def announce_upload(data, rid, others=()):
@@ -393,6 +478,13 @@ try:
                                          'offline': '✅ Auto-clip is on, but they seem to have just gone offline.'}[result], ephemeral=True)
 
     class Bot(_discord.Client):
+        async def setup_hook(self):
+            self.tree = _discord.app_commands.CommandTree(self)
+
+            @self.tree.command(name='clips', description='Your newest clips: pick one to review and publish here')
+            async def clips_command(interaction):
+                await _recent(interaction)
+
         async def on_ready(self):
             global _channel_id
             status['app_id'] = self.application_id
@@ -416,6 +508,11 @@ try:
                 found[name] = channel
             global _live_id
             _channel_id, _log_id, _live_id = found[cfg['channel']].id, found[cfg['log_channel']].id, found[cfg['live_channel']].id
+            try:                       # /clips: synced to this server so it shows up at once (a global sync takes up to an hour)
+                self.tree.copy_global_to(guild=guild)
+                await self.tree.sync(guild=guild)
+            except Exception as e:      # noqa: BLE001 - e.g. invited without the commands scope: the buttons still work
+                print('Discord /clips not registered:', str(e)[-200:])
             status.update(state='ready', guild=guild.name, channel='#' + cfg['channel'], error='')
             uploaded = autopost.youtube_uploads(_data)
             import learn
@@ -443,6 +540,9 @@ try:
             cid = (interaction.data or {}).get('custom_id', '') if interaction.type == _discord.InteractionType.component else ''
             if cid.startswith('live:'):
                 await _live_button(interaction, cid)
+                return
+            if cid == 'pick:clip':
+                await _picked(interaction, ((interaction.data or {}).get('values') or [''])[0])
                 return
             if not cid.startswith('clip:'):
                 return

@@ -3,6 +3,7 @@ from MEME by file name, the seven basics are generated once with FFmpeg, and dat
 import hashlib
 import json
 import logging
+import math
 import subprocess
 from pathlib import Path
 
@@ -260,6 +261,85 @@ def path_of(data, file):
     except (OSError, ValueError):
         return None
     return path if path.is_file() else None
+
+
+SOUND_MAX = 2.5          # a cue sound plays at most this long
+SOUND_FADE = .15
+SOUND_VOLUME = .8
+MUSIC_VOLUME = .10       # -20 dB under the voice, then ducked by the voice
+MUSIC_FADE = .8
+DUCK = 'sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350'
+_STEREO = 'aresample=48000,aformat=channel_layouts=stereo'
+
+
+def audio_graph(cues, duration, source, has_audio, data, add_input, *, music=None, out_duration=None, end_at=None, seed=''):
+    """filter_complex piece that mixes the cue sounds (and the music bed, ducked under the voice) over `source` into [hype_mix].
+    Each cue sound is cut where the next sounded cue starts (2.5 s at most) and faded out; `end_at` adds the ending card's
+    sting. A cue whose sound is missing or does not play stays silent. '' when there is nothing to add."""
+    lib = library(data) if data is not None else []
+    seconds = {e['file']: e['seconds'] for e in lib}
+    sounded = []                        # (at, file, path) in time order, only sounds that play
+    paths = {}
+    for c in cues or ():
+        file = c.get('sound') if isinstance(c, dict) else None
+        if not file:
+            continue
+        if file not in paths:
+            path = path_of(data, file) if data is not None else None
+            paths[file] = path if path is not None and usable(path) else None
+        if paths[file] is not None:
+            sounded.append((float(c['at']), file, paths[file]))
+    if end_at is not None:
+        file = pick(lib, hype.SOUND_TAGS['end'], False, f'{seed}:end')
+        path = path_of(data, file) if file else None
+        if path is not None and usable(path):
+            sounded.append((float(end_at), file, path))
+    sounded.sort(key=lambda s: s[0])
+    if music is not None and not usable(music):
+        music = None
+    if not sounded and music is None and end_at is None:
+        return ''
+
+    out = max(float(duration), float(out_duration or 0))
+    if has_audio or source != '[0:a]':
+        voice = f'{source}{_STEREO}'
+    else:
+        voice = f'anullsrc=r=48000:cl=stereo:d={duration:.3f}'
+    if out_duration is not None and out_duration > duration:
+        voice += f',apad=whole_dur={out_duration:.3f}'
+    parts = [voice + (',asplit=2[hyv][hysc]' if music is not None else '[hyv]')]
+    mix = ['[hyv]']
+
+    order, uses = [], {}                # unique sounds in first-use order, and how many cues use each
+    for _, file, _ in sounded:
+        if file not in uses:
+            order.append(file)
+            uses[file] = 0
+        uses[file] += 1
+    labels = {}
+    for u, file in enumerate(order):
+        path = next(p for _, f, p in sounded if f == file)
+        i = add_input(['-i', str(path)])
+        k = uses[file]
+        outs = [f'[hys{u}_{j}]' for j in range(k)]
+        parts.append(f'[{i}:a]{_STEREO}' + (f',asplit={k}' if k > 1 else '') + ''.join(outs))
+        labels[file] = outs
+    for n, (at, file, _) in enumerate(sounded):
+        nxt = sounded[n + 1][0] if n + 1 < len(sounded) else math.inf
+        length = min(SOUND_MAX, seconds.get(file) or SOUND_MAX, nxt - at)
+        length = max(.01, length)
+        parts.append(f'{labels[file].pop(0)}atrim=0:{length:.3f},afade=t=out:st={max(0.0, length - SOUND_FADE):.3f}:d={SOUND_FADE},'
+                     f'volume={SOUND_VOLUME},adelay={round(at * 1000)}:all=1[hyc{n}]')
+        mix.append(f'[hyc{n}]')
+
+    if music is not None:
+        i = add_input(['-stream_loop', '-1', '-i', str(music)])
+        parts.append(f'[{i}:a]{_STEREO},atrim=0:{out:.3f},asetpts=PTS-STARTPTS,volume={MUSIC_VOLUME:.2f},'
+                     f'afade=t=out:st={max(0.0, out - MUSIC_FADE):.3f}:d={MUSIC_FADE}[hymu]')
+        parts.append(f'[hymu][hysc]{DUCK}[hymd]')
+        mix.append('[hymd]')
+    parts.append(''.join(mix) + f'amix=inputs={len(mix)}:duration=first:normalize=0[hype_mix]')
+    return ';'.join(parts)
 
 
 def attach(app, data):

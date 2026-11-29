@@ -214,6 +214,10 @@ def start_export(b,job=None):
       a=float(word['start']);z=float(word['end']);text=str(word['text'])[:100]
       if math.isfinite(a) and math.isfinite(z) and 0<=a<z<=end-start+.1:words.append({'start':a,'end':z,'text':text})
     else:words=transcribe(src,start,end,DATA,lambda msg:state[job].update(message=msg),b.get('language') or None)['words']
+   if plan and plan.hype:     # Hype edit: the clip's cues, ending line and stage directions (placed again unless made for this length)
+    import hype
+    plan.hype_words=words or hype.words_from(b,end-start);plan.hype_seed=hype.seed(b)
+    plan.hype_parts=hype.resolve(plan.hype,plan.hype_words,hype.read_loudness(src,start,end-start),end-start,cuts=hype.piece_cuts(b),cam=bool(camera_layer),seed=plan.hype_seed,data=DATA)
    dur=end-start;g2=graph
    placement=text_positions(layout,top,position,width,height);hook_y=placement['hook_y'];caption_pos=placement['caption_y'];hook_text=str(b.get('hook',''))
    fixes=glossary.entries()         # your words list (names, English words said in a Hindi accent): before and after Hinglish
@@ -260,6 +264,8 @@ def start_export(b,job=None):
    if cue_audio:
     fc+=';'+cue_audio
     audio_source='[editor_mix]'
+   ha=plan.hype_audio(dur,audio_source) if plan else ''      # Hype cue sounds and the ducked music bed
+   if ha:fc+=';'+ha;audio_source='[hype_mix]'
    af,amap=plan.audio(dur,audio_source) if plan else (None,None)
    if af:fc+=';'+af
    if not amap and audio_source!='[0:a]':amap=audio_source
@@ -272,7 +278,7 @@ def start_export(b,job=None):
     vol=float(b.get('voice_volume',1))
     if vol!=1 and 0<=vol<=2:voice_af='volume=%.2f'%vol
    except (TypeError,ValueError):pass
-   audio_filters=','.join(x for x in (voice_af,mastering.chain(),fade_af) if x)   # master before the fade so the fade stays a fade
+   audio_filters=','.join(x for x in (voice_af,mastering.chain(loud=bool(plan and plan.hype)),fade_af) if x)   # master before the fade so the fade stays a fade
    if audio_filters and amap:
     fc+=f';{amap}{audio_filters}[audio_finish]';amap='[audio_finish]';audio_filters=''
    state[job].update(message='Rendering vertical clip with '+style+' captions' if visible_words else 'Rendering vertical clip')
@@ -286,7 +292,7 @@ def start_export(b,job=None):
     if r.returncode==0:break
    if r.returncode:raise RuntimeError(r.stderr[-900:])
    finished={'status':'done','file':job,'meta':probe(out),'encoder':encoder[1],'caption_words':len(visible_words),'srt':f'/text/{job}/srt' if visible_words else None,'lip_check':lip or None}
-   (DATA/(job+'.json')).write_text(json.dumps({'source':id,'settings':{**b,**saved_text,'words':words},'result':finished},indent=2),encoding='utf-8')
+   (DATA/(job+'.json')).write_text(json.dumps({'source':id,'settings':{**b,**saved_text,**(plan.hype_parts if plan and plan.hype_parts else {}),'words':words},'result':finished},indent=2),encoding='utf-8')
    state[job]=finished
   except Exception as e:
    import friendly;plain,original=friendly.explain(str(e)[-900:]);state[job]={'status':'error','error':plain,'error_detail':original}

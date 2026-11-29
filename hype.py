@@ -521,10 +521,26 @@ def stage_times(texts, words, loud, duration):
     return [{'at': round(a + .15, 2), 'dur': round(min(2.0, b - a - .3), 2), 'text': text} for (_, a, b), text in zip(chosen, texts)]
 
 
+FIT_MIN = .1
+
+
+def fit(cues, duration):
+    """Cues that end by `duration` (nothing runs into the ending card), manual ones included: a cue that would run past it is
+    shortened when at least FIT_MIN s is left, else dropped."""
+    out = []
+    for c in cues or ():
+        left = round(float(duration) - float(c['at']), 3)
+        if c['at'] + c['dur'] <= duration + 1e-9:
+            out.append(c)
+        elif left >= FIT_MIN - 1e-9:
+            out.append({**c, 'dur': left})
+    return out
+
+
 def resolve(hs, words, loud, duration, *, cuts=(), cam=False, seed='', data=None):
     """The clip's Hype parts {'hype_cues', 'hype_end', 'hype_stage', 'hype_span'} from validated settings `hs`. Cues placed for
     this very length are used as they are (an auto cue the owner deleted stays deleted); otherwise the manual cues stay and the
-    automatic ones are placed again around them."""
+    automatic ones are placed again around them. Every cue ends by `duration` (fit)."""
     duration = float(duration)
     ai = hs.get('hype_ai') or {}
     given, span = hs.get('hype_cues'), hs.get('hype_span')
@@ -541,7 +557,7 @@ def resolve(hs, words, loud, duration, *, cuts=(), cam=False, seed='', data=None
                        emoji_map=ai.get('emoji') or {}, keep=keep, cam=cam, seed=seed, lib=lib, famous=bool(hs.get('hype_famous')))
         cues = sorted(keep + placed, key=lambda c: c['at'])
     end, stage = hs.get('hype_end'), hs.get('hype_stage')
-    return {'hype_cues': cues,
+    return {'hype_cues': fit(cues, duration),
             'hype_end': end if end is not None else end_line(mood(words), seed),
             'hype_stage': stage if stage is not None else stage_times(ai.get('stage') or [], words, loud, duration),
             'hype_span': round(duration, 3)}

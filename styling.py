@@ -132,6 +132,12 @@ class Plan:
         self.frame = getattr(self, 'frame', None)
         self.heading = getattr(self, 'heading', None)
         self.hook_text = getattr(self, 'hook_text', '')
+        self.hype = getattr(self, 'hype', None)                 # hype.settings(body), or None when Hype is off
+        self.hype_parts = getattr(self, 'hype_parts', None)     # hype.resolve(...): the clip's cues, ending and stage directions
+        self.hype_words = getattr(self, 'hype_words', None)     # the words resolve saw (the music bed's mood)
+        self.hype_seed = getattr(self, 'hype_seed', '')
+        self.src_height = getattr(self, 'src_height', 1080)
+        self.caption_y = getattr(self, 'caption_y', 1450)
 
     # ---- ffmpeg inputs
     def add_input(self, args):
@@ -143,7 +149,7 @@ class Plan:
     @property
     def active(self):
         return any((self.template != 'none', self.bg_mode, self.padding > 0, self.watermark, self.music, self.credit, self.outro_text,
-                    self.frame and self.template == 'none', self.heading and self.hook_on and self.template == 'none'))
+                    self.frame and self.template == 'none', self.heading and self.hook_on and self.template == 'none', self.hype))
 
     # ---- video graph
     def graph(self, base_graph, src, width, height, duration):
@@ -392,6 +398,17 @@ class Plan:
             return bed + f';{source}aresample=48000[voice];[voice][bed]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[aout]', '[aout]'
         return bed + ';[bed]anull[aout]', '[aout]'
 
+    def hype_audio(self, duration, source, out_duration=None, end_at=None):
+        """Hype cue sounds and the ducked music bed mixed over `source` into [hype_mix]; '' when Hype has nothing to add.
+        An uploaded styling music track wins over the Hype bed (self.audio mixes it afterwards)."""
+        if not self.hype_parts:
+            return ''
+        import hype
+        import hype_sounds
+        music = None if self.music else hype.music_for_clip(self.data, self.hype, self.hype_words or [], self.hype_seed)
+        return hype_sounds.audio_graph(self.hype_parts['hype_cues'], duration, source, getattr(self, 'has_audio', True), self.data,
+                                       self.add_input, music=music, out_duration=out_duration, end_at=end_at, seed=self.hype_seed)
+
 
 def plan(body, data):
     """Validate the style fields of an export request. Returns a Plan, or None when the request uses none of them."""
@@ -417,12 +434,14 @@ def plan(body, data):
     )
     import frames                       # here, not at the top: frames imports styling
     import headings                     # (headings imports styling too)
+    import hype                         # (and so does hype)
     spec['frame'] = frames.settings(body)
     spec['heading'] = headings.settings(body)
+    spec['hype'] = hype.settings(body)
     if spec['heading']:
         import hooks
         spec.update(hook_seconds=hooks.settings(body)[0], hook_on=hooks.enabled(body))
-    if spec['frame'] or spec['heading']:
+    if spec['frame'] or spec['heading'] or spec['hype']:
         try:
             top = float(body.get('top', .32))
         except (TypeError, ValueError):

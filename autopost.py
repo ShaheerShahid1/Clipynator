@@ -541,6 +541,61 @@ def _prepare(data, rid, clip, context, meta=None):
         update(data, rid, status='failed', error=str(e)[-300:])
 
 
+def clip_replaced(data, old, new):
+    """A clip was re-edited into `new` (reedit.py): its reviews still waiting in Discord follow it, with a fresh preview
+    on the same Discord post. Never raises: Discord must never fail an edit."""
+    try:
+        with db(data) as con:
+            rids = [r['id'] for r in con.execute("select id from reviews where clip=? and status in ('writing','pending')", (old,))]
+        for rid in rids:
+            update(data, rid, clip=new)
+        if rids:
+            threading.Thread(target=_refresh_previews, args=(data, new, rids), daemon=True).start()
+    except Exception:      # noqa: BLE001
+        pass
+
+
+def _refresh_previews(data, clip_id, rids):
+    try:
+        make_preview(data, clip_id)
+        import discord_bot
+        for rid in rids:
+            discord_bot.refresh_review(data, rid)
+    except Exception as e:      # noqa: BLE001
+        for rid in rids:
+            update(data, rid, error='Preview update failed: ' + str(e)[-200:])
+
+
+def recent_clips(data, n=15):
+    """The newest finished clips, as My clips lists them (no older versions of re-edited clips, no leftover copies):
+    [{'id','title','score','created','review','on_youtube'}], newest first. `review` = a waiting Discord review of it or None."""
+    from reedit import orphaned_copies
+    import learn
+    data = Path(data)
+    hidden = orphaned_copies(data)
+    out = []
+    for f in data.glob('*.json'):
+        if not re.fullmatch(r'[0-9a-f]{32}', f.stem) or f.stem in hidden:
+            continue
+        try:
+            j = json.loads(f.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if (j.get('result') or {}).get('status') != 'done' or j.get('superseded_by') or not (data / (f.stem + '.mp4')).is_file():
+            continue
+        s = j.get('settings') or {}
+        out.append({'id': f.stem, 'title': str(s.get('title') or 'Clipynator clip'), 'score': s.get('viral_score'),
+                    'created': f.stat().st_mtime})
+    out = sorted(out, key=lambda c: c['created'], reverse=True)[:n]
+    uploaded = youtube_uploads(data)
+    with db(data) as con:
+        waiting = {r['clip']: _plain(r) for r in con.execute("select * from reviews where status in ('writing','pending','uploading')")}
+    for c in out:
+        c['review'] = waiting.get(c['id'])
+        c['on_youtube'] = bool(uploaded.get(learn.moment_id(data, c['id'])))
+    return out
+
+
 def make_preview(data, clip_id):
     """A ≤9.5 MB 540x960 copy of the clip for Discord (the full clip is ~80 MB)."""
     src, out = Path(data) / (clip_id + '.mp4'), Path(data) / (clip_id + '.preview.mp4')

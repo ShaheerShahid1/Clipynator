@@ -42,14 +42,6 @@ def geometry(name, top=.32, width=1080, height=1920, card=False):
     full={'source':'full','x':0,'y':0,'w':width,'h':height};game={**full,'source':'game'}
     if name=='blur':return {'mode':'blur','layers':[],'width':width,'height':height}
     if name in ('fill','game'):layers=[full if name=='fill' else game]
-    elif card and name in ('stack','bottom','side'):
-        # Framed cam: gameplay keeps its own section; the cam sits inset by a margin in its section (dark around it).
-        m=int(width*.04)//2*2
-        if name=='side':
-            w=int(top*width)//2*2;box=(m,m,w-2*m,height-2*m);section={**game,'x':w,'w':width-w}
-        else:
-            box=(m,m if name=='stack' else height-h+m,width-2*m,h-2*m);section={**game,'y':h if name=='stack' else 0,'h':height-h}
-        layers=[section,{'source':'cam','x':box[0],'y':box[1],'w':box[2],'h':box[3]}]
     elif name in ('stack','bottom'):
         cam={'source':'cam','x':0,'y':0 if name=='stack' else height-h,'w':width,'h':h}
         layers=[{**game,'y':h if name=='stack' else 0,'h':height-h},cam]

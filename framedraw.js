@@ -34,12 +34,7 @@
     if (name === 'blur') return { mode: 'blur', layers: [], width, height };
     let layers;
     if (name === 'fill' || name === 'game') layers = [name === 'fill' ? full : game];
-    else if (card && CARD.includes(name)) {
-      const m = even(width * .04), sw = even(top * width);
-      const box = name === 'side' ? [m, m, sw - 2 * m, height - 2 * m] : [m, name === 'stack' ? m : height - h + m, width - 2 * m, h - 2 * m];
-      const section = name === 'side' ? { ...game, x: sw, w: width - sw } : { ...game, y: name === 'stack' ? h : 0, h: height - h };
-      layers = [section, { source: 'cam', x: box[0], y: box[1], w: box[2], h: box[3] }];
-    } else if (name === 'stack' || name === 'bottom') {
+    else if (name === 'stack' || name === 'bottom') {
       const cam = { source: 'cam', x: 0, y: name === 'stack' ? 0 : height - h, w: width, h };
       layers = [{ ...game, y: name === 'stack' ? h : 0, h: height - h }, cam];
     } else if (name === 'side') {
@@ -351,10 +346,13 @@
     if (!fontAsked && typeof document.fonts === 'object' && document.fonts.load) { fontAsked = true; document.fonts.load('20px "Poppins ExtraBold"').catch(() => {}); }
     const f = full(st), sx = W / 1080, sy = H / 1920, u = sx * K;
     const radius = cam.circle ? 0 : f.frame_style === 'hud' ? pyRound(6 * K) : pyRound(f.frame_radius * K);     // frames.layout_frame
-    const box = { x: cam.x * sx, y: cam.y * sy, w: cam.w * sx, h: cam.h * sy, r: radius * sx, circle: !!cam.circle };
+    // frames.frame_box: on stack/bottom/side the cam fills its section (square, no clip) and the frame sits just inside its edges
+    const filled = CARD.includes(st.layout || 'stack'), ins = filled ? Math.ceil(f.frame_thickness * K) : 0;
+    const box = { x: (cam.x + ins) * sx, y: (cam.y + ins) * sy, w: (cam.w - 2 * ins) * sx, h: (cam.h - 2 * ins) * sy, r: radius * sx, circle: !!cam.circle };
+    const camClip = filled ? { x: cam.x * sx, y: cam.y * sy, w: cam.w * sx, h: cam.h * sy, r: 0, circle: false } : box;
     for (const l of g.layers) {
       const dx = l.x * sx, dy = l.y * sy, dw = l.w * sx, dh = l.h * sy;
-      if (l.source === 'cam') { ctx.save(); clipInside(ctx, box); cover(ctx, v, st.cam, dx, dy, dw, dh); ctx.restore(); }
+      if (l.source === 'cam') { ctx.save(); clipInside(ctx, camClip); cover(ctx, v, st.cam, dx, dy, dw, dh); ctx.restore(); }
       else cover(ctx, v, l.source === 'full' ? { x: 0, y: 0, w: 1, h: 1 } : st.game, dx, dy, dw, dh);
     }
     drawFrame(ctx, f, box, vt, u, String(f.frame_name_text || creatorName || uploader || '').trim().slice(0, 30));     // frames.name_for

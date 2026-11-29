@@ -183,7 +183,7 @@ class Plan:
             r = min(lf['radius'], w // 2, h // 2)                  # clamped like frames._Geo, so cam and frame meet exactly
             idx = self.add_input(['-loop', '1', '-framerate', f'{self.fps:.3f}', '-i', str(self._mask_png(w, h, r))])
             g += f';[{idx}:v]format=gray,scale={w}:{h}[fmask]'
-        layer = frames.render(self.frame, cam, W, H, self.out_fps or round(self.fps), self.data, self.name_text)
+        layer = frames.render(self.frame, frames.frame_box(self.frame, self.layout, cam, W), W, H, self.out_fps or round(self.fps), self.data, self.name_text)
         if layer.still:
             i = self.add_input(['-loop', '1', '-framerate', f'{self.fps:.3f}', '-i', str(layer.path)])
         else:

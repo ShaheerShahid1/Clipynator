@@ -55,7 +55,17 @@ def settings(body):
 
 
 def card(fs, layout):
+    """Stack/bottom/side with a frame: the cam fills its whole section and the frame is drawn just inside its edges."""
     return fs is not None and layout in ('stack', 'bottom', 'side')
+
+
+def frame_box(fs, layout, cam, out_w):
+    """Where the frame is drawn for this cam layer. On a full-section cam the box is pulled in by the border width,
+    so the border meets the section's edges and no black shows around it."""
+    if not card(fs, layout):
+        return cam
+    i = math.ceil(fs['frame_thickness'] * out_w / 288)
+    return {**cam, 'x': cam['x'] + i, 'y': cam['y'] + i, 'w': cam['w'] - 2 * i, 'h': cam['h'] - 2 * i}
 
 
 def layout_frame(body, layout, width):
@@ -64,7 +74,7 @@ def layout_frame(body, layout, width):
     if fs is None or body.get('template') not in (None, '', 'none'):
         return None
     k = width / 288
-    radius = 0 if layout == 'circle' else round(6 * k) if fs['frame_style'] == 'hud' else round(fs['frame_radius'] * k)
+    radius = 0 if layout == 'circle' or card(fs, layout) else round(6 * k) if fs['frame_style'] == 'hud' else round(fs['frame_radius'] * k)
     return {'card': card(fs, layout), 'radius': radius}
 
 

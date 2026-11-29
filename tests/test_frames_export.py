@@ -61,14 +61,16 @@ class FrameGraph(Base):
     def test_frame_graph(self):
         p, g = self.build({'frame_style': 'neon', 'layout': 'stack', 'top': .32})
         self.assertTrue(g.endswith('overlay=0:0:shortest=1[base]'), g[-120:])
-        self.assertEqual(g.count('[fmask]'), 2)                  # produced once, used once
+        self.assertEqual(g.count('[fmask]'), 0)                  # stack: the cam fills its section, square, no rounding mask
         self.assertEqual(g.count('[base]'), 1)
         self.assertIn('-stream_loop', p.inputs)
         self.assertEqual(p.inputs[p.inputs.index('-stream_loop') + 1], '-1')
         self.assertIn(str(self.layer), p.inputs)
-        self.assertTrue(any(str(a).endswith('.png') and 'round_' in str(a) for a in p.inputs), p.inputs)
         cam = next(l for l in layouts.geometry('stack', .32, 1080, 1920, card=True)['layers'] if l['source'] == 'cam')
-        self.assertEqual(self.render.call_args[0][1], cam)
+        self.assertEqual(self.render.call_args[0][1], frames.frame_box(frames.settings({'frame_style': 'neon'}), 'stack', cam, 1080))
+        p, g = self.build({'frame_style': 'neon', 'layout': 'pip_tr', 'top': .32}, 'pip_tr')
+        self.assertEqual(g.count('[fmask]'), 2)                  # small cams: rounded, mask produced once, used once
+        self.assertTrue(any(str(a).endswith('.png') and 'round_' in str(a) for a in p.inputs), p.inputs)
         self.assertEqual(self.render.call_args[0][4], 30)        # no fps chosen: the source's rate (30 when unknown)
 
     def test_output_fps_and_name(self):
@@ -154,7 +156,8 @@ class RealExport(Base):
                             '-frames:v', '1', str(out)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr[-600:])
         cam = next(l for l in layouts.geometry('stack', .32, 1080, 1920, card=True)['layers'] if l['source'] == 'cam')
-        px = Image.open(out).convert('RGB').getpixel((cam['x'] - 2, cam['y'] + cam['h'] // 2))
+        box = frames.frame_box(frames.settings(body), 'stack', cam, 1080)
+        px = Image.open(out).convert('RGB').getpixel((box['x'] - 2, box['y'] + box['h'] // 2))     # in the border, inside the section
         for got, want in zip(px, (57, 243, 255)):
             self.assertLessEqual(abs(got - want), 60, px)
 

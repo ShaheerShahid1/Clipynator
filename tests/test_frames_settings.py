@@ -30,9 +30,10 @@ class FrameSettingsTests(unittest.TestCase):
         self.assertNotIn('{', text)
 
     def test_layout_frame(self):
-        self.assertEqual(frames.layout_frame({'frame_style': 'neon', 'frame_radius': 16}, 'stack', 1080), {'card': True, 'radius': 60})
+        self.assertEqual(frames.layout_frame({'frame_style': 'neon', 'frame_radius': 16}, 'stack', 1080), {'card': True, 'radius': 0})     # fills its section: square
+        self.assertEqual(frames.layout_frame({'frame_style': 'neon', 'frame_radius': 16}, 'pip_tr', 1080), {'card': False, 'radius': 60})
         self.assertEqual(frames.layout_frame({'frame_style': 'neon'}, 'circle', 1080), {'card': False, 'radius': 0})
-        self.assertEqual(frames.layout_frame({'frame_style': 'hud'}, 'stack', 1080)['radius'], round(6 * 1080 / 288))
+        self.assertEqual(frames.layout_frame({'frame_style': 'hud'}, 'pip_tr', 1080)['radius'], round(6 * 1080 / 288))
         self.assertIsNone(frames.layout_frame({'frame_style': 'neon', 'template': 'x_dark'}, 'stack', 1080))
         self.assertIsNone(frames.layout_frame({}, 'stack', 1080))
 

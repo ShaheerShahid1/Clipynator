@@ -20,15 +20,20 @@ class FramesLayoutTests(unittest.TestCase):
             self.assertEqual(layouts.render_graph(name, RECTS, .32, w, h, cf, frame=None), expected, key)
 
     def test_card_geometry(self):
+        # a frame keeps the normal sections: game in its own part, the cam filling its whole part (no black margin)
+        for name in ('stack', 'bottom', 'side'):
+            self.assertEqual(layouts.geometry(name, card=True), layouts.geometry(name))
         stack = layouts.geometry('stack', card=True)
-        self.assertEqual(stack['layers'][0], {'source': 'game', 'x': 0, 'y': 614, 'w': 1080, 'h': 1306})   # game keeps its own section
-        self.assertEqual(layouts.geometry('bottom', card=True)['layers'][0], {'source': 'game', 'x': 0, 'y': 0, 'w': 1080, 'h': 1306})
-        self.assertEqual(layouts.geometry('side', card=True)['layers'][0], {'source': 'game', 'x': 344, 'y': 0, 'w': 736, 'h': 1920})
-        self.assertEqual(stack['layers'][1], {'source': 'cam', 'x': 42, 'y': 42, 'w': 996, 'h': 530})
-        bottom = layouts.geometry('bottom', card=True)
-        self.assertEqual(bottom['layers'][1]['y'], 1920 - 614 + 42)
-        side = layouts.geometry('side', card=True)
-        self.assertEqual(side['layers'][1]['w'], 344 - 84)
+        self.assertEqual(stack['layers'][0], {'source': 'game', 'x': 0, 'y': 614, 'w': 1080, 'h': 1306})
+        self.assertEqual(stack['layers'][1], {'source': 'cam', 'x': 0, 'y': 0, 'w': 1080, 'h': 614})
+
+    def test_frame_box_meets_the_section_edges(self):
+        import frames
+        fs = frames.settings({'frame_style': 'neon', 'frame_thickness': 4})
+        cam = layouts.geometry('stack')['layers'][1]
+        self.assertEqual(frames.frame_box(fs, 'stack', cam, 1080), {'source': 'cam', 'x': 15, 'y': 15, 'w': 1050, 'h': 584})
+        pip = layouts.geometry('pip_tr')['layers'][1]
+        self.assertIs(frames.frame_box(fs, 'pip_tr', pip, 1080), pip)          # small cams keep the frame around them
 
     def test_card_fits_every_aspect(self):
         for w, h in layouts.ASPECTS.values():
@@ -44,9 +49,9 @@ class FramesLayoutTests(unittest.TestCase):
             self.assertEqual(layouts.geometry(name, card=False), layouts.geometry(name))
 
     def test_rounded_cam_chain(self):
-        g = layouts.render_graph('stack', RECTS, frame={'card': True, 'radius': 60})
+        g = layouts.render_graph('pip_tr', RECTS, frame={'card': False, 'radius': 60})
         self.assertEqual(g.count('[fmask]alphamerge'), 1)
-        self.assertIn('overlay=42:42', g)
+        self.assertNotIn('fmask', layouts.render_graph('stack', RECTS, frame={'card': True, 'radius': 0}))
         self.assertNotIn('fmask', layouts.render_graph('circle', RECTS, frame={'card': False, 'radius': 0}))
         self.assertIn('fmask', layouts.render_graph('pip_tr', RECTS, frame={'card': False, 'radius': 60}))
 

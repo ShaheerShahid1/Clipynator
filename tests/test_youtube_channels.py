@@ -253,6 +253,7 @@ class OldSignInProblems(unittest.TestCase):
             self.assertEqual(v.read('youtube')['access_token'], 'new')
             reg = yc.read(d)
             self.assertEqual((reg['default'], reg['old_dead'], reg['channels'][0]['key']), ('UCnew', False, 'youtube'))
+            self.assertEqual(reg['legacy'], 'unknown')        # old uploads went to the dead channel, maybe not this one
 
     def test_a_dead_old_sign_in_is_not_asked_again_and_asks_to_connect(self):
         with FakeVault(youtube=live('old')), mock.patch('social.call', side_effect=social_accounts.Reconnect('x')) as call:
@@ -264,16 +265,35 @@ class OldSignInProblems(unittest.TestCase):
         self.assertEqual((first['reconnect'], second['reconnect'], second['channels']), (True, True, []))
 
     def test_dead_refresh_token_is_recognised(self):
-        bad = mock.Mock(ok=False, status_code=400)
-        bad.json.return_value = {'error': 'invalid_grant'}
-        with mock.patch('requests.request', return_value=bad):
-            with self.assertRaises(social_accounts.Reconnect):
-                social_accounts.exchange('https://oauth2.googleapis.com/token', {})
-        bad.json.return_value = {'error': 'invalid_client'}
-        with mock.patch('requests.request', return_value=bad):
-            with self.assertRaises(ValueError) as caught:
-                social_accounts.exchange('https://oauth2.googleapis.com/token', {})
-        self.assertNotIsInstance(caught.exception, social_accounts.Reconnect)
+        """Any 4xx from the token endpoint is final (only a new sign-in helps); 429 and 5xx are passing problems."""
+        for status, error in ((400, 'invalid_grant'), (401, 'invalid_client'), (401, 'unauthorized_client'), (401, 'deleted_client'), (403, '')):
+            bad = mock.Mock(ok=False, status_code=status)
+            bad.json.return_value = {'error': error}
+            with mock.patch('requests.request', return_value=bad):
+                with self.assertRaises(social_accounts.Reconnect, msg=(status, error)):
+                    social_accounts.exchange('https://oauth2.googleapis.com/token', {})
+        for status in (429, 500, 503):
+            bad = mock.Mock(ok=False, status_code=status)
+            bad.json.return_value = {}
+            with mock.patch('requests.request', return_value=bad):
+                with self.assertRaises(ValueError) as caught:
+                    social_accounts.exchange('https://oauth2.googleapis.com/token', {})
+            self.assertNotIsInstance(caught.exception, social_accounts.Reconnect, status)
+
+    def test_old_sign_in_from_a_replaced_google_client_does_not_lock_you_out(self):
+        """The owner changed the Google client: the old refresh token now gets unauthorized_client. A new sign-in must work."""
+        stale = {'access_token': 'old', 'refresh_token': 'r-old', 'expires_at': 0}
+        refused = mock.Mock(ok=False, status_code=401)
+        refused.json.return_value = {'error': 'unauthorized_client'}
+        def answer(method, url, platform=None, **kw):
+            if platform == 'youtube':
+                social_accounts.access_token('youtube')          # the real refresh: the token endpoint refuses it
+            return mine_answer('UCnew', 'New')
+        with FakeVault(youtube=stale) as v, mock.patch('social.call', side_effect=answer),                 mock.patch.object(social_accounts, 'DATA', None), mock.patch('requests.request', return_value=refused),                 mock.patch.object(social_accounts, 'config', return_value=('cid', 'secret', 'http://127.0.0.1/cb')):
+            self.assertEqual(yc.connected(self.d, live('new'))['id'], 'UCnew')
+        self.assertEqual(v.read('youtube')['access_token'], 'new')
+        reg = yc.read(self.d)
+        self.assertEqual((reg['default'], reg['legacy'], reg['old_dead']), ('UCnew', 'unknown', False))
 
 
 class Housekeeping(unittest.TestCase):

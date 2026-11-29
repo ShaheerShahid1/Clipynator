@@ -5,7 +5,7 @@ data/youtube_channels.json (no secrets in it):
 `key` is the credential-store key (service "NeonClipping Social") holding that channel's tokens. The first channel uses the
 old single-account key "youtube", so a connection made before several channels were possible keeps working untouched; later
 channels use "youtube:<channel id>". `legacy` is the first channel ever registered: uploads recorded before a review stored its
-channel went there. `old_dead`: the old single connection's sign-in is dead (revoked / expired), so it is not asked again
+channel went there; UNKNOWN when the first sign-in replaced a dead old one (that channel is not known). `old_dead`: the old single connection's sign-in is dead (revoked / expired), so it is not asked again
 and the next sign-in may take its key.
 
 Callers address a channel as "youtube:<channel id>" (social.call / social_accounts.access_token); plain "youtube" means the
@@ -20,6 +20,7 @@ from pathlib import Path
 FILE = 'youtube_channels.json'
 LEGACY_KEY = 'youtube'
 GONE = 'That YouTube channel is not connected any more.'
+UNKNOWN = 'unknown'          # `legacy` when the channel of the old single connection was never learned
 UNSURE = "Couldn't confirm your current YouTube channel. Try again in a few minutes."
 RETRY = 600                 # a failed one-time migration is tried again after 10 minutes, not on every screen refresh
 _lock = threading.RLock()
@@ -123,7 +124,7 @@ def migrate(data, force=False):
                 _failed[str(data)] = time.time()
             return reg
         _failed.pop(str(data), None)
-        reg = {'default': ch['id'], 'legacy': reg['legacy'] or ch['id'], 'channels': [{**ch, 'key': LEGACY_KEY}]}
+        reg = {'default': ch['id'], 'legacy': reg['legacy'] or ch['id'], 'channels': [{**ch, 'key': LEGACY_KEY}], 'old_dead': False}
         write(data, reg)
         return reg
 
@@ -157,7 +158,8 @@ def connected(data, tokens):
         reg = migrate(data, force=True)          # the old connection is registered first, so its tokens are never overwritten
         if not reg['channels'] and not reg['old_dead'] and old_tokens():
             raise ValueError(UNSURE)             # it could not be confirmed (quota, network): keep its tokens, try again later
-        reg['old_dead'] = False                  # a dead old sign-in may be replaced: its key is taken over below
+        replaced = reg.get('old_dead', False)               # a dead old sign-in may be replaced: its key is taken over below
+        reg['old_dead'] = False
         c = find(reg, ch['id'])
         if c:
             c['name'] = ch['name']
@@ -165,7 +167,9 @@ def connected(data, tokens):
             c = {**ch, 'key': LEGACY_KEY if not reg['channels'] else LEGACY_KEY + ':' + ch['id']}
             reg['channels'].append(c)
         reg['default'] = reg['default'] or ch['id']
-        reg['legacy'] = reg['legacy'] or ch['id']
+        # uploads from before channels were stored went to the old connection's channel: when it died unknown, they are
+        # attributed to no channel (rather than to this one, which may be a different channel)
+        reg['legacy'] = reg['legacy'] or (UNKNOWN if replaced else ch['id'])
         social_accounts.vault(c['key'], tokens)
         write(data, reg)
     return ch

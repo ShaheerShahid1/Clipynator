@@ -110,8 +110,9 @@ def exchange(url,fields,method="POST"):
         response=requests.request(method,url,**({"params":fields} if method=="GET" else {"data":fields}),
                                   timeout=30,allow_redirects=False)
         if not response.ok:
-            try:dead=response.json().get("error")=="invalid_grant"       # revoked or expired refresh token / code
-            except (ValueError,AttributeError):dead=False
+            # 4xx (invalid_grant, invalid_client, unauthorized_client, deleted_client...): this sign-in will never work again,
+            # only a new one helps. 429 and 5xx are passing problems.
+            dead=400<=response.status_code<500 and response.status_code!=429
             raise (Reconnect if dead else ValueError)("The platform declined authorization. Check the redirect URI, app settings and account permissions.")
         result=response.json()
     except requests.RequestException:

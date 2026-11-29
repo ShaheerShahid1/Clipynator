@@ -34,7 +34,9 @@ def call(method,url,platform=None,**kwargs):
     if not 200<=response.status_code<300:
         try:reason=str(response.json().get("error",{}).get("message",""))[:200]      # e.g. YouTube's quotaExceeded / uploadLimitExceeded
         except (ValueError,AttributeError):reason=""
-        raise ValueError(f"Platform returned HTTP {response.status_code}"+(f": {reason}" if reason else "")+". Check authorization, post settings and platform history.")
+        error=ValueError(f"Platform returned HTTP {response.status_code}"+(f": {reason}" if reason else "")+". Check authorization, post settings and platform history.")
+        error.status=response.status_code          # e.g. 401: the sign-in is no longer valid (youtube_channels.migrate)
+        raise error
     return response
 
 

@@ -59,14 +59,20 @@ def vault(platform,value=None):
         raise ValueError("Install keyring and unlock the OS credential store, or configure a platform token in the environment.") from None
 
 
+class Reconnect(ValueError):
+    """The saved sign-in is dead (revoked, or no refresh token): only a new sign-in brings the account back."""
+
+
 def forget(key):
-    """Delete the tokens saved under `key` from the credential store."""
-    try:
-        import keyring
-        try:keyring.delete_password("NeonClipping Social",key)
-        except keyring.errors.PasswordDeleteError:pass
-    except Exception:
-        raise ValueError("Could not remove the account from the Windows credential store.") from None
+    """Delete the tokens saved under `key` from the credential store. Holds the token lock, so a refresh running at the same
+    moment cannot write the deleted tokens back."""
+    with lock:
+        try:
+            import keyring
+            try:keyring.delete_password("NeonClipping Social",key)
+            except keyring.errors.PasswordDeleteError:pass
+        except Exception:
+            raise ValueError("Could not remove the account from the Windows credential store.") from None
 
 
 def _key(platform):
@@ -103,7 +109,10 @@ def exchange(url,fields,method="POST"):
     try:
         response=requests.request(method,url,**({"params":fields} if method=="GET" else {"data":fields}),
                                   timeout=30,allow_redirects=False)
-        if not response.ok:raise ValueError("The platform declined authorization. Check the redirect URI, app settings and account permissions.")
+        if not response.ok:
+            try:dead=response.json().get("error")=="invalid_grant"       # revoked or expired refresh token / code
+            except (ValueError,AttributeError):dead=False
+            raise (Reconnect if dead else ValueError)("The platform declined authorization. Check the redirect URI, app settings and account permissions.")
         result=response.json()
     except requests.RequestException:
         raise ValueError("The token service could not be reached.") from None
@@ -152,7 +161,7 @@ def access_token(platform):
             result=exchange("https://graph.instagram.com/refresh_access_token",{"grant_type":"ig_refresh_token","access_token":record["access_token"]},"GET")
         else:
             client,secret,_=config(platform)
-            if not record.get("refresh_token"):raise ValueError("Reconnect this account to renew access.")
+            if not record.get("refresh_token"):raise Reconnect("Reconnect this account to renew access.")
             payload={"client_key" if platform=="tiktok" else "client_id":client,"refresh_token":record["refresh_token"],"grant_type":"refresh_token"}
             if secret:payload["client_secret"]=secret
             result=exchange(PROVIDERS[platform][1],payload)
@@ -193,6 +202,8 @@ def attach(app,data=None):
     @app.post("/social/disconnect/{platform}")
     def disconnect(platform:str):
         if platform not in PROVIDERS:raise HTTPException(400,"Unknown platform.")
+        if platform=="youtube":          # several channels: Settings > Accounts removes one (and tidies its waiting reviews)
+            raise HTTPException(400,"Remove YouTube channels in Settings > Accounts.")
         try:vault(platform,{})
         except ValueError as error:raise HTTPException(400,str(error)) from error
         return {"ok":True}

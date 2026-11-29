@@ -58,7 +58,7 @@ class Registry(unittest.TestCase):
 
     def test_nothing_connected_means_no_registry_and_no_api_call(self):
         with FakeVault(), mock.patch('social.call') as call:
-            self.assertEqual(yc.listing(self.d), {'default': None, 'channels': []})
+            self.assertEqual(yc.listing(self.d), {'default': None, 'channels': [], 'reconnect': False})
         call.assert_not_called()
         self.assertFalse((Path(self.d) / 'youtube_channels.json').exists())
 
@@ -69,7 +69,7 @@ class Registry(unittest.TestCase):
         self.assertEqual(call.call_count, 1)                               # one channels.list call, ever
         self.assertEqual(call.call_args[0][2], 'youtube')                  # with the old tokens
         self.assertEqual(first, second)
-        self.assertEqual(first, {'default': 'UCold', 'channels': [{'id': 'UCold', 'name': 'Old Channel', 'default': True}]})
+        self.assertEqual(first, {'default': 'UCold', 'channels': [{'id': 'UCold', 'name': 'Old Channel', 'default': True}], 'reconnect': False})
         saved = json.loads((Path(self.d) / 'youtube_channels.json').read_text(encoding='utf-8'))
         self.assertEqual(saved['channels'], [{'id': 'UCold', 'name': 'Old Channel', 'key': 'youtube'}])
         self.assertNotIn('token', json.dumps(saved))                       # no tokens in the file
@@ -211,6 +211,88 @@ class Tokens(unittest.TestCase):
         self.assertEqual(out, {'platform': 'youtube', 'channel': 'C'})
         self.assertEqual(conn.call_args[0][0], self.d)
         vault.assert_not_called()                     # connected() stores the tokens under the channel's key
+
+
+
+def http_error(status):
+    e = ValueError(f'Platform returned HTTP {status}.')
+    e.status = status
+    return e
+
+
+class OldSignInProblems(unittest.TestCase):
+    """The old single connection could not be confirmed: a passing problem must never cost its tokens; a dead sign-in may
+    be replaced, and is not asked about again."""
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        yc._failed.clear()
+
+    def sign_in_new(self, old_error):
+        def answer(method, url, platform=None, **kw):
+            if platform == 'youtube':
+                raise old_error
+            return mine_answer('UCnew', 'New')
+        return mock.patch('social.call', side_effect=answer)
+
+    def test_a_passing_failure_refuses_the_new_sign_in_and_keeps_the_old_tokens(self):
+        for error in (http_error(403), http_error(503), ValueError('Platform connection failed.')):
+            with FakeVault(youtube=live('old')) as v, self.sign_in_new(error):
+                with self.assertRaises(ValueError) as caught:
+                    yc.connected(self.d, live('new'))
+            self.assertEqual(str(caught.exception), "Couldn't confirm your current YouTube channel. Try again in a few minutes.")
+            self.assertEqual(v.read('youtube')['access_token'], 'old')
+            self.assertNotIn('youtube:UCnew', v.store)
+            self.assertEqual(yc.read(self.d)['channels'], [])
+
+    def test_a_dead_old_sign_in_is_replaced_by_the_new_one(self):
+        for error in (social_accounts.Reconnect('Reconnect this account to renew access.'), http_error(401)):
+            d = tempfile.mkdtemp()
+            with FakeVault(youtube=live('old')) as v, self.sign_in_new(error):
+                ch = yc.connected(d, live('new'))
+            self.assertEqual(ch['id'], 'UCnew')
+            self.assertEqual(v.read('youtube')['access_token'], 'new')
+            reg = yc.read(d)
+            self.assertEqual((reg['default'], reg['old_dead'], reg['channels'][0]['key']), ('UCnew', False, 'youtube'))
+
+    def test_a_dead_old_sign_in_is_not_asked_again_and_asks_to_connect(self):
+        with FakeVault(youtube=live('old')), mock.patch('social.call', side_effect=social_accounts.Reconnect('x')) as call:
+            first = yc.listing(self.d)
+            yc._failed.clear()                                                  # even with the 10-minute wait over
+            with mock.patch.object(yc.time, 'time', return_value=time.time() + 3600):
+                second = yc.listing(self.d)
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual((first['reconnect'], second['reconnect'], second['channels']), (True, True, []))
+
+    def test_dead_refresh_token_is_recognised(self):
+        bad = mock.Mock(ok=False, status_code=400)
+        bad.json.return_value = {'error': 'invalid_grant'}
+        with mock.patch('requests.request', return_value=bad):
+            with self.assertRaises(social_accounts.Reconnect):
+                social_accounts.exchange('https://oauth2.googleapis.com/token', {})
+        bad.json.return_value = {'error': 'invalid_client'}
+        with mock.patch('requests.request', return_value=bad):
+            with self.assertRaises(ValueError) as caught:
+                social_accounts.exchange('https://oauth2.googleapis.com/token', {})
+        self.assertNotIsInstance(caught.exception, social_accounts.Reconnect)
+
+
+class Housekeeping(unittest.TestCase):
+    def test_forget_holds_the_token_lock(self):
+        held = []           # a token refresh holds the same lock, so it cannot write the deleted tokens back
+        with mock.patch('keyring.delete_password', side_effect=lambda s, k: held.append(social_accounts.lock._is_owned())):
+            social_accounts.forget('youtube')
+        self.assertEqual(held, [True])
+
+    def test_disconnect_route_does_not_bypass_the_channel_list(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        app = FastAPI()
+        social_accounts.attach(app)
+        with mock.patch.object(social_accounts, 'vault') as vault:
+            r = TestClient(app, base_url='http://127.0.0.1').post('/social/disconnect/youtube')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('Settings > Accounts', r.json()['detail'])
+        vault.assert_not_called()
 
 
 if __name__ == '__main__':

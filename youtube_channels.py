@@ -5,7 +5,8 @@ data/youtube_channels.json (no secrets in it):
 `key` is the credential-store key (service "NeonClipping Social") holding that channel's tokens. The first channel uses the
 old single-account key "youtube", so a connection made before several channels were possible keeps working untouched; later
 channels use "youtube:<channel id>". `legacy` is the first channel ever registered: uploads recorded before a review stored its
-channel went there.
+channel went there. `old_dead`: the old single connection's sign-in is dead (revoked / expired), so it is not asked again
+and the next sign-in may take its key.
 
 Callers address a channel as "youtube:<channel id>" (social.call / social_accounts.access_token); plain "youtube" means the
 default channel. Learning a channel's id and name costs one channels.list call (1 quota unit) when it is connected; nothing
@@ -19,6 +20,7 @@ from pathlib import Path
 FILE = 'youtube_channels.json'
 LEGACY_KEY = 'youtube'
 GONE = 'That YouTube channel is not connected any more.'
+UNSURE = "Couldn't confirm your current YouTube channel. Try again in a few minutes."
 RETRY = 600                 # a failed one-time migration is tried again after 10 minutes, not on every screen refresh
 _lock = threading.RLock()
 _failed = {}                # data folder -> when the migration last failed
@@ -42,15 +44,17 @@ def read(data):
             chans.append({'id': cid, 'name': str(c.get('name') or cid), 'key': str(c.get('key') or LEGACY_KEY + ':' + cid)})
     ids = [c['id'] for c in chans]
     default = raw.get('default') if raw.get('default') in ids else (ids[0] if ids else None)
-    return {'default': default, 'legacy': raw.get('legacy') or None, 'channels': chans}
+    return {'default': default, 'legacy': raw.get('legacy') or None, 'channels': chans, 'old_dead': raw.get('old_dead') is True}
 
 
 def write(data, reg):
     p = path(data)
     tmp = p.with_suffix('.tmp')
-    tmp.write_text(json.dumps({'default': reg.get('default'), 'legacy': reg.get('legacy'),
-                               'channels': [{k: c[k] for k in ('id', 'name', 'key')} for c in reg['channels']]}, indent=1),
-                   encoding='utf-8')
+    out = {'default': reg.get('default'), 'legacy': reg.get('legacy'),
+           'channels': [{k: c[k] for k in ('id', 'name', 'key')} for c in reg['channels']]}
+    if reg.get('old_dead'):
+        out['old_dead'] = True
+    tmp.write_text(json.dumps(out, indent=1), encoding='utf-8')
     tmp.replace(p)
 
 
@@ -84,24 +88,39 @@ def mine(address=None, token=None):
     return {'id': str(items[0]['id']), 'name': str(items[0]['snippet']['title'])}
 
 
+def old_tokens():
+    """True when the old single-connection key ("youtube") still holds a sign-in."""
+    import social_accounts
+    try:
+        return bool(social_accounts.vault(LEGACY_KEY).get('access_token'))
+    except ValueError:
+        return False
+
+
+def _dead(error):
+    """Did this failure say the sign-in itself is dead (only a new sign-in helps), rather than a passing problem?"""
+    import social_accounts
+    return isinstance(error, social_accounts.Reconnect) or getattr(error, 'status', None) == 401
+
+
 def migrate(data, force=False):
     """The single channel connected before several were possible: register it once as the default (one API call).
-    Never calls YouTube when nothing is connected. Returns the registry."""
+    Never calls YouTube when nothing is connected, or once its sign-in turned out dead. A passing failure (quota, network,
+    server) is tried again after RETRY seconds, or at once with `force`. Returns the registry."""
     with _lock:
         reg = read(data)
-        if reg['channels']:
+        if reg['channels'] or reg['old_dead'] or not old_tokens():
             return reg
-        import social_accounts
-        try:
-            has = bool(social_accounts.vault(LEGACY_KEY).get('access_token'))
-        except ValueError:
-            has = False
-        if not has or (not force and time.time() - _failed.get(str(data), 0) < RETRY):
+        if not force and time.time() - _failed.get(str(data), 0) < RETRY:
             return reg
         try:
             ch = mine(LEGACY_KEY)
-        except (ValueError, KeyError, IndexError, TypeError):
-            _failed[str(data)] = time.time()
+        except (ValueError, KeyError, IndexError, TypeError) as e:
+            if _dead(e):                  # remembered until a new sign-in: no more channels.list calls on screen loads
+                reg['old_dead'] = True
+                write(data, reg)
+            else:
+                _failed[str(data)] = time.time()
             return reg
         _failed.pop(str(data), None)
         reg = {'default': ch['id'], 'legacy': reg['legacy'] or ch['id'], 'channels': [{**ch, 'key': LEGACY_KEY}]}
@@ -113,7 +132,8 @@ def listing(data):
     """What the app shows: {'default': id, 'channels': [{'id','name','default'}]} (no keys, no tokens)."""
     reg = migrate(data)
     return {'default': reg['default'], 'channels': [{'id': c['id'], 'name': c['name'], 'default': c['id'] == reg['default']}
-                                                    for c in reg['channels']]}
+                                                    for c in reg['channels']],
+            'reconnect': not reg['channels'] and reg['old_dead']}     # the old sign-in is dead: show Connect again
 
 
 def resolve(data, cid=None):
@@ -135,6 +155,9 @@ def connected(data, tokens):
     import social_accounts
     with _lock:
         reg = migrate(data, force=True)          # the old connection is registered first, so its tokens are never overwritten
+        if not reg['channels'] and not reg['old_dead'] and old_tokens():
+            raise ValueError(UNSURE)             # it could not be confirmed (quota, network): keep its tokens, try again later
+        reg['old_dead'] = False                  # a dead old sign-in may be replaced: its key is taken over below
         c = find(reg, ch['id'])
         if c:
             c['name'] = ch['name']

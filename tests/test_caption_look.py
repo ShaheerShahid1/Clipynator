@@ -73,5 +73,21 @@ class CaptionLookTests(unittest.TestCase):
         with mock.patch.object(cl,'_path',return_value=cl._FONTS_SRC/'nope.ttf'):
             self.assertIsNone(cl.text_width('A','Poppins Black',84))
 
+    def test_corrupt_font_file_is_unmeasurable(self):
+        # a truncated or garbage font (interrupted update/copy) must not break exports: the text counts as unmeasurable
+        import tempfile
+        from pathlib import Path
+        good=cl._path('Poppins Black').read_bytes()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            for name,data in (('cut.ttf',good[:3000]),('half.ttf',good[:len(good)//2]),('junk.ttf',b'not a font'*50)):
+                bad=Path(d)/name;bad.write_bytes(data)
+                with self.subTest(name=name),mock.patch.dict(cl._files(),{'Bad Font':bad}):
+                    try:
+                        self.assertIsNone(cl.text_width('HELLO','Bad Font',84))
+                        self.assertEqual(cl.fit_scale('A'*80,'Bad Font',84,5),100)
+                    finally:
+                        for cache in (cl._CMAP_CACHE,cl._CELL_CACHE):cache.pop(str(bad),None)
+                        for key in [k for k in cl._FONT_CACHE if k[0]==str(bad)]:del cl._FONT_CACHE[key]
+
 
 if __name__=='__main__':unittest.main()

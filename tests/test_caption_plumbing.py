@@ -76,5 +76,24 @@ class NewClipDefaults(unittest.TestCase):
         self.assertEqual(caption_look.new_clip_defaults({'caption_shadow':''})['caption_shadow'],'off')
         opts={'a':1};caption_look.new_clip_defaults(opts);self.assertNotIn('caption_shadow',opts)
 
+    def test_creator_style_saved_before_caption_look_keeps_its_shadow(self):
+        # spec: creator styles saved before the caption look controls keep their shadow until re-saved
+        self.assertNotIn('caption_shadow',caption_look.new_clip_defaults({},creator=True))
+        self.assertEqual(caption_look.new_clip_defaults({'caption_shadow':'','caption_bg':''},creator=True),{'caption_shadow':'','caption_bg':''})
+        # saved with the new controls: used as they are, 'off' only filled in when the shadow is missing
+        self.assertEqual(caption_look.new_clip_defaults({'caption_bg':'line'},creator=True),{'caption_bg':'line','caption_shadow':'off'})
+        self.assertEqual(caption_look.new_clip_defaults({'caption_shadow':'hard','caption_hl':'pill'},creator=True),{'caption_shadow':'hard','caption_hl':'pill'})
+        # no creator (Create-page live start, Make): the 'off' default stays
+        self.assertEqual(caption_look.new_clip_defaults({},creator=False)['caption_shadow'],'off')
+        opts={'caption_bg':'line'};caption_look.new_clip_defaults(opts,creator=True);self.assertEqual(opts,{'caption_bg':'line'})
+
+    def test_live_render_passes_the_creator(self):
+        import ast
+        src=(Path(__file__).resolve().parent.parent/'app.py').read_text(encoding='utf-8')
+        fn=next(n for n in ast.walk(ast.parse(src)) if isinstance(n,ast.FunctionDef) and n.name=='live_render')
+        calls=[c for c in ast.walk(fn) if isinstance(c,ast.Call) and getattr(c.func,'attr','')=='new_clip_defaults']
+        self.assertEqual(len(calls),1)
+        self.assertEqual([k.arg for k in calls[0].keywords],['creator'])
+
 
 if __name__=='__main__':unittest.main()

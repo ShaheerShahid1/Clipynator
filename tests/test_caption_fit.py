@@ -47,6 +47,38 @@ class Fit(unittest.TestCase):
         for l in dialogues('karaoke',text,appearance={'caption_width':70}):
             n=int(re.match(r'Dialogue:[^{]*\{\\fscx(\d+)',l).group(1))
             self.assertLess(n,100)
+    def test_corrupt_font_does_not_break_write_or_preview(self):
+        from unittest import mock
+        good=caption_look._path('Poppins Black').read_bytes()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            bad=Path(d)/'bad.ttf';bad.write_bytes(good[:len(good)//2])
+            with mock.patch.dict(caption_look._files(),{'Poppins Black':bad}):
+                try:
+                    lines=dialogues('karaoke','UNBELIEVABLEEEEEEEE INCOMPREHENSIBLE',appearance={'caption_size':120})
+                    self.assertTrue(lines)
+                    for l in lines:self.assertNotRegex(l,r'^Dialogue:[^{]*\{\\fscx')      # unmeasurable: today's behaviour, no shrink
+                    self.assertEqual(set(captions.preview(words('UNBELIEVABLEEEEEEEE INCOMPREHENSIBLE'),'karaoke','highlight',{'caption_size':120})['scale']),{100})
+                finally:
+                    for cache in (caption_look._CMAP_CACHE,caption_look._CELL_CACHE):cache.pop(str(bad),None)
+                    for key in [k for k in caption_look._FONT_CACHE if k[0]==str(bad)]:del caption_look._FONT_CACHE[key]
+    def test_one_by_one_fits_each_word(self):
+        # the three words overflow together, but one_by_one shows one at a time and each fits alone: no shrink
+        text='MAKE SOMETHING BEAUTIFUL'
+        self.assertTrue(any(re.match(r'Dialogue:[^{]*\{\\fscx',l) for l in dialogues('karaoke',text)))
+        for look,unscaled in ((None,r'\t(0,110,\fscx110\fscy110)'),({'caption_in':'pop'},r'\fscx40\fscy40\t(0,220,\fscx100\fscy100)')):
+            lines=[l for l in dialogues('karaoke',text,anim='one_by_one',appearance=look) if l.startswith('Dialogue: 1,')]
+            self.assertEqual(len(lines),3)
+            for l in lines:
+                self.assertNotRegex(l,r'^Dialogue:[^{]*\{\\fscx');self.assertIn(unscaled,l)
+        # a word too wide on its own is still shrunk, and only its own event is
+        lines=dialogues('karaoke','GO UNBELIEVABLEEEEEEEE',appearance={'caption_size':120},anim='one_by_one')
+        self.assertEqual(len(lines),2)
+        self.assertNotRegex(lines[0],r'^Dialogue:[^{]*\{\\fscx')
+        self.assertLess(int(re.match(r'Dialogue:[^{]*\{\\fscx(\d+)',lines[1]).group(1)),100)
+        p=captions.preview(words('GO UNBELIEVABLEEEEEEEE'),'karaoke','one_by_one',{'caption_size':120})
+        self.assertEqual(p['word_scale'][0][0],100)
+        self.assertEqual(p['word_scale'][0][1],int(re.match(r'Dialogue:[^{]*\{\\fscx(\d+)',lines[1]).group(1)))
+        self.assertIsNone(captions.preview(words('GO ON'),'karaoke','highlight')['word_scale'])
     def test_render_stays_inside(self):
         from PIL import Image
         import static_ffmpeg;static_ffmpeg.add_paths()

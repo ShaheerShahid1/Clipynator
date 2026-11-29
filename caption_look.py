@@ -12,9 +12,12 @@ _RANGES={'caption_lines':(1,2),'caption_width':(60,92),'caption_outline_w':(0,10
 BG_ALPHA=75   # background opacity % when caption_bg_a is not set: write() burns it in, preview() reports it
 _LABELS={'caption_lines':'Caption lines','caption_width':'Caption width','caption_outline_w':'Outline width','caption_shadow_d':'Shadow distance','caption_bg_a':'Background opacity'}
 
-def new_clip_defaults(opts):
-    """A copy of `opts` for a NEW clip: shadow off unless the opts already set one. Never use it to re-edit an existing clip."""
+def new_clip_defaults(opts,creator=False):
+    """A copy of `opts` for a NEW clip: shadow off unless the opts already set one. Never use it to re-edit an existing clip.
+    creator=True: `opts` come from a creator's saved style. One saved before the caption look controls (none of KEYS set) is
+    returned unchanged, so it keeps the style's own shadow until it is saved again."""
     out=dict(opts)
+    if creator and all(out.get(k) in (None,'') for k in KEYS):return out
     if out.get('caption_shadow') in (None,''):out['caption_shadow']='off'
     return out
 
@@ -91,7 +94,7 @@ def _has_glyphs(font,text):
     from fontTools.ttLib import TTFont
     path=str(_path(font))
     if path not in _CMAP_CACHE:
-        with TTFont(path,lazy=True) as tt:_CMAP_CACHE[path]=frozenset(tt['cmap'].getBestCmap())
+        with open(path,'rb') as f,TTFont(f,lazy=True) as tt:_CMAP_CACHE[path]=frozenset(tt['cmap'].getBestCmap())      # own handle: closed even for a corrupt font
     cmap=_CMAP_CACHE[path]
     return all(ch.isspace() or ord(ch) in cmap for ch in text)
 
@@ -103,10 +106,11 @@ def _cell_ratio(font):
         from fontTools.ttLib import TTFont
         ratio=None
         try:
-            with TTFont(path,lazy=True) as tt:
+            with open(path,'rb') as f,TTFont(f,lazy=True) as tt:
                 win=tt['OS/2'].usWinAscent+tt['OS/2'].usWinDescent
                 if win>0:ratio=win/tt['head'].unitsPerEm
-        except (OSError,KeyError,AttributeError):pass
+        except ImportError:raise
+        except Exception:pass      # missing, truncated or corrupt font (TTLibError...): Pillow's metrics below, or unmeasurable
         if ratio is None:ratio=sum(_font(font,100).getmetrics())/100
         _CELL_CACHE[path]=ratio
     return _CELL_CACHE[path]
@@ -120,7 +124,8 @@ def text_width(text,font,libass_size):
     try:
         if not _has_glyphs(font,text):return None
         return _font(font,100).getlength(text)*pillow_size(font,libass_size)/100
-    except OSError:return None      # font file missing/unreadable; an ImportError (broken dependency) must surface
+    except ImportError:raise        # a broken dependency must surface
+    except Exception:return None    # font file missing, truncated or corrupt (OSError, fontTools' TTLibError...): no shrink, as before
 
 POP_GROW=1.18   # the active word pops to 112-118 %: lines are fitted as if 118 % wide
 

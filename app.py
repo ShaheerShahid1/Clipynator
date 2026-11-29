@@ -825,7 +825,7 @@ def live_render(sess,start,dur,why,chat_feature):
        'aspect':o.get('aspect','vertical'),'resolution':o.get('resolution',1080),'fps':o.get('fps',0),'title':title,'post_caption':title,'cam':o['cam'],'game':o['game'],'top':o.get('top',.32),'words':words,'features':feats,'weights_used':W,'creator':o.get('creator')}
  for k in styling.KEYS+brands.KEYS+hooks.KEYS+caption_look.KEYS:
   if o.get(k) not in (None,''):body[k]=o[k]
- body.update(caption_look.new_clip_defaults({k:body[k] for k in caption_look.KEYS if k in body}))
+ body.update(caption_look.new_clip_defaults({k:body[k] for k in caption_look.KEYS if k in body},creator=bool(o.get('creator'))))
  lap('score')
  ej=export(body)['job']
  while state.get(ej,{}).get('status')=='running':time.sleep(.3)

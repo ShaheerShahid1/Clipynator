@@ -131,11 +131,46 @@ class FixRound1(unittest.TestCase):
         self.assertTrue(back)
         for l in back:
             self.assertNotIn(r'\alpha&H00&',l);self.assertNotIn(r'\blur0',l);self.assertNotIn(r'\blur3',l)
-        self.assertIn(r'\t(0,250,\alpha&H60&\blur8)',back[0])
+        self.assertNotIn(r'\1a&H00&',back[0])
+        self.assertRegex(back[0],r'\\t\(0,250,\\1a&H60&[^)]*\\blur8\)')
     def test_hard_shadow_is_opaque(self):
         self.assertIn(r'\4a&H00&',ass('karaoke',{'caption_shadow':'hard'}))
     def test_in_animates_each_word_of_one_by_one(self):
         lines=[l for l in dialogues('karaoke',{'caption_in':'pop'},anim='one_by_one') if l.startswith('Dialogue: 1,')]
         self.assertTrue(all(r'\fscx40' in l for l in lines[:3]))
+
+class FinalReviewFixes(unittest.TestCase):
+    def test_pill_on_unmeasurable_line_falls_back_to_colour(self):
+        # emoji / a script the font lacks: no pill can be measured, so the spoken word must not turn black over the black outline
+        for text in ('so 🎮 fun','so 你好 fun'):      # one caption group each
+            w=[{'start':i*.5,'end':i*.5+.4,'text':t} for i,t in enumerate(text.split())]
+            with self.subTest(text=text):
+                lines=dialogues('karaoke',{'caption_hl':'pill'},words=w)
+                text_lines=[l for l in lines if l.startswith('Dialogue: 1,')]
+                self.assertTrue(text_lines)
+                self.assertFalse([l for l in lines if r'\p1' in l])
+                for l in text_lines:
+                    self.assertNotIn(r'\c&H00000000&',l)
+                    self.assertIn(r'\c&H0000E5FF&',l)      # the spoken word keeps the highlight colour
+        # a measurable line still gets its pill and the black word on it
+        pill=dialogues('karaoke',{'caption_hl':'pill'},words=[{'start':0,'end':.4,'text':'so'},{'start':.5,'end':.9,'text':'fun'}])
+        self.assertTrue([l for l in pill if r'\p1' in l])
+        self.assertIn(r'\c&H00000000&',[l for l in pill if l.startswith('Dialogue: 1,')][0])
+
+    def test_spoken_fade_keeps_bar_alpha(self):
+        lines=[l for l in dialogues('karaoke',{'caption_in':'fade','caption_reveal':'spoken','caption_bg':'line','caption_bg_a':80}) if l.startswith('Dialogue: 1,')]
+        self.assertTrue(lines)
+        for l in lines:
+            self.assertNotIn(r'\alpha&H00&',l)
+            self.assertEqual(set(re.findall(r'\\3a(&H[0-9A-F]+&)',l)),{'&H33&'})      # the bar keeps the chosen opacity
+            self.assertNotRegex(l,r'\\4a&H00&')
+        self.assertIn(r'\1a&HFF&',lines[0]);self.assertIn(r'\t(0,250,\1a&H00&',lines[0])
+
+    def test_spoken_fade_without_bar_settles_on_style_alpha(self):
+        lines=[l for l in dialogues('karaoke',{'caption_in':'fade','caption_reveal':'spoken'}) if l.startswith('Dialogue: 1,')]
+        self.assertTrue(lines)
+        for l in lines:self.assertNotIn(r'\alpha&H00&',l)
+        # outline and shadow fade in with the word and settle on the style's own values (Main: outline solid, shadow &H99&)
+        self.assertIn(r'\t(0,250,\1a&H00&\3a&H00&\4a&H99&',lines[0])
 
 if __name__=='__main__':unittest.main()

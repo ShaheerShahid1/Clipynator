@@ -321,6 +321,11 @@
     cap.title = peek ? 'No caption at the playhead: this is the nearest line. Drag up or down to move the captions' : 'Drag up or down to move the captions';
     cap.innerHTML = captionHtml(sp, rw, sp.groups[gi], n, k, replay ? 0 : since, !playing && !replay);
   }
+  // The shrink-to-fit percent captions.write burns in: per word for one_by_one (one word on screen), else per group.
+  function fitScale(sp, gi, shown) {
+    if (sp.word_scale && sp.anim === 'one_by_one' && shown.length === 1 && sp.word_scale[gi]) return sp.word_scale[gi][shown[0]] || 100;
+    return (sp.scale && sp.scale[gi]) || 100;
+  }
   // One caption group as captions._fancy draws it at word `n`: lines, colours, highlight, backgrounds and the entrance motion.
   function captionHtml(sp, rw, g, n, k, since, frozen) {
     const em = (sp.em || 80) * k, px = v => (v * k).toFixed(2) + 'px', cased = g.map(i => caseText(sp.case, rw[i].text));
@@ -341,7 +346,7 @@
     else if (sp.shadow_mode === 'style' && sp.shadow) shadow = px(sp.shadow) + ' ' + px(sp.shadow) + ' 0 ' + hexA(sp.shadow_color, sp.shadow_opacity);
     const box = ['font-family:\'' + String(sp.font).replace(/['"<>]/g, '') + '\',sans-serif', 'font-size:' + (sp.size * k).toFixed(1) + 'px', 'font-weight:' + (sp.bold ? 700 : 400), 'line-height:' + em.toFixed(2) + 'px',
       '-webkit-text-stroke:' + (bord ? px(bord * 2) + ' ' + sp.outline_color : '0'), 'paint-order:stroke fill', 'text-shadow:' + shadow,
-      '--em:' + em.toFixed(2) + 'px', '--b3:' + px(3), 'transform:scale(' + ((sp.scale && sp.scale[sp.groups.indexOf(g)]) || 100) / 100 + ')'];
+      '--em:' + em.toFixed(2) + 'px', '--b3:' + px(3), 'transform:scale(' + fitScale(sp, sp.groups.indexOf(g), shown) / 100 + ')'];
     // motion of the whole line (bounce, slide, line fade, the style's own line fade/pop)
     let mv = '';
     if (inn === 'bounce' && lineLevel) mv = 'a-bounce';

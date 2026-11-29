@@ -1,6 +1,6 @@
 # Hype edit (effects, sound, music, look) and the Hype caption preset — design
 
-Date: 2026-11-30 · Status: draft for the owner's approval · Reference: the Skyftbl77 Shorts analysed on 30 Nov
+Date: 2026-11-30 · Status: draft for the owner's approval (captions decision added) · Reference: the Skyftbl77 Shorts analysed on 30 Nov
 (C6aas9xFxm0, 0mhJZn-dnbI, 2YdCIh3VNZI, zUASu55gexo; frame sheets in the session scratchpad)
 
 ## Why
@@ -112,6 +112,9 @@ detector's flash/motion where available, and chat spikes for live clips.
 A ninth caption preset **Hype**: Poppins Black, upper case, two lines; line 1 white, line 2 (the keyword line) in an
 accent colour that rotates per group (purple #B266FF, yellow #FFE600, green #39FF14, red #FF3B3B); soft glow (a wide
 blurred outline in the line's colour); position centre (on stack layouts, at the cam/game seam); pop-in per word.
+- **Owner decision (30 Nov): switching Hype edit on also switches the captions to the Hype preset** (in Create clips, the
+  creator style and the Editor). The owner can still pick another preset afterwards; switching Hype edit off puts the
+  captions back to what they were before it was switched on.
 - **Stage directions:** when Hype edit is on, the AI adds 0–3 short lines in asterisks (*STARTS RECORDING*) at moments
   with action but no speech; shown in the caption line's place; editable in the Editor.
 - **Star-censoring** (`caption_star`, on with the preset): swear words in captions show as SH*T / F*CK (first letter kept,

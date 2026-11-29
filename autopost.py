@@ -190,6 +190,26 @@ def set_review_channel(data, rid, cid):
     return youtube_channels.name(data, cid)
 
 
+def remove_channel(data, cid):
+    """Settings > Remove: forget a YouTube channel. Reviews still waiting for it go back to the default channel (their Discord
+    post is refreshed), so none is left pointing at a channel that is gone. Returns the channel list."""
+    import youtube_channels
+    out = youtube_channels.remove(data, cid)
+    try:
+        with db(data) as con:
+            rids = [r['id'] for r in con.execute("select id from reviews where channel=? and status in ('pending','writing','failed')", (cid,))]
+            con.execute("update reviews set channel=null where channel=? and status in ('pending','writing','failed')", (cid,))
+    except sqlite3.Error:
+        rids = []
+    try:
+        import discord_bot
+        for rid in rids:
+            discord_bot.review_changed(data, rid, 'That channel was removed: Publish now uploads to the default channel.')
+    except Exception:      # noqa: BLE001 - Discord offline: the post shows the default the next time it is refreshed
+        pass
+    return out
+
+
 def uploads_by_moment(data):
     """{moment id: [{'platform','id','url','at','title', YouTube also 'channel' (name), 'channel_id'}]} for My clips' "Uploaded
     to" badges. Keyed by moment (learn.moment_id) so a clip that was uploaded and then re-edited still shows where it went."""
@@ -760,8 +780,11 @@ def publish(data, rid, privacy=None, progress=None, channel=None):
     try:
         vid = upload_youtube(Path(data) / (r['clip'] + '.mp4'), r['title'], r['description'], r['tags'], privacy or cfg['privacy'], progress,
                              channel=cid or None)
-    except Exception as e:      # noqa: BLE001
-        update(data, rid, status='pending', error=str(e)[-300:])
+    except Exception as e:      # noqa: BLE001 - back to waiting, still following its own pick (or the default) as before
+        prev = r.get('channel')
+        if prev and not youtube_channels.find(_channels(data), prev):
+            prev = None              # removed while uploading: follow the default, never point at a channel that is gone
+        update(data, rid, status='pending', error=str(e)[-300:], channel=prev)
         raise ValueError(str(e)[-300:]) from None
     update(data, rid, status='published', youtube_id=vid, decided=time.time(), error=None)
     sync_uploaded(data, rid)
@@ -883,6 +906,9 @@ def attach(app, data):
         app_saved = bool(social_accounts.app_credentials('youtube').get('client_id'))
         chans = youtube_channels.listing(data)       # registers a connection made before several channels (once, 1 API call)
         connected = bool(chans['channels'])
+        if chans.get('reconnect'):              # the old sign-in was revoked or expired: Connect YouTube again
+            return {'app_saved': app_saved, 'connected': False, 'channel': None, 'channels': [],
+                    'error': 'The YouTube sign-in expired. Press Connect YouTube and sign in again.'}
         if not connected:
             try:
                 connected = bool(social_accounts.vault('youtube').get('access_token'))
@@ -939,7 +965,7 @@ def attach(app, data):
     def ap_channel_remove(request: Request, body: dict):
         local(request)
         try:
-            return youtube_channels.remove(data, str(body.get('id') or ''))
+            return remove_channel(data, str(body.get('id') or ''))
         except ValueError as e:
             raise HTTPException(400, str(e))
 

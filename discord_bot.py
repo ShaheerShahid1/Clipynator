@@ -79,6 +79,24 @@ def refresh_review(data, rid):
         asyncio.run_coroutine_threadsafe(_refresh(rid), _loop)
 
 
+def review_changed(data, rid, note=''):
+    """Called from any thread when a waiting review's details changed (e.g. its YouTube channel was removed): its post is
+    redrawn with the note. Does nothing while the bot is offline."""
+    if _client and _loop and status['state'] == 'ready':
+        asyncio.run_coroutine_threadsafe(_redraw(rid, note), _loop)
+
+
+async def _redraw(rid, note):
+    r = autopost.row(_data, rid)
+    if not r or r['status'] != 'pending' or not r['message_id'] or not _channel_id:
+        return
+    try:
+        msg = await _client.get_channel(_channel_id).fetch_message(int(r['message_id']))
+        await msg.edit(embed=_embed(r, note), view=_buttons(rid))
+    except Exception:      # noqa: BLE001 - deleted by hand or Discord busy: the next refresh shows it
+        pass
+
+
 async def _refresh(rid):
     import discord
     r = autopost.row(_data, rid)

@@ -47,12 +47,21 @@
   function settingsDialog(tab) {
     let d = $('key-dialog');
     if (!d) { d = document.createElement('dialog'); d.id = 'key-dialog'; d.className = 'key-dialog'; document.body.append(d); }
-    d.innerHTML = '<div class="kd-head"><b>⚙ Settings</b><button type="button" class="mt-link" data-kd="close">✕</button></div>' +
-      '<div class="st-tabs">' + [['key', '🔑 AI key (free)'], ['shortcut', '📌 Shortcut'], ['auto', '⚙ Automation'], ['publish', '📤 Auto-publish'], ['devices', '📱 Other devices']]
-        .map(([k, label]) => '<button type="button" data-st="' + k + '"' + ((tab || 'key') === k ? ' class="on"' : '') + '>' + label + '</button>').join('') + '</div><div id="st-body"></div>';
+    if (!ON_PC && PC_ONLY_TABS.includes(tab || 'key')) tab = 'auto';      // another device: keys, shortcut and the PIN are PC-only
+    tab = tab || 'key';
+    const nav = ST_TABS.filter(t => t.length === 1 || ON_PC || !PC_ONLY_TABS.includes(t[0])).map(t => t.length === 1 ? '<div class="st-sec">' + t[0] + '</div>' :
+      '<button type="button" data-st="' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '><span class="st-ic">' + t[1] + '</span><span><b>' + t[2] + '</b><small>' + t[3] + '</small></span></button>').join('');
+    d.innerHTML = '<div class="kd-head"><b>Settings</b><button type="button" class="kd-x" data-kd="close" aria-label="Close settings">✕</button></div>' +
+      '<div class="st-wrap"><nav class="st-tabs">' + nav + (ON_PC ? '' : '<p class="st-remote">🔒 Keys, account connections and the PIN can only be changed on the PC.</p>') + '</nav><div id="st-body"></div></div>';
     if (!d.open) d.showModal();
     openPane(tab);
   }
+  const ON_PC = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname);
+  const PC_ONLY_TABS = ['key', 'shortcut', 'devices'];
+  const ST_TABS = [['Clipping'], ['key', '🔑', 'AI key', 'Free online AI for picks'], ['auto', '⚙', 'Automation', 'Watch folder, alerts'], ['shortcut', '📌', 'Shortcut', 'Desktop icon or app'],
+    ['Publishing'], ['publish', '📤', 'Accounts', 'Discord, YouTube, TikTok'], ['Security'], ['devices', '📱', 'Other devices', 'Phone, tablet, laptop']];
+  const pill = (state, text) => '<span class="st-pill ' + state + '">' + text + '</span>';
+  const cardHead = (title, right) => '<div class="st-card-h"><b>' + title + '</b>' + (right || '') + '</div>';
   function openPane(tab) {
     if (tab === 'shortcut') shortcutPane(); else if (tab === 'auto') autoPane(); else if (tab === 'publish') publishPane(); else if (tab === 'devices') devicesPane(); else keyDialog();
   }
@@ -60,57 +69,84 @@
   async function devicesPane() {
     const b = $('st-body'); b.innerHTML = 'Loading…'; let p;
     try { p = await request('/phone/status'); } catch (e) { b.textContent = 'This is only available on the PC itself.'; return; }
-    const urls = (p.urls || []).map(u => '<b class="dv-url">' + esc(u) + '</b>').join(' or ') || '(no Wi-Fi address found)';
-    b.innerHTML = '<div class="au-card"><label class="au-sw"><input type="checkbox" id="dv-on"' + (p.enabled ? ' checked' : '') + '><b>Allow other devices on this Wi-Fi</b></label>' +
-      '<small>Open Clipynator on a phone, tablet or laptop connected to the same Wi-Fi. Keys, passwords and account connections stay on this PC.</small>' +
-      (p.restart_needed ? '<small style="color:#ffb020"><b>Restart Clipynator to apply this.</b> Windows may ask once to allow Python on private networks: choose Allow.</small>' : '') + '</div>' +
-      (p.enabled ? '<div class="au-card"><b>1. Open this address on the other device</b><div>' + urls + '</div>' +
-        '<b>2. Enter this PIN</b><div class="dv-pin" style="font:700 34px/1.2 ui-monospace,monospace;letter-spacing:.25em;color:var(--lime)">' + esc(p.pin) + '</div>' +
-        '<div class="kd-row"><button type="button" class="secondary" id="dv-newpin">New PIN</button><span class="muted">A new PIN signs every other device out.</span></div></div>' : '');
-    $('dv-on').onchange = async e => { await request('/phone/lan', { on: e.target.checked }); devicesPane(); };
-    const np = $('dv-newpin'); if (np) np.onclick = async () => { await request('/phone/newpin', {}); devicesPane(); };
+    const url = (p.urls || [])[0] || '';
+    const state = !p.enabled ? pill('off', 'Off') : p.restart_needed ? pill('warn', 'Restart needed') : pill('ok', 'On');
+    b.innerHTML = '<p class="muted st-lead">Use Clipynator from a phone, tablet or laptop on the same Wi-Fi. Each device signs in once with a 6-digit PIN. Keys, passwords and account connections can only be changed on this PC.</p>' +
+      '<div class="au-card">' + cardHead('Access from other devices', state) +
+      '<label class="au-sw"><input type="checkbox" id="dv-on"' + (p.enabled ? ' checked' : '') + '><span>Allow other devices on this Wi-Fi</span></label>' +
+      (p.restart_needed ? '<small class="st-warn">Restart Clipynator to apply this. Windows may ask once to allow Python on private networks: choose <b>Allow</b>.</small>' : '') + '</div>' +
+      (p.enabled ? '<div class="au-card"><b>1 · Open this address on the other device</b>' +
+        '<div class="dv-row"><code class="dv-url">' + esc(url || 'No Wi-Fi address found') + '</code>' + (url ? '<button type="button" class="mini-btn" id="dv-copy">Copy</button>' : '') + '</div>' +
+        '<b>2 · Enter the PIN</b><div class="dv-row"><span class="dv-pin" id="dv-pin">••• •••</span><button type="button" class="mini-btn" id="dv-show">Show</button></div>' +
+        '<small>The PIN stays hidden so it doesn\'t show up on screen shares or recordings. It hides itself again after 20 seconds.</small>' +
+        '<div class="kd-row"><button type="button" class="mini-btn" id="dv-newpin">New PIN</button><small>Signs every other device out.</small></div></div>' : '');
+    $('dv-on').onchange = async e => {
+      if (e.target.checked && !confirm('Allow other devices on this Wi-Fi?\n\nAnyone on your network who has the PIN can open Clipynator, see your clips and publish them. Keys, passwords and account connections stay on this PC.')) { e.target.checked = false; return; }
+      await request('/phone/lan', { on: e.target.checked }); devicesPane();
+    };
+    let hideT;
+    const sh = $('dv-show'); if (sh) sh.onclick = () => {
+      const el = $('dv-pin'), showing = sh.textContent === 'Hide'; clearTimeout(hideT);
+      if (showing) { el.textContent = '••• •••'; sh.textContent = 'Show'; return; }
+      el.textContent = String(p.pin).replace(/^(\d{3})/, '$1 '); sh.textContent = 'Hide';
+      hideT = setTimeout(() => { if ($('dv-pin')) { $('dv-pin').textContent = '••• •••'; sh.textContent = 'Show'; } }, 20000);
+    };
+    const cp = $('dv-copy'); if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(url); cp.textContent = '✓ Copied'; } catch (e) { cp.textContent = 'Select and copy'; } setTimeout(() => { cp.textContent = 'Copy'; }, 1500); };
+    const np = $('dv-newpin'); if (np) np.onclick = async () => { if (!confirm('Make a new PIN? Every phone, tablet or laptop that is signed in now will have to enter the new one.')) return; await request('/phone/newpin', {}); devicesPane(); };
   }
   // ---------- Automation: watch folder, webhook, words to avoid
   async function autoPane() {
     const b = $('st-body'); b.innerHTML = 'Loading…'; let s = {};
     try { s = await request('/automation'); } catch (e) { b.textContent = e.message; return; }
-    b.innerHTML = '<div class="au-card"><label class="au-sw"><input type="checkbox" id="au-on"' + (s.watch_on ? ' checked' : '') + '><b>📂 Watch a folder</b></label>' +
+    b.innerHTML = '<div class="au-card"><label class="au-sw"><input type="checkbox" id="au-on"' + (s.watch_on ? ' checked' : '') + '><span><b>📂 Watch a folder</b></span></label>' +
       '<small>Drop a finished recording into this folder and clips are made by themselves, even overnight. Status: <b id="au-status">' + esc(s.status || 'off') + '</b>' + (s.last ? ' · last: ' + esc(s.last) : '') + '</small>' +
       '<input id="au-folder" placeholder="Full folder path, e.g. D:\Recordings" value="' + esc(s.watch_folder || '') + '">' +
       '<div class="kd-row"><label>Clips per video <input id="au-count" type="number" min="1" max="12" value="' + (s.watch_count || 4) + '" style="width:70px"></label>' +
       '<label>Mode <select id="au-mode"><option value="fast"' + (s.watch_mode === 'fast' ? ' selected' : '') + '>Fast</option><option value="balanced"' + (s.watch_mode === 'balanced' ? ' selected' : '') + '>Balanced</option><option value="deep"' + (s.watch_mode === 'deep' ? ' selected' : '') + '>Best</option></select></label></div></div>' +
       '<div class="au-card"><b>🔔 Tell me when a clip is ready</b><small>A web address (Discord webhook, Zapier, your own script). It gets only the title, hook, score and hashtags; the video is never sent.</small>' +
-      '<input id="au-hook" placeholder="https://… (leave empty for none)" value="' + esc(s.webhook_url || '') + '"></div>' +
+      '<input id="au-hook" type="password" autocomplete="off" placeholder="https://… (leave empty for none)" value="' + esc(s.webhook_url || '') + '"></div>' +
       '<div class="au-card"><b>🚫 Words to avoid</b><small>A clip whose title, hook, description or captions contain one of these gets a red "Check before posting" tag.</small>' +
       '<textarea id="au-banned" rows="3" placeholder="one word per line or separated by commas">' + esc((s.banned || []).join(', ')) + '</textarea></div>' +
-      '<div class="kd-row"><button type="button" class="primary" data-au="save">Save</button><span class="muted" id="au-note"></span></div>';
+      '<div class="kd-row st-foot"><button type="button" class="primary" data-au="save">Save</button><span class="muted" id="au-note"></span></div>';
   }
   // ---------- Auto-publish: Discord review bot + YouTube upload (autopost.py, discord_bot.py)
   async function publishPane(check) {
     const b = $('st-body'); if (!b) return; b.innerHTML = 'Loading…'; let s;
     try { s = await request('/autopost/status' + (check ? '?check=1' : '')); } catch (e) { b.textContent = e.message; return; }
     const d = s.discord, y = s.youtube, c = s.settings, tk = s.tiktok || {};
-    const dot = ok => ok ? '<b style="color:var(--ok)">●</b>' : '<b style="color:var(--warn)">●</b>';
-    const dState = d.state === 'ready' && d.channel ? 'Online in ' + esc(d.guild) + ' ' + esc(d.channel) : d.state === 'connecting' ? 'Connecting…' : d.token_saved ? 'Not connected' : 'No bot token yet';
-    b.innerHTML = '<p class="muted">Good new clips are posted in your Discord with <b>Publish / Edit / Skip</b>. Nothing reaches YouTube until you tap Publish.</p>' +
-      '<div class="au-card"><b>1 · Discord bot</b><small>' + dot(d.state === 'ready' && d.channel) + ' ' + dState + (d.error ? ' · ' + esc(d.error) : '') + '</small>' +
-      '<input id="ap-token" type="password" autocomplete="off" placeholder="' + (d.token_saved ? 'Token saved. Paste a new one to replace it' : 'Paste the bot token (Developer Portal > Bot > Reset Token)') + '">' +
-      '<div class="kd-row"><button type="button" class="primary" data-ap="token">Save token</button>' + (d.invite_url ? '<a class="kd-go" href="' + esc(d.invite_url) + '" target="_blank" rel="noopener">Add the bot to your server ↗</a>' : '') + '</div></div>' +
-      '<div class="au-card"><b>2 · YouTube</b><small>' + dot(y.connected) + ' ' + (y.connected ? 'Connected' + (y.channel ? ' to <b>' + esc(y.channel) + '</b>' : '') : y.app_saved ? 'App saved, not connected yet' : 'Needs your Google Cloud OAuth client') + (y.error ? ' · ' + esc(y.error) : '') + '</small>' +
-      '<small>Redirect URI to register in Google Cloud: <code>' + esc(y.redirect) + '</code></small>' +
-      '<input id="ap-cid" placeholder="Client ID (…apps.googleusercontent.com)"><input id="ap-secret" type="password" autocomplete="off" placeholder="Client secret">' +
-      '<div class="kd-row"><button type="button" class="mini-btn" data-ap="ytapp">Save client</button><button type="button" class="primary" data-ap="connect"' + (y.app_saved ? '' : ' disabled') + '>' + (y.connected ? 'Reconnect' : 'Connect YouTube') + '</button><button type="button" class="mt-link" data-ap="check">Check connection</button></div></div>' +
-      '<div class="au-card"><b>TikTok · send to drafts</b><small>' + dot(tk.connected) + ' ' + (tk.connected ? 'Connected' + (tk.name ? ' as <b>' + esc(tk.name) + '</b>' : '') : tk.app_saved ? 'App saved, not connected yet' : 'Needs your TikTok developer app (Login Kit + Content Posting API)') + (tk.error ? ' · ' + esc(tk.error) : '') + '</small>' +
-      '<small>Clips go to your TikTok inbox; you tap the notification on your phone and post. Redirect URI to register in the TikTok app: <code>' + esc(y.redirect) + '</code></small>' +
-      '<input id="ap-tkey" placeholder="Client key"><input id="ap-tsecret" type="password" autocomplete="off" placeholder="Client secret">' +
-      '<div class="kd-row"><button type="button" class="mini-btn" data-ap="ttapp">Save app</button><button type="button" class="primary" data-ap="ttconnect"' + (tk.app_saved ? '' : ' disabled') + '>' + (tk.connected ? 'Reconnect' : 'Connect TikTok') + '</button><button type="button" class="mt-link" data-ap="check">Check connection</button></div></div>' +
-      '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-live"' + (c.live_alerts !== false ? ' checked' : '') + '><b>Live alerts in Discord</b></label><small>Checks every creator on the Creators page every minute. When one goes live, #' + esc(c.live_channel || 'live-alerts') + ' gets one message with a <b>Start auto-clipping</b> button; it updates itself while they are recording and when the stream ends.</small></div>' +
-      '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-on"' + (c.enabled ? ' checked' : '') + '><b>3 · Send new clips for review</b></label>' +
-      '<div class="kd-row"><label>Minimum score <input id="ap-min" type="number" min="0" max="99" value="' + c.min_score + '" style="width:70px"></label>' +
-      '<label>Uploads per day <input id="ap-cap" type="number" min="1" max="6" value="' + c.daily_cap + '" style="width:60px"></label>' +
-      '<label>Publish as <select id="ap-priv"><option value="public"' + (c.privacy === 'public' ? ' selected' : '') + '>Public</option><option value="unlisted"' + (c.privacy === 'unlisted' ? ' selected' : '') + '>Unlisted</option><option value="private"' + (c.privacy === 'private' ? ' selected' : '') + '>Private</option></select></label></div>' +
-      '<small>Published today: ' + s.today + ' of ' + c.daily_cap + '.</small></div>' +
-      '<div class="kd-row"><button type="button" class="primary" data-ap="save">Save</button><button type="button" class="mini-btn" data-ap="test">Send my latest clip to Discord</button><span class="muted" id="ap-note"></span></div>';
+    const dOk = d.state === 'ready' && d.channel;
+    const dState = dOk ? pill('ok', 'Online') : d.state === 'connecting' ? pill('warn', 'Connecting…') : d.token_saved ? pill('warn', 'Not connected') : pill('off', 'Not set up');
+    const yState = y.connected ? pill('ok', 'Connected') : y.app_saved ? pill('warn', 'Not connected') : pill('off', 'Not set up');
+    const tState = tk.connected ? pill('ok', 'Connected') : tk.app_saved ? pill('warn', 'Not connected') : pill('off', 'Not set up');
+    // the key fields stay folded away once a service works, and never show on another device (they are PC-only)
+    const keys = (open, label, inner) => ON_PC ? '<details class="st-creds"' + (open ? ' open' : '') + '><summary>' + label + '</summary>' + inner + '</details>' : '';
+    const err = e => e ? '<small class="st-warn">' + esc(e) + '</small>' : '';
+    b.innerHTML = '<p class="muted st-lead">Good new clips are posted in your Discord with <b>Publish / Edit / Skip</b>. Nothing reaches YouTube or TikTok until you tap Publish.</p>' +
+      '<div class="au-card">' + cardHead('Discord review bot', dState) +
+      '<small>' + (dOk ? 'In <b>' + esc(d.guild) + '</b> · ' + esc(d.channel) : 'Posts each good clip for you to approve.') + '</small>' + err(d.error) +
+      (d.invite_url ? '<div class="kd-row"><a class="kd-go" href="' + esc(d.invite_url) + '" target="_blank" rel="noopener">Add the bot to a server ↗</a></div>' : '') +
+      keys(!d.token_saved, d.token_saved ? 'Replace the bot token' : 'Set up',
+        '<input id="ap-token" type="password" autocomplete="off" placeholder="Bot token (Developer Portal › Bot › Reset Token)"><div class="kd-row"><button type="button" class="primary" data-ap="token">Save token</button></div>') + '</div>' +
+      '<div class="au-card">' + cardHead('YouTube', yState) +
+      '<small>' + (y.connected ? 'Uploads go to <b>' + esc(y.channel || 'your channel') + '</b>.' : 'Connect your channel so Publish can upload Shorts.') + '</small>' + err(y.error) +
+      (ON_PC ? '<div class="kd-row">' + (y.app_saved ? '<button type="button" class="' + (y.connected ? 'mini-btn' : 'primary') + '" data-ap="connect">' + (y.connected ? 'Reconnect' : 'Connect YouTube') + '</button>' : '') + (y.app_saved ? '<button type="button" class="mt-link" data-ap="check">Check connection</button>' : '') + '</div>' : '') +
+      keys(!y.app_saved, y.app_saved ? 'Change the Google client' : 'Set up',
+        '<small>Redirect URI to register in Google Cloud: <code>' + esc(y.redirect) + '</code></small><input id="ap-cid" autocomplete="off" placeholder="Client ID (…apps.googleusercontent.com)"><input id="ap-secret" type="password" autocomplete="off" placeholder="Client secret">' +
+        '<div class="kd-row"><button type="button" class="primary" data-ap="ytapp">Save client</button></div>') + '</div>' +
+      '<div class="au-card">' + cardHead('TikTok drafts', tState) +
+      '<small>' + (tk.connected ? 'Clips go to the TikTok inbox' + (tk.name ? ' of <b>' + esc(tk.name) + '</b>' : '') + '; you post from your phone.' : 'Send clips to your TikTok inbox and post them from your phone.') + '</small>' + err(tk.error) +
+      (ON_PC ? '<div class="kd-row">' + (tk.app_saved ? '<button type="button" class="' + (tk.connected ? 'mini-btn' : 'primary') + '" data-ap="ttconnect">' + (tk.connected ? 'Reconnect' : 'Connect TikTok') + '</button>' : '') + (tk.app_saved ? '<button type="button" class="mt-link" data-ap="check">Check connection</button>' : '') + '</div>' : '') +
+      keys(!tk.app_saved, tk.app_saved ? 'Change the TikTok app' : 'Set up',
+        '<small>Needs a TikTok developer app with Login Kit and Content Posting API. Redirect URI: <code>' + esc(y.redirect) + '</code></small><input id="ap-tkey" autocomplete="off" placeholder="Client key"><input id="ap-tsecret" type="password" autocomplete="off" placeholder="Client secret">' +
+        '<div class="kd-row"><button type="button" class="primary" data-ap="ttapp">Save app</button></div>') + '</div>' +
+      '<div class="st-h2">Review and alerts</div>' +
+      '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-on"' + (c.enabled ? ' checked' : '') + '><span><b>Send new clips for review</b><small>Good clips from Create clips and live clipping are posted to Discord.</small></span></label>' +
+      '<div class="st-fields"><label>Minimum score<input id="ap-min" type="number" min="0" max="99" value="' + c.min_score + '"></label>' +
+      '<label>Uploads per day<input id="ap-cap" type="number" min="1" max="6" value="' + c.daily_cap + '"></label>' +
+      '<label>Publish as<select id="ap-priv"><option value="public"' + (c.privacy === 'public' ? ' selected' : '') + '>Public</option><option value="unlisted"' + (c.privacy === 'unlisted' ? ' selected' : '') + '>Unlisted</option><option value="private"' + (c.privacy === 'private' ? ' selected' : '') + '>Private</option></select></label></div>' +
+      '<small>Published today: ' + s.today + ' · daily limit ' + c.daily_cap + '</small></div>' +
+      '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-live"' + (c.live_alerts !== false ? ' checked' : '') + '><span><b>Live alerts in Discord</b><small>When a creator goes live, #' + esc(c.live_channel || 'live-alerts') + ' gets one message with a Start auto-clipping button.</small></span></label></div>' +
+      '<div class="kd-row st-foot"><button type="button" class="primary" data-ap="save">Save</button><button type="button" class="mini-btn" data-ap="test">Send my latest clip to Discord</button><span class="muted" id="ap-note"></span></div>';
   }
   async function publishAction(a) {
     const note = t => { const n = $('ap-note'); if (n) n.textContent = t; };
@@ -164,7 +200,7 @@
       const order = ['groq', 'gemini', 'nvidia', 'xai', 'openrouter', 'openai', 'lmstudio'], pr = s.presets || {};
       $('kd-grid').innerHTML = order.filter(k => pr[k]).map(k => '<button type="button" class="kd-p" data-prov="' + k + '"><b>' + esc(pr[k].label) + '</b><small>' + esc(pr[k].free || '') + '</small></button>').join('');
       d.dataset.presets = JSON.stringify(pr);
-      if (s.ready) $('kd-grid').insertAdjacentHTML('beforebegin', '<p class="kd-ok">✓ Working now: ' + esc(s.model) + '</p>');
+      if (s.ready) $('kd-grid').insertAdjacentHTML('beforebegin', '<p class="kd-ok">' + pill('ok', 'Working') + ' ' + '' + esc(s.model) + '</p>');
     }).catch(e => { $('kd-grid').textContent = e.message; });
   }
   function keySteps(k) {

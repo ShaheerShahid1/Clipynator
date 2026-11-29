@@ -9,6 +9,7 @@ KEYS=('caption_lines','caption_case','caption_width','caption_outline_w','captio
 _CHOICES={'caption_case':('upper','normal','lower'),'caption_shadow':('off','soft','hard'),'caption_bg':('none','line','word'),
           'caption_hl':('color','pill','under','scale'),'caption_in':('pop','bounce','fade','slide','none'),'caption_reveal':('line','spoken')}
 _RANGES={'caption_lines':(1,2),'caption_width':(60,92),'caption_outline_w':(0,10),'caption_shadow_d':(0,10),'caption_bg_a':(20,100)}
+BG_ALPHA=75   # background opacity % when caption_bg_a is not set: write() burns it in, preview() reports it
 _LABELS={'caption_lines':'Caption lines','caption_width':'Caption width','caption_outline_w':'Outline width','caption_shadow_d':'Shadow distance','caption_bg_a':'Background opacity'}
 
 def new_clip_defaults(opts):

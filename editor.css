@@ -33,7 +33,36 @@ body:has(#clip-editor-view:not([hidden])) :is(main > header,main > footer,#readi
 .ed-cap{position:absolute;left:4%;right:4%;transform:translateY(-50%);text-align:center;color:#ffffff;font-size:.95em;line-height:1.25;cursor:ns-resize;padding:4px;border:1px dashed transparent;border-radius:8px;user-select:none}
 .ed-cap:hover{border-color:#ffffff66}
 .ed-cap .ghost{opacity:.5;font-size:11px}
-.ed-safe{position:absolute;inset:13% 10% 22% 5%;border:2px dashed #ff6a3d88;border-radius:8px;pointer-events:none}
+/* caption on the preview: built by editor.js captionHtml() from /captions/preview; .cbx carries the fit-to-width scale, .cmv the line motion */
+.ed-cap .cbx{display:flex;flex-direction:column;align-items:center;transform-origin:50% 50%}
+.ed-cap .cmv{display:flex;flex-direction:column;align-items:center}
+.ed-cap .ln{display:block;white-space:nowrap}
+.ed-cap .wd{display:inline-block;position:relative;isolation:isolate}
+.ed-cap .wd>b{position:absolute;z-index:-1;pointer-events:none}
+.ed-cap .t{display:inline-block}
+.ed-cap.peek .cbx{opacity:.45}
+.ed-cap .frozen,.ed-cap .frozen *{animation-play-state:paused!important}
+/* entrance motion, same timings as the ASS tags in captions._fancy (libass 	 is linear) */
+.ed-cap .a-pop{animation:ed-cap-pop .22s linear both}
+@keyframes ed-cap-pop{from{transform:scale(.4)}to{transform:scale(var(--g,1))}}
+.ed-cap .a-grow{animation:ed-cap-grow .12s linear both}
+@keyframes ed-cap-grow{from{transform:scale(1)}to{transform:scale(1.18)}}
+.ed-cap .a-bump{animation:ed-cap-bump .23s linear both}
+@keyframes ed-cap-bump{0%,100%{transform:scale(1)}47.8%{transform:scale(var(--pp,1.18))}}
+.ed-cap .a-wfade,.ed-cap .a-lfade{animation:ed-cap-blurin .25s linear both}
+@keyframes ed-cap-blurin{from{opacity:0;filter:blur(var(--b3,2px))}to{opacity:1;filter:blur(0)}}
+.ed-cap .a-bounce{animation:ed-cap-bounce .35s linear both}
+@keyframes ed-cap-bounce{0%{transform:translateY(calc(var(--em) * .6))}71.4%{transform:translateY(calc(var(--em) * -.1))}100%{transform:translateY(0)}}
+.ed-cap .a-slide{animation:ed-cap-slide .25s linear both}
+@keyframes ed-cap-slide{from{transform:translateY(calc(var(--em) * .5))}to{transform:translateY(0)}}
+.ed-cap .a-fad90{animation:ed-cap-in .09s linear both}
+.ed-cap .a-pin{animation:ed-cap-in .15s linear both}
+@keyframes ed-cap-in{from{opacity:0}to{opacity:1}}
+.ed-cap .a-linepop{animation:ed-cap-linepop .14s linear both}
+@keyframes ed-cap-linepop{0%{transform:scale(.82);opacity:0}57%{opacity:1}100%{transform:scale(1);opacity:1}}
+/* "Show safe area": two dashed guides at the caption width (left/right set from the preview's safe_width) */
+.ed-safe{position:absolute;top:0;bottom:0;left:4.63%;right:4.63%;border-left:1px dashed #ffffffb3;border-right:1px dashed #ffffffb3;pointer-events:none}
+.ed-safe::after{content:'safe area';position:absolute;top:10px;left:50%;transform:translateX(-50%);font:600 10px system-ui,sans-serif;color:#ffffffcc;background:#00000080;padding:2px 6px;border-radius:4px;white-space:nowrap}
 .ed-bar,.ed-export,.ed-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .ed-chk{display:flex;flex-direction:row;gap:6px;align-items:center;font-size:13px}
 .ed-tabs{display:flex;gap:6px;flex-wrap:wrap}
@@ -97,6 +126,46 @@ html body .ed-fixask .mini-btn.hot,html body .ed-gloss-add .mini-btn{background:
 .ed-gloss-add input{flex:1;min-width:0;background:#101114;border:1px solid #26292f;border-radius:10px;color:inherit;padding:7px 10px}
 .ed-gloss-add span{color:#ff6a3d}
 .mini-btn.warn{border-color:#ff6a3d}
+/* Captions tab: presets, then compact collapsible groups; a closed group shows its current value in one line */
+.ed-capon{display:flex;flex-wrap:wrap;gap:4px 16px}
+.ed-capctl{display:flex;flex-direction:column;gap:6px;transition:opacity .15s}
+.ed-capctl.dim{opacity:.5}
+.ed-grp{border:1px solid #26292f;border-radius:12px;background:#121317}
+.ed-grp[open]{border-color:#33363e}
+.ed-grp>summary{list-style:none;display:flex;align-items:center;gap:10px;min-height:20px;padding:9px 12px;cursor:pointer;user-select:none;border-radius:11px}
+.ed-grp>summary::-webkit-details-marker{display:none}
+.ed-grp>summary:hover{background:#17191e}
+.ed-grp>summary:focus-visible{outline:2px solid #ff6a3d;outline-offset:-2px}
+.ed-grp>summary::after{content:'';flex:none;width:6px;height:6px;margin:0 2px 0 auto;border-right:2px solid #8a8f99;border-bottom:2px solid #8a8f99;transform:rotate(-45deg);transition:transform .15s}
+.ed-grp[open]>summary::after{transform:rotate(45deg)}
+.ed-grp>summary>b{flex:none;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#d6d9e0}
+.ed-sum{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#9a9ea8;font-size:12px}
+.ed-grp[open] .ed-sum{display:none}
+.ed-grp-body{display:flex;flex-direction:column;gap:10px;padding:4px 12px 12px}
+.ed-dot{flex:none;display:inline-block;width:11px;height:11px;border-radius:50%;box-shadow:0 0 0 1px #ffffff40}
+.ed-field{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px;align-items:center}
+.ed-field>span{font-size:12px;color:#b3b8c3;line-height:1.25}
+.ed-field.off{opacity:.4;pointer-events:none}
+.ed-ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0}
+.ed-seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;background:#0b0c0e;border:1px solid #26292f;border-radius:10px;max-width:100%}
+.ed-seg button{border:0;background:transparent;color:#c9ced8;border-radius:8px;padding:5px 10px;font-size:12px;line-height:1.2;cursor:pointer}
+.ed-seg button:hover{background:#1c1e23;color:#ffffff}
+.ed-seg button.on{background:#ff6a3d;color:#ffffff;font-weight:700;box-shadow:0 1px 4px #ff6a3d55}
+.ed-seg button:focus-visible{outline:2px solid #ff6a3d;outline-offset:1px}
+.ed-range{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
+.ed-range input{flex:1;min-width:0;accent-color:#ff6a3d}
+.ed-range output{min-width:46px;text-align:right;font-size:12px;color:#e8ebf0;font-variant-numeric:tabular-nums}
+.ed-range output small{color:#8a8f99;font-size:10px}
+.ed-sel{width:100%;min-width:0;background:#16181d;border:1px solid #26292f;color:inherit;border-radius:10px;padding:6px 8px;font-size:13px}
+.ed-capctl .ed-sw{gap:5px}
+.ed-capctl .ed-swatch{width:20px;height:20px}
+.ed-presets{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}
+.ed-preset{padding:10px 4px 7px;gap:6px}
+.ed-preset .demo{font-size:13px;line-height:1.3}
+.ed-preset.on small{color:#ff8a5c;font-weight:700}
+.ed-preset.just{animation:ed-applied .9s ease-out}
+@keyframes ed-applied{0%{box-shadow:0 0 0 1px #ff6a3d,0 0 0 0 #ff6a3dcc}60%{box-shadow:0 0 0 1px #ff6a3d,0 0 0 8px #ff6a3d00}100%{box-shadow:0 0 0 1px #ff6a3d}}
+.ed-hint{margin:0;font-size:11px;color:#8a8f99}
 @media(max-width:1000px){
   #clip-editor-view{grid-template-columns:minmax(0,1fr) minmax(190px,260px);grid-template-areas:"title title" "list list" "timeline preview" "tools preview" "words preview"}
   .ed-list{flex-direction:row;max-height:none;overflow-x:auto}

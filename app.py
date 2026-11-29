@@ -97,6 +97,10 @@ def caption_preview(b:dict):
   caption_look.validate(b)      # a bad look value is a 400 here, not silently ignored
   return captions.preview(words,style,b.get('caption_anim') or 'highlight',b,y)
  except (ValueError,KeyError,TypeError,OverflowError) as e:raise HTTPException(400,str(e)[:200])
+@app.get('/captions/presets')
+def caption_presets():
+ """The named caption looks the Editor offers (caption_look.PRESETS): picking one fills the controls, the clip keeps the values."""
+ return caption_look.PRESETS
 @app.get('/fonts/{name}')
 def font_file(name:str):
  p=captions.FONTS_SRC/name

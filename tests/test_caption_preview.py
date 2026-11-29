@@ -34,4 +34,14 @@ class Preview(unittest.TestCase):
         self.assertEqual(captions.preview(words('a b c'),'karaoke','build_up')['reveal'],'spoken')
         self.assertEqual(captions.preview(words('a b c'),'karaoke','full_line')['reveal'],'line')
 
+    def test_motion_and_size_fields(self):
+        p=captions.preview(words('a b c'),'karaoke','highlight',{'caption_size':60})
+        self.assertEqual((p['em'],p['font_scale'],p['pop'],p['anim']),(round(60*captions.FONT_SCALE['Poppins Black']),captions.FONT_SCALE['Poppins Black'],110,'highlight'))
+        self.assertEqual(captions.preview(words('a b'),'tiktok','build_up')['pop'],0)
+        self.assertEqual(captions.preview(words('a b'),'tiktok','highlight',{'caption_reveal':'spoken'})['anim'],'build_up')
+    def test_reveal_set_keeps_the_spoken_word_lit(self):
+        # write() lights the spoken word whenever caption_reveal is set, even for the clean style's whole-line look
+        self.assertFalse(captions.preview(words('a b'),'clean')['highlight'])
+        self.assertTrue(captions.preview(words('a b'),'clean','highlight',{'caption_reveal':'line'})['highlight'])
+
 if __name__=='__main__':unittest.main()

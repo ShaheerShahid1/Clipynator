@@ -103,8 +103,29 @@ class FrameDrawJs(unittest.TestCase):
         allow = next(line for line in app.splitlines() if "'editor.js','editor.css'" in line)
         self.assertIn("'framedraw.js'", allow)
 
+    def test_frame_fields_carry_and_load(self):
+        stub = ('const els={};["fr-style","fr-c1","fr-c2"].forEach(i=>els[i]={value:i==="fr-style"?"none":"#000000"});'
+                'ctx.document.getElementById=i=>els[i]||null;const FF=ctx.window.FrameFields;')
+        got = node(stub + 'const a=FF();FF.load({});const b=FF();FF.load({frame_style:"gold",frame_thickness:7});'
+                   'const c=FF(),pick=els["fr-style"].value;els["fr-style"].value="none";const d=FF();'
+                   'console.log(JSON.stringify([a,b,c,pick,d]));')
+        self.assertEqual(got[0], {})
+        self.assertEqual(got[1], {})
+        self.assertEqual(set(got[2]), set(frames.KEYS))
+        self.assertEqual((got[2]['frame_style'], got[2]['frame_thickness']), ('gold', 7))
+        self.assertEqual(got[3], 'gold')
+        self.assertEqual(got[4], {'frame_style': 'none'})
+        self.assertIsNotNone(frames.settings(got[2]))
+        self.assertEqual(node('console.log(JSON.stringify(typeof ctx.window.FrameFields()))'.replace('ctx.window.FrameFields()', 'ctx.window.FrameFields()')), 'object')
+
+    def test_frame_field_hooks_present(self):
+        extras = (ROOT / 'extras.js').read_text(encoding='utf-8')
+        self.assertIn('if (window.FrameFields) Object.assign(o, window.FrameFields());', extras)
+        self.assertIn('if (window.FrameFields) window.FrameFields.load(s);', extras)
+        self.assertIn("' frame'", (ROOT / 'creator-style.js').read_text(encoding='utf-8'))
+
     def test_scripts_parse(self):
-        for name in ('framedraw.js', 'editor.js'):
+        for name in ('framedraw.js', 'editor.js', 'extras.js', 'creator-style.js'):
             out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)
             self.assertEqual(out.returncode, 0, out.stderr)
 

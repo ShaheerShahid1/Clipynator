@@ -356,5 +356,39 @@
     return true;
   }
 
+  // ---------- Make clips / live / creator styles: the Style panel's "Facecam frame" row and what it sends
+  let carried = null;       // the frame_* keys of the creator style last loaded on screen (null: nothing loaded)
+  const el = id => (typeof document.getElementById === 'function' && document.getElementById(id)) || null;
+  function FrameFields() {
+    const pick = el('fr-style'), style = pick ? pick.value : (carried && carried.frame_style) || 'none';
+    if (!style || style === 'none') return carried && carried.frame_style !== undefined ? { frame_style: 'none' } : {};
+    const st = Object.assign({}, carried, { frame_style: style });
+    [['frame_c1', 'fr-c1'], ['frame_c2', 'fr-c2']].forEach(([k, id]) => { const e = el(id), v = e && hex(e.value); if (v && (!carried || carried[k] === undefined || v !== hex(carried[k]))) st[k] = v; });
+    return full(st);
+  }
+  FrameFields.load = function (s) {
+    s = s || {}; carried = {};
+    KEYS.forEach(k => { if (s[k] !== undefined && s[k] !== null) carried[k] = s[k]; });
+    if (carried.frame_style === undefined) carried = null;
+    const set = (id, v) => { const e = el(id); if (e) e.value = v; };
+    set('fr-style', carried ? carried.frame_style : 'none');
+    set('fr-c1', (hex(carried && carried.frame_c1) || DEFAULTS.frame_c1).toLowerCase());
+    set('fr-c2', (hex(carried && carried.frame_c2) || DEFAULTS.frame_c2).toLowerCase());
+  };
+  function injectRow() {
+    const reset = el('st-reset');
+    if (!reset || el('fr-style')) return;
+    const row = document.createElement('div'); row.className = 'controls'; row.id = 'fr-row';
+    row.innerHTML = '<label>Facecam frame<select id="fr-style">' + LOOKS.map(([k, n]) => '<option value="' + k + '">' + n + '</option>').join('') + '</select></label>' +
+      '<label>Frame colours<input type="color" id="fr-c1" value="' + DEFAULTS.frame_c1.toLowerCase() + '"><input type="color" id="fr-c2" value="' + DEFAULTS.frame_c2.toLowerCase() + '"></label>';
+    const host = reset.closest ? reset.closest('.controls') : null, at = host || reset;
+    at.parentNode.insertBefore(row, at);
+    FrameFields.load(carried || {});
+  }
+  if (typeof document.addEventListener === 'function') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', injectRow); else injectRow();
+  }
+
+  window.FrameFields = FrameFields;
   window.FrameDraw = { KEYS, DEFAULTS, geometry, load, changes, pane, event, paint, drawFrame };
 })();

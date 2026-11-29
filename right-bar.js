@@ -53,7 +53,7 @@
     } else if (tab === 'heading') {
       pane.innerHTML = '<label class="rb-chk"><input type="checkbox" data-cb="hook-enabled"' + (cur('hook-enabled') ? ' checked' : '') + '> Opening heading</label>' +
         '<input id="rb-hook" class="rb-text" maxlength="65" placeholder="Opening line" value="' + esc(cur('hook')) + '">' +
-        '<div class="rb-row">' + HEADINGS.map(([k, n]) => chip('data-hs="' + k + '"', n, cur('hook-style') === k)).join('') + '</div>';
+        (window.HeadFields && HeadFields.rbPane ? HeadFields.rbPane() : '<div class="rb-row">' + HEADINGS.map(([k, n]) => chip('data-hs="' + k + '"', n, cur('hook-style') === k)).join('') + '</div>');
     } else {
       pane.innerHTML = '<h4>Shape</h4><div class="rb-row">' + ASPECT.map(([n, v]) => chip('data-asp="' + v + '"', n, cur('aspect') === v)).join('') + '</div>' +
         '<h4>Download quality</h4><div class="rb-row">' + QUAL.map(([n, v]) => chip('data-q="' + v + '"', n, cur('srcq') === v)).join('') + '</div>' +
@@ -128,6 +128,7 @@
       if (L && t.closest('[data-clmore]')) { L.reveal(); return; }
       if (L && (b = t.closest('[data-rbcl]'))) { const i = b.dataset.rbcl.indexOf(':'); L.choose(b.dataset.rbcl.slice(0, i), b.dataset.rbcl.slice(i + 1)); return; }
       if (window.FrameFields && FrameFields.rbEvent && FrameFields.rbEvent(t)) { drawPane(); return; }
+      if (window.HeadFields && HeadFields.rbEvent && HeadFields.rbEvent(t)) { drawPane(); return; }
       if ((b = t.closest('[data-style]'))) { press('.caption-choice[data-style="' + b.dataset.style + '"]'); }
       else if ((b = t.closest('[data-layout]'))) { press('.choice[data-layout="' + b.dataset.layout + '"]'); }
       else if ((b = t.closest('[data-pos]'))) setField('caption-y', b.dataset.pos);

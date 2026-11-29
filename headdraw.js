@@ -185,7 +185,10 @@
     let m = cache.get(key);
     if (m) return m;
     ctx.font = f;
+    const kern = 'fontKerning' in ctx, was = kern ? ctx.fontKerning : null;
+    if (kern) ctx.fontKerning = 'none';                  // measured as drawn (textStyle turns kerning off)
     const r = ctx.measureText(text) || {}, w = Number(r.width) || 0;
+    if (kern) ctx.fontKerning = was;
     const ok = v => typeof v === 'number' && isFinite(v);
     m = { w, l: ok(r.actualBoundingBoxLeft) ? r.actualBoundingBoxLeft : 0, r: ok(r.actualBoundingBoxRight) ? r.actualBoundingBoxRight : w,
       a: ok(r.actualBoundingBoxAscent) ? r.actualBoundingBoxAscent : null, d: ok(r.actualBoundingBoxDescent) ? r.actualBoundingBoxDescent : 0 };
@@ -612,7 +615,8 @@
       else alpha = clamp((dur + .3 - vt) / .3, 0, 1);
     } else if (vt >= dur) { if (!held) return false; }
     else alpha = clamp(Math.min(vt / .06, (dur - vt) / .18), 0, 1);
-    if (held) alpha = 1;
+    if (held || (hold !== null && live === null)) alpha = 1;      // held on a paused preview (a classic look at 0:00 too)
+    if (held) t = 99;                                              // a slider / colour being dragged: the finished heading
     const layout = s.layout || 'stack', top = clamp(Number(s.top) || .32, .2, .5);
     ctx.save(); ctx.scale(W / 1080, H / 1920); ctx.globalAlpha = (ctx.globalAlpha == null ? 1 : ctx.globalAlpha) * alpha;
     try {
@@ -637,7 +641,14 @@
       '.hd-cols{display:flex;gap:14px;flex-wrap:wrap}.hd-pane .hd-cols label{display:flex;flex-direction:row;align-items:center;gap:6px;font-size:12px;color:#c9ced8}' +
       'html body .hd-pane input[type=color]{padding:2px!important;width:44px;height:30px;cursor:pointer}' +
       '.hd-range{display:grid;grid-template-columns:auto minmax(50px,1fr) 46px;align-items:center;gap:8px;font-size:13px}.hd-range input{accent-color:#ff6a3d;width:100%}.hd-range output{color:#9a9ea8;font-size:12px}' +
-      '.hd-note{border:1px solid #ff6a3d66;background:#ff6a3d14;border-radius:10px;padding:8px 10px;font-size:13px;margin:0}.hd-hint{color:#9a9ea8;font-size:12px;margin:0}';
+      '.hd-note{border:1px solid #ff6a3d66;background:#ff6a3d14;border-radius:10px;padding:8px 10px;font-size:13px;margin:0}.hd-hint{color:#9a9ea8;font-size:12px;margin:0}' +
+      // the right bar (Create clips) Heading tab
+      '.hd-rb{display:flex;flex-direction:column;gap:8px}.hd-rb h4{margin:6px 0 0}.hd-rb .hd-grid{grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px}' +
+      'html body #right-bar .hd-rb .hd-tile{background:#0b0c0e!important;border-color:#2c3038!important;color:#e8ebf0!important;padding:4px 4px 5px;font-size:11px}' +
+      'html body #right-bar .hd-rb .hd-tile:hover{border-color:#5a606d!important}' +
+      'html body #right-bar .hd-rb .hd-tile.on{background:#ff6a3d!important;border-color:#ff6a3d!important;color:#ffffff!important;font-weight:700}' +
+      '.hd-rb .hd-cols{display:flex;gap:12px;flex-wrap:wrap}.hd-rb .hd-cols label{display:flex;flex-direction:row;align-items:center;gap:6px;font-size:12px;color:#c9ced8}' +
+      'html body #right-bar input[data-hdrbcol]{padding:2px!important;width:40px;height:28px;cursor:pointer}';
     document.head.appendChild(s);
   }
   const fmt = (k, v) => k === 'hook_size' ? Number(v).toFixed(2) + '×' : (Number(v) % 1 ? Number(v).toFixed(1) : String(Number(v))) + ' s';
@@ -645,7 +656,7 @@
     '" step="' + step + '" value="' + v + '" aria-label="' + label + '"><output>' + fmt(k, v) + '</output></label>';
   const chip = (k, v, label, on) => '<button type="button" class="ed-chip' + (on ? ' on' : '') + '" data-hdk="' + k + '" data-hdv="' + v + '" aria-pressed="' + on + '">' + label + '</button>';
   const tile = (look, on) => '<button type="button" class="hd-tile' + (on ? ' on' : '') + '" data-hds="' + look + '" aria-pressed="' + on + '"><canvas data-hdtile="' + look + '" width="192" height="104"></canvas>' + NAMES[look] + '</button>';
-  let tileSt = {};
+  let tileSt = {}, rbTileSt = {};
   function pane(st, info) {
     css(); askFonts();
     st = st || {};
@@ -673,19 +684,24 @@
     if (typeof setTimeout === 'function') setTimeout(drawTiles, 0);
     return h + '</div>';
   }
-  // each look's tile: "YOUR HOOK" drawn by the same code as the preview, scaled to fit
-  function drawTiles() {
+  // each look's tile: "YOUR HOOK" drawn by the same code as the preview, scaled to fit (Editor tiles in its colours, right bar tiles in the page's)
+  function drawTiles() { drawTileSet('.hd-pane canvas[data-hdtile]', tileSt); drawTileSet('.hd-rb canvas[data-hdtile]', rbTileSt); }
+  function drawTileSet(sel, colours) {
     if (typeof document !== 'object' || typeof document.querySelectorAll !== 'function') return;
-    document.querySelectorAll('canvas[data-hdtile]').forEach(cv => {
+    const dpr = (typeof window === 'object' && Number(window.devicePixelRatio)) || 1;
+    document.querySelectorAll(sel).forEach(cv => {
       const look = cv.dataset.hdtile, ctx = cv.getContext && cv.getContext('2d');
       if (!ctx) return;
+      // the bitmap follows the tile's shown size, so "YOUR HOOK" is never stretched in a narrow layout
+      const cw = Math.round((cv.clientWidth || 0) * dpr), ch = Math.round((cv.clientHeight || 0) * dpr);
+      if (cw > 0 && ch > 0 && (cv.width !== cw || cv.height !== ch)) { cv.width = cw; cv.height = ch; }
       const w = cv.width, h = cv.height, g = ctx.createLinearGradient(0, 0, w, h);
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h);
       g.addColorStop(0, '#2b3445'); g.addColorStop(1, '#4b3a55'); ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
       try {
         let box, draw;
         if (isNew(look)) {
-          const L = build(ctx, Object.assign({}, DEFAULTS, tileSt, { hook_style: look, hook_in: 'pop', hook_pos: 'middle', hook_key: '', hook_size: 1 }), 'YOUR HOOK', 1080, 1920, 'blur', .32);
+          const L = build(ctx, Object.assign({}, DEFAULTS, colours, { hook_style: look, hook_in: 'pop', hook_pos: 'middle', hook_key: '', hook_size: 1 }), 'YOUR HOOK', 1080, 1920, 'blur', .32);
           if (!L) return;
           box = [L.box[0], L.box[1], L.box[2], L.box[3]]; draw = () => render(ctx, L, 99);
         } else {
@@ -763,6 +779,128 @@
     repaintNow();
   });
 
+  // ---------- Create clips (Make clips / live / creator styles): the #hook-style select, hidden heading inputs, the right bar's
+  // Heading tab and the page preview. extras.js, right-bar.js, app.js / capdraw.js call in through one-line hooks only.
+  const HD_IDS = { hook_in: 'hd-in', hook_pos: 'hd-pos', hook_key: 'hd-key', hook_c1: 'hd-c1', hook_c2: 'hd-c2', hook_size: 'hd-size' };
+  let loadedHd = null;        // the new hook_* keys of the settings last loaded on screen (null: none)
+  let rbReplay = null;        // a right bar pick replays the entrance on the page preview: { start, until }
+  let seen = { t: null, at: 0 };   // the page preview's playhead and when it last moved (a paused video shows the finished heading)
+  const el = id => (typeof document === 'object' && typeof document.getElementById === 'function' && document.getElementById(id)) || null;
+  const fieldsLook = () => { const e = el('hook-style'); return (e && e.value) || 'impact'; };
+  function fieldsState() {
+    const st = { hook_style: fieldsLook() };
+    KEYS.forEach(k => { const e = el(HD_IDS[k]); if (e && e.value !== undefined && e.value !== '') st[k] = e.value; });
+    return full(st);
+  }
+  function setInput(id, v) {
+    const e = el(id); if (!e) return;
+    if (e.type === 'checkbox') e.checked = !!v; else e.value = v;
+    if (typeof e.dispatchEvent === 'function' && typeof Event === 'function') {
+      e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+  // what Make clips / a creator style gets: a new look -> the 6 keys; a classic look -> the loaded keys unchanged (or nothing)
+  function HeadFields() {
+    if (!isNew(fieldsLook())) return loadedHd ? Object.assign({}, loadedHd) : {};
+    const f = fieldsState(), out = {};
+    KEYS.forEach(k => { out[k] = f[k]; });
+    return out;
+  }
+  HeadFields.load = function (s) {
+    s = s || {}; loadedHd = {};
+    KEYS.forEach(k => { if (s[k] !== undefined && s[k] !== null) loadedHd[k] = s[k]; });
+    if (!Object.keys(loadedHd).length) loadedHd = null;
+    const f = full(Object.assign({}, s));
+    KEYS.forEach(k => { const e = el(HD_IDS[k]); if (e) e.value = String(f[k]); });
+  };
+  // right bar Heading tab: look tiles, then (a new look) Entrance and Where chips and its colours, or the classic hint
+  HeadFields.rbPane = function () {
+    if (!el('hook-style')) return '';
+    css(); askFonts();
+    const look = fieldsLook(), f = fieldsState();
+    rbTileSt = { hook_c1: f.hook_c1, hook_c2: f.hook_c2 };
+    const tile = k => '<button type="button" class="hd-tile' + (look === k ? ' on' : '') + '" data-hdrb="look:' + k + '" aria-pressed="' + (look === k) + '">' +
+      '<canvas data-hdtile="' + k + '" width="192" height="104"></canvas>' + NAMES[k] + '</button>';
+    const chip = (k, v, n, on) => '<button type="button" class="rb-chip' + (on ? ' on' : '') + '" data-hdrb="' + k + ':' + v + '" aria-pressed="' + on + '">' + n + '</button>';
+    let h = '<div class="hd-rb"><h4>Look</h4><div class="hd-grid">' + NEW.map(tile).join('') + '</div>' +
+      '<h4>Classic (no animation)</h4><div class="hd-grid">' + CLASSIC.map(tile).join('') + '</div>';
+    if (isNew(look)) {
+      h += '<h4>Entrance</h4><div class="rb-row">' + ENTRANCES.map(([k, n]) => chip('in', k, n, f.hook_in === k)).join('') + '</div>' +
+        '<h4>Where</h4><div class="rb-row">' + POSITIONS.map(([k, n]) => chip('pos', k, n, f.hook_pos === k)).join('') + '</div>' +
+        '<h4>Colours</h4><div class="hd-cols">' + COLOURS[look].map(([k, n]) => '<label><input type="color" data-hdrbcol="' + HD_IDS[k] + '" value="' +
+          f[k].toLowerCase() + '" title="' + n + '">' + n + '</label>').join('') + '</div>';
+    } else h += '<p class="hd-hint">Pick one of the new looks above to get entrances, position and colours.</p>';
+    if (typeof setTimeout === 'function') setTimeout(drawTiles, 0);
+    return h + '</div>';
+  };
+  // a click in the right bar: true when it was on the Heading tab's choices (the caller redraws the tab)
+  HeadFields.rbEvent = function (t) {
+    const b = t && typeof t.closest === 'function' && t.closest('[data-hdrb]');
+    if (!b) return false;
+    const v = String(b.dataset.hdrb || ''), i = v.indexOf(':'), k = v.slice(0, i), x = v.slice(i + 1);
+    if (k === 'look' && (isNew(x) || CLASSIC.includes(x))) {
+      setInput('hook-style', x);
+      const on = el('hook-enabled'); if (on && on.checked === false) setInput('hook-enabled', true);
+    } else if (k === 'in' && ENTRANCES.some(e => e[0] === x)) setInput('hd-in', x);
+    else if (k === 'pos' && POSITIONS.some(p => p[0] === x)) setInput('hd-pos', x);
+    else return true;
+    const n = pySplit(clean((el('hook') || {}).value || '')).length, look = fieldsLook();
+    rbReplay = { start: now(), until: (isNew(look) ? entranceSeconds(fieldsState().hook_in, Math.max(1, look === 'split' ? Math.floor(n / 2) + 1 : n)) : 0) + 1 };
+    return true;
+  };
+  if (typeof document === 'object' && typeof document.addEventListener === 'function') {
+    const colour = (e, done) => {
+      const c = e.target && e.target.closest && e.target.closest('[data-hdrbcol]'), dst = c && el(c.dataset.hdrbcol), v = c && hex(c.value);
+      if (!dst || !v) return;
+      dst.value = v;
+      if (done) { rbTileSt = { hook_c1: fieldsState().hook_c1, hook_c2: fieldsState().hook_c2 }; drawTileSet('.hd-rb canvas[data-hdtile]', rbTileSt); }
+    };
+    document.addEventListener('input', e => colour(e, false));
+    document.addEventListener('change', e => colour(e, true));
+  }
+  if (typeof window === 'object' && typeof window.addEventListener === 'function') {
+    let resized = 0;
+    window.addEventListener('resize', () => { clearTimeout(resized); resized = setTimeout(drawTiles, 150); });
+  }
+  function injectFields() {
+    const pick = el('hook-style');
+    if (!pick || el('hd-in')) return;
+    const at = (typeof pick.closest === 'function' && pick.closest('label')) || pick, box = document.createElement('div');
+    box.id = 'hd-fields'; box.hidden = true;
+    box.innerHTML = KEYS.map(k => '<input type="hidden" id="' + HD_IDS[k] + '">').join('');
+    at.parentNode.insertBefore(box, at.nextSibling);
+    HeadFields.load(loadedHd || {});
+  }
+  if (typeof document === 'object' && typeof document.addEventListener === 'function') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', injectFields); else injectFields();
+    if (typeof window === 'object' && typeof window.addEventListener === 'function') window.addEventListener('load', injectFields);
+  }
+  // the page preview (Create clips): the selected new look drawn on `pc` (the /layouts `spec` scaled to pc.canvas) at t seconds;
+  // false for a classic look or text the new looks cannot draw (the caller draws its own heading)
+  function pagePreview(pc, spec, text, t) {
+    const look = fieldsLook();
+    if (!pc || !spec || !isNew(look)) return false;
+    const words = clean(text);
+    if (!words || !drawable(words)) return false;
+    const W = Number(spec.width) || 1080, H = Number(spec.height) || 1920, cv = pc.canvas || {};
+    const topEl = el('top'), top = clamp((topEl && Number(topEl.value) / 100) || .32, .2, .5);
+    t = Number(t);
+    if (!isFinite(t)) t = 99;
+    // a paused video (the playhead has not moved for a moment): the finished heading, not the entrance frozen at its start
+    const ms = now();
+    if (t !== seen.t) seen = { t, at: ms }; else if (t >= 0 && ms - seen.at > 250) t = Math.max(t, 99);
+    if (rbReplay) { const r = (ms - rbReplay.start) / 1000; if (r <= rbReplay.until) t = r; else rbReplay = null; }
+    let ok = false;
+    pc.save();
+    try {
+      pc.scale((Number(cv.width) || W) / W, (Number(cv.height) || H) / H);
+      ok = drawHeading(pc, Object.assign(fieldsState(), { hook_style: look }), words, t, W, H, spec.id || 'stack', top);
+    } catch (e) { ok = false; }
+    pc.restore();
+    return ok;
+  }
+
+  window.HeadFields = HeadFields;
   window.HeadDraw = { KEYS, DEFAULTS, NEW, CLASSIC, FALLBACK, lookName: look => NAMES[look] || String(look), bezier, wordMotion, blockMotion, entranceSeconds,
-    keyword, accentIndex, drawable, clean, hookY, camLayer, topY, drawHeading, drawClassic, load, changes, pane, event, paint };
+    keyword, accentIndex, drawable, clean, hookY, camLayer, topY, drawHeading, drawClassic, load, changes, pane, event, paint, pagePreview };
 })();

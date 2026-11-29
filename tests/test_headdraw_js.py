@@ -221,13 +221,139 @@ class HeadDrawJs(unittest.TestCase):
         self.assertNotIn('data-hook="', editor)
         self.assertNotIn('const HOOKS', editor)
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('<script src="/assets/framedraw.js?v=20261129-fr6" defer></script><script src="/assets/headdraw.js?v=20261129-hd1" defer></script>', index)
+        self.assertIn('<script src="/assets/framedraw.js?v=20261129-fr6" defer></script><script src="/assets/headdraw.js?v=20261129-hd2" defer></script>', index)
         self.assertIn('/assets/editor.js?v=20261129-hd1', index)
         app = (ROOT / 'app.py').read_text(encoding='utf-8')
         allow = next(line for line in app.splitlines() if "'editor.js','editor.css'" in line)
         self.assertIn("'headdraw.js'", allow)
         self.assertIn('!headdraw.js', (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines())
         for name in ('headdraw.js', 'editor.js'):
+            out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+
+    # ---------- preview fixes (ruling R11)
+    def test_classic_held_at_start_is_visible(self):
+        got = node(REC_CTX + 'const st={layout:"stack",top:.32,hook:"Granny chases me",hook_enabled:true,hook_style:"impact"};'
+                   'D.load(st,{},{});D.paint(rec,st,0,540,960);'
+                   'console.log(JSON.stringify(calls.filter(c=>c[0]==="fillText"&&/GRANNY/.test(c[1])).map(c=>c[2])));')
+        self.assertTrue(got)
+        self.assertTrue(all(a == 1 for a in got), got)          # a classic clip opened at 0:00 shows its heading
+
+    def test_live_override_draws_the_finished_heading(self):
+        code = ('const L={};const c2={window:{},document:{addEventListener(t,f){(L[t]=L[t]||[]).push(f);}}};vm.createContext(c2);'
+                'for(const f of FILES)vm.runInContext(fs.readFileSync(f,"utf8"),c2);const D2=c2.window.HeadDraw;' + REC_CTX +
+                'const st={layout:"stack",top:.32,hook:"Granny chases me",hook_enabled:true,hook_style:"glass",hook_in:"type"};D2.load(st,{},{});'
+                'const run=()=>{calls.length=0;D2.paint(rec,st,.05,540,960);return texts().join(" ");};const before=run();'
+                'const tg={type:"range",value:"1.2",dataset:{hdk:"hook_size"},closest(s){return s.indexOf("data-hdk")>=0&&s.indexOf("hd-pane")>=0?this:null;}};'
+                '(L.input||[]).forEach(f=>f({target:tg}));const during=run();console.log(JSON.stringify([before,during]));')
+        before, during = node(code)
+        self.assertNotIn('Granny', before)                       # type on at 0.05 s: no word yet
+        self.assertIn('Granny', during)                          # dragging Size: the finished heading
+
+    def test_measuring_uses_the_drawing_kerning(self):
+        code = ('const seen=[];const kc=new Proxy({globalAlpha:1,shadowBlur:0,fontKerning:"normal"},{get(t,k){if(k in t)return t[k];'
+                'return (...a)=>{if(k==="measureText")seen.push(t.fontKerning);return {width:10,addColorStop(){}};};},set(t,k,v){t[k]=v;return true;}});'
+                'D.drawClassic(kc,"impact","Kerning test words",1080,1920,300);kc.fontKerning="normal";'
+                'D.drawHeading(kc,Object.assign({},D.DEFAULTS,{hook_style:"glass"}),"Granny chases me",99,1080,1920,"stack",.32);'
+                'console.log(JSON.stringify([seen.length,[...new Set(seen)]]));')
+        n, kerning = node(code)
+        self.assertGreater(n, 0)
+        self.assertEqual(kerning, ['none'])
+
+    # ---------- Create clips: the #hook-style select, hidden heading inputs, right bar and page preview
+    FIELDS = ('const els={};["hook-style","hd-in","hd-pos","hd-key","hd-c1","hd-c2","hd-size"].forEach(i=>els[i]={value:i==="hook-style"?"impact":""});'
+              'ctx.document.getElementById=i=>els[i]||null;const HF=ctx.window.HeadFields;')
+
+    def test_head_fields(self):
+        got = node(self.FIELDS + 'const a=HF();HF.load({hook_style:"glass",hook_in:"drop"});els["hook-style"].value="glass";const b=HF();'
+                   'els["hook-style"].value="box";const c=HF();HF.load({});els["hook-style"].value="impact";const d=HF();'
+                   'HF.load({hook_style:"news",hook_c2:"#abcdef",hook_size:1.25,hook_key:"gta"});els["hook-style"].value="news";const e=HF();'
+                   'console.log(JSON.stringify([a,b,c,d,e]));')
+        a, b, c, d, e = got
+        self.assertEqual(a, {})
+        self.assertEqual(b, {**headings.DEFAULTS, 'hook_in': 'drop'})
+        self.assertEqual(headings.settings({'hook_style': 'glass', **b}), {'hook_style': 'glass', **headings.DEFAULTS, 'hook_in': 'drop'})
+        self.assertEqual(c, {'hook_in': 'drop'})                 # a classic look carries the loaded keys unchanged
+        self.assertEqual(d, {})
+        self.assertEqual(e, {**headings.DEFAULTS, 'hook_c2': '#ABCDEF', 'hook_size': 1.25, 'hook_key': 'gta'})
+        self.assertEqual(headings.settings({'hook_style': 'news', **e}), {'hook_style': 'news', **e})
+
+    def test_rb_pane(self):
+        got = node(self.FIELDS + 'HF.load({});els["hook-style"].value="glass";const g=HF.rbPane();els["hook-style"].value="impact";'
+                   'const i=HF.rbPane();els["hook-style"].value="gradient";const gr=HF.rbPane();'
+                   'ctx.document.getElementById=()=>null;console.log(JSON.stringify([g,i,gr,HF.rbPane()]));')
+        glass, impact, gradient, none = got
+        self.assertIn('hd-tile on" data-hdrb="look:glass"', glass)
+        self.assertEqual(glass.count('data-hdrb="look:'), 12)
+        self.assertEqual(glass.count('data-hdtile='), 12)
+        for text in ('Zoom punch', 'Under the facecam', 'Over the facecam', 'rb-chip on" data-hdrb="in:pop"', 'rb-chip on" data-hdrb="pos:under_cam"',
+                     'data-hdrbcol="hd-c1"', 'Classic (no animation)'):
+            self.assertIn(text, glass)
+        self.assertNotIn('data-hdrbcol="hd-c2"', glass)         # glass uses one colour: no picker that changes nothing
+        self.assertEqual(gradient.count('data-hdrbcol='), 2)
+        self.assertIn('Pick one of the new looks', impact)
+        self.assertIn('hd-tile on" data-hdrb="look:impact"', impact)
+        self.assertNotIn('Zoom punch', impact)
+        self.assertNotIn('data-hdrbcol', impact)
+        self.assertEqual(none, '')
+
+    def test_rb_event(self):
+        got = node(self.FIELDS + 'HF.load({});const tgt=v=>({dataset:{hdrb:v},closest(s){return s.includes("data-hdrb")?this:null;}});'
+                   'const a=HF.rbEvent(tgt("in:drop")),inn=els["hd-in"].value;const b=HF.rbEvent(tgt("look:glass")),look=els["hook-style"].value;'
+                   'const p=HF.rbEvent(tgt("pos:middle")),pos=els["hd-pos"].value;const miss=HF.rbEvent({closest(){return null;}});'
+                   'const bad=HF.rbEvent(tgt("look:nope")),kept=els["hook-style"].value;'
+                   'console.log(JSON.stringify([a,inn,b,look,p,pos,miss,bad,kept,HF()]));')
+        a, inn, b, look, p, pos, miss, bad, kept, fields = got
+        self.assertEqual((a, inn, b, look, p, pos), (True, 'drop', True, 'glass', True, 'middle'))
+        self.assertFalse(miss)
+        self.assertTrue(bad)
+        self.assertEqual(kept, 'glass')
+        self.assertEqual(fields, {**headings.DEFAULTS, 'hook_in': 'drop', 'hook_pos': 'middle'})
+
+    def test_page_preview(self):
+        spec = {**layouts.geometry('stack', .32, 1080, 1920), **layouts.text_positions('stack', .32, 1450, 1080, 1920), 'id': 'stack'}
+        code = (self.FIELDS + REC_CTX + 'rec.canvas={width:540,height:960};const spec=' + json.dumps(spec) + ';HF.load({});'
+                'const run=(look,text,t)=>{calls.length=0;els["hook-style"].value=look;const ok=D.pagePreview(rec,spec,text,t);return [ok,texts().join(" ")];};'
+                'const out=[run("glass","Granny chases me",99),run("impact","Granny chases me",99),run("glass","दादी",99),run("glass","",99)];'
+                'out.push(run("glass","Granny chases me",-1));'
+                'const tgt=v=>({dataset:{hdrb:v},closest(s){return s.includes("data-hdrb")?this:null;}});HF.rbEvent(tgt("in:type"));'
+                'out.push(run("glass","Granny chases me",99));console.log(JSON.stringify(out));')
+        glass, impact, hindi, empty, before, replay = node(code)
+        self.assertTrue(glass[0])
+        self.assertIn('Granny', glass[1])
+        self.assertEqual(impact, [False, ''])
+        self.assertEqual(hindi, [False, ''])
+        self.assertEqual(empty, [False, ''])
+        self.assertTrue(before[0])
+        self.assertNotIn('Granny', before[1])                    # before the clip starts: nothing yet
+        self.assertTrue(replay[0])
+        self.assertNotIn('Granny', replay[1])                    # picking an entrance replays it from the start
+
+    def test_wiring_present(self):
+        extras = (ROOT / 'extras.js').read_text(encoding='utf-8')
+        for line in ('if (window.HeadFields) Object.assign(o, window.HeadFields());', 'if (window.HeadFields) window.HeadFields.load(s);',
+                     'if (window.HeadFields) Object.assign(s, window.HeadFields());'):
+            self.assertIn(line, extras)
+        self.assertLess(extras.index('Object.assign(o, window.FrameFields())'), extras.index('Object.assign(o, window.HeadFields())'))
+        self.assertLess(extras.index('window.FrameFields.load(s)'), extras.index('window.HeadFields.load(s)'))
+        names = node('console.log(JSON.stringify(D.NEW.map(l=>[l,D.lookName(l)])));')
+        options = [f"['{look}','{name}']" for look, name in names] + ["['impact','Impact (bold pop)']", "['neon','Neon glow']",
+                                                                       "['banner','Banner bar']", "['box','Classic box']"]
+        at = [extras.index(o) for o in options]
+        self.assertEqual(at, sorted(at))                         # the 8 new looks first, then the classic 4
+        self.assertIn("sel.value='impact'", extras)              # the default stays impact
+        rb = (ROOT / 'right-bar.js').read_text(encoding='utf-8')
+        self.assertIn('HeadFields.rbPane(', rb)
+        self.assertIn('HeadFields.rbEvent(', rb)
+        self.assertLess(rb.index('HeadFields.rbEvent('), rb.index("t.closest('[data-style]')"))
+        self.assertIn('HeadDraw.pagePreview(', (ROOT / 'app.js').read_text(encoding='utf-8'))
+        self.assertIn('HeadDraw.pagePreview(', (ROOT / 'capdraw.js').read_text(encoding='utf-8'))   # capdraw replaces app.js hookPreview
+        self.assertIn('HeadDraw.lookName(', (ROOT / 'creator-style.js').read_text(encoding='utf-8'))
+        self.assertEqual(node('console.log(JSON.stringify(D.lookName("impact2")))'), 'Impact (better)')
+        index = (ROOT / 'index.html').read_text(encoding='utf-8')
+        for name in ('extras.js', 'right-bar.js', 'app.js', 'creator-style.js', 'capdraw.js'):
+            self.assertIn('/assets/' + name + '?v=20261129-hd1"', index)
+        for name in ('headdraw.js', 'extras.js', 'right-bar.js', 'app.js', 'creator-style.js', 'capdraw.js'):
             out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)
             self.assertEqual(out.returncode, 0, out.stderr)
 

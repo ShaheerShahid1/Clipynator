@@ -78,6 +78,7 @@ __pycache__/
 !capdraw.js
 !framedraw.js
 !headdraw.js
+!hypedraw.js
 !library.js
 !modes.js
 !modes.css

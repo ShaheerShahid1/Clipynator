@@ -74,7 +74,14 @@
   const dirty = () => original !== null && snap() !== original;
   const draftKey = () => 'neon-editor-draft-' + file;
   function draftSave() { try { if (dirty()) localStorage.setItem(draftKey(), snap()); else localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ } }
-  function commit(change) { undo.push(snap()); if (undo.length > 80) undo.shift(); redo = []; change(); afterChange(); }
+  // a commit inside a commit (Hype edit switching the caption preset) joins the outer one: one undo step
+  let committing = false;
+  function commit(change) {
+    if (committing) { change(); return; }
+    undo.push(snap()); if (undo.length > 80) undo.shift(); redo = [];
+    committing = true; try { change(); } finally { committing = false; }
+    afterChange();
+  }
   function jump(stack, other) { if (!stack.length) return; other.push(snap()); st = JSON.parse(stack.pop()); vt = Math.min(vt, length()); afterChange(); }
   function afterChange() { drawPane(); drawTranscript(); drawTimeline(); updateButtons(); draftSave(); paint(); }
   // a drag is one undo step: snapshot at pointer-down, keep it only if something moved
@@ -125,7 +132,7 @@
       '<div class="ed-gloss-add"><input id="ed-gl-from" placeholder="Written as (pulis)" maxlength="60"><span>→</span><input id="ed-gl-to" placeholder="Should be (police)" maxlength="60"><button type="button" class="mini-btn" id="ed-gl-add">Add</button></div></div></div>' +
       '<video id="ed-src" preload="auto" playsinline style="display:none"></video>';
     $('library-view').after(sec);
-    $('ed-tabs').innerHTML = [['captions', 'Captions'], ['heading', 'Heading'], ['framing', 'Framing'], ['frame', 'Facecam frame'], ['audio', 'Audio'], ['effects', 'Effects']].map(([k, n]) => '<button type="button" data-tab="' + k + '">' + n + '</button>').join('');
+    $('ed-tabs').innerHTML = [['captions', 'Captions'], ['heading', 'Heading'], ['framing', 'Framing'], ['frame', 'Facecam frame'], ['audio', 'Audio'], ['effects', 'Effects'], ['hype', 'Hype']].map(([k, n]) => '<button type="button" data-tab="' + k + '">' + n + '</button>').join('');
     $('ed-tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; drawPane(); paint(); } };
     $('ed-sort').onclick = () => { sortBest = !sortBest; $('ed-sort').textContent = 'Sort: ' + (sortBest ? 'best first' : 'newest'); loadList(); };
     $('ed-undo').onclick = () => jump(undo, redo); $('ed-redo').onclick = () => jump(redo, undo);
@@ -203,6 +210,7 @@
     };
     if (window.FrameDraw) FrameDraw.load(st, s, info);
     if (window.HeadDraw) HeadDraw.load(st, s, info);
+    if (window.HypeDraw) HypeDraw.load(st, s, info);
     const seen = new Set();
     (s.words || []).forEach(w => { let off = 0; for (const p of st.pieces) { const l = p.end - p.start; if (w.start < off + l) { const a = p.start + (w.start - off), b = p.start + (Math.min(w.end, off + l) - off), k = a.toFixed(2) + w.text; if (!seen.has(k)) { seen.add(k); st.words.push({ a, b, text: w.text }); } break; } off += l; } });
     for (const word of s.context_words || []) {
@@ -261,6 +269,7 @@
   function paint() {
     const c = $('ed-canvas'); if (!c || !st) return; const v = $('ed-src'), ctx = c.getContext('2d'), W = c.width, H = c.height, full = { x: 0, y: 0, w: 1, h: 1 };
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    ctx.save(); if (window.HypeDraw) HypeDraw.transform(ctx, st, vt, W, H);
     if (v.readyState >= 2 && v.videoWidth && !(window.FrameDraw && FrameDraw.paint(ctx, st, v, vt, W, H, cover))) {
       const top = clamp(st.top, .2, .5) * H, L = st.layout, cam = st.cam, game = st.game, ar = (cam.h * v.videoHeight) / Math.max(1, cam.w * v.videoWidth);
       if (L === 'stack') { cover(ctx, v, cam, 0, 0, W, top); cover(ctx, v, game, 0, top, W, H - top); }
@@ -273,6 +282,7 @@
       else { cover(ctx, v, game, 0, 0, W, H); const w = W * .4, h = Math.min(H * .3, w * ar), m = 24, x = L.endsWith('r') ? W - w - m : m, y = L.startsWith('pip_t') ? m + 120 : H - h - m - 120; cover(ctx, v, cam, x, y, w, h); ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.strokeRect(x, y, w, h); }
     }
     if (window.HeadDraw) HeadDraw.paint(ctx, st, vt, W, H);
+    ctx.restore(); if (window.HypeDraw) HypeDraw.paint(ctx, st, vt, W, H, playing);
     drawCaption(); markPlayhead();
   }
   // ---------- captions on the preview. The look comes from the server (/captions/preview = the code that burns the captions in), so
@@ -295,7 +305,7 @@
   }
   function drawCaption() {
     const cap = $('ed-cap');
-    if (!st || !st.captions || tab === 'framing') { if (capKey !== 'off') { cap.innerHTML = ''; cap.style.display = 'none'; capKey = 'off'; } return; }
+    if (!st || !st.captions || tab === 'framing' || (window.HypeDraw && HypeDraw.hidesCaptions())) { if (capKey !== 'off') { cap.innerHTML = ''; cap.style.display = 'none'; capKey = 'off'; } return; }
     const rw = rel(st.pieces);
     const look = JSON.stringify([st.caption_style, CAPTION_BRAND_KEYS.map(k => st[k]), LOOK_KEYS.map(k => st[k])]);
     const want = JSON.stringify([look, st.caption_y, st.layout, st.top, rw.map(w => [w.start, w.end, w.text])]);
@@ -562,6 +572,7 @@
     if (tile) { tile.classList.add('just'); setTimeout(() => tile.classList.remove('just'), 900); }
     note('✓ ' + ((CAPTION_PRESETS.find(x => x[0] === name) || [, name])[1]) + ' preset applied. Change any control below to adjust it.');
   }
+  window.EditorApi = { applyPreset, touch, length: () => length(), file: () => file, state: () => st, commit, seek: t => seekTo(t), paint: () => paint() };
   // a small sample of the preset: its font, colours, outline, shadow, background and how the spoken word shows
   function presetDemo(p) {
     const cs = t => caseText(p.caption_case === 'normal' ? 'mixed' : p.caption_case, t), ow = Number(p.caption_outline_w) || 0;
@@ -646,6 +657,7 @@
       drawFrame();
     } else if (tab === 'frame' && window.FrameDraw) { pane.innerHTML = FrameDraw.pane(st, info);
     } else if (tab === 'heading' && window.HeadDraw) { pane.innerHTML = HeadDraw.pane(st, info);
+    } else if (tab === 'hype' && window.HypeDraw) { pane.innerHTML = HypeDraw.pane(st, info);
     } else if (tab === 'audio') {
       pane.innerHTML = '<h4>Volume</h4><div class="ed-row">' + VOLUMES.map(([n, v]) => chip('data-vol="' + v + '"', (v === 0 ? '🔇 ' : '🔊 ') + n, st.voice_volume === v)).join('') + '</div>' +
         '<label class="ed-chk"><input type="checkbox" data-key="fade_inout"' + (st.fade_inout ? ' checked' : '') + '> Fade in and out</label>';
@@ -694,6 +706,7 @@
     if (!st) return;
     if (window.FrameDraw && FrameDraw.event(e, st, commit)) return;
     if (window.HeadDraw && HeadDraw.event(e, st, commit, paint)) return;
+    if (window.HypeDraw && HypeDraw.event(e, st, commit, paint)) return;
     const q = sel2 => e.target.closest(sel2); let b;
     if ((b = q('.ed-grp > summary'))) { const d = b.parentElement; if (d.open) openGroups.delete(d.dataset.grp); else openGroups.add(d.dataset.grp); saveGroups(); return; }
     if ((b = q('[data-cpreset]'))) applyPreset(b.dataset.cpreset);
@@ -737,6 +750,7 @@
     if (!st) return; const t = e.target;
     if (window.FrameDraw && FrameDraw.event(e, st, commit)) return;
     if (window.HeadDraw && HeadDraw.event(e, st, commit, paint)) return;
+    if (window.HypeDraw && HypeDraw.event(e, st, commit, paint)) return;
     if (t.id === 'ed-brand-profile') {
       const profile = Object.hasOwn(captionProfiles, t.value) ? captionProfiles[t.value] : null;
       if (profile) {
@@ -871,6 +885,7 @@
     const opts = { cam_auto: false };
     if (window.FrameDraw) Object.assign(opts, FrameDraw.changes(st));
     if (window.HeadDraw) Object.assign(opts, HeadDraw.changes(st));
+    if (window.HypeDraw) Object.assign(opts, HypeDraw.styleChanges(st));
     STYLE_KEYS_FOR_CREATOR.forEach(k => { if (st[k] !== undefined && st[k] !== '') opts[k] = st[k]; });
     if (!opts.caption_shadow) opts.caption_shadow = 'off';      // creator styles saved from now on carry the no-shadow default
     await req('/creators/' + who.id + '/layout?only=1', opts);
@@ -903,6 +918,7 @@
     const anchor = file, label = (info && info.settings && info.settings.title) || 'clip';
     if (window.FrameDraw) Object.assign(changes, FrameDraw.changes(st));
     if (window.HeadDraw) Object.assign(changes, HeadDraw.changes(st));
+    if (window.HypeDraw) Object.assign(changes, HypeDraw.changes(st, scope));
     exporting = true; updateButtons();
     try {
       const { job, clips: n } = await req('/clips/reedit', body);

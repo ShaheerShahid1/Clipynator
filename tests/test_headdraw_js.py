@@ -222,7 +222,7 @@ class HeadDrawJs(unittest.TestCase):
         self.assertNotIn('const HOOKS', editor)
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
         self.assertIn('<script src="/assets/framedraw.js?v=20261129-fr6" defer></script><script src="/assets/headdraw.js?v=20261129-hd3" defer></script>', index)
-        self.assertIn('/assets/editor.js?v=20261129-sz1', index)
+        self.assertIn('/assets/editor.js?v=20261130-hy1', index)
         app = (ROOT / 'app.py').read_text(encoding='utf-8')
         allow = next(line for line in app.splitlines() if "'editor.js','editor.css'" in line)
         self.assertIn("'headdraw.js'", allow)

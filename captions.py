@@ -304,9 +304,139 @@ def preview(words,style,anim='highlight',appearance=None,position=1450):
             'pill':pill[0] if pill else None,'pill_text':_hex(_last(flags.get('active_tags',''),'1c',''))[0] if pill else None,
             'y':position,'groups':[[index[id(w)] for w in g] for g in groups if g]}
 
+def _break(cased):
+    """Index of the word that starts line 2: the word boundary nearest the middle (by characters); None for a single word."""
+    if len(cased)<2:return None
+    total=len(' '.join(cased));best=None
+    for i in range(1,len(cased)):
+        left=len(' '.join(cased[:i]));gap=abs(left-(total-left-1))
+        if best is None or gap<best[0]:best=(gap,i)
+    return best[1]
+
+def _opacity_hex(percent):
+    """Opacity percent (100 = solid) as an ASS alpha value, '&H33&' for 80 %."""
+    return '&H%02X&'%max(0,min(255,round((100-percent)*2.55)))
+
+def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,rest,active,at,rt,pop,anim,ev_style,punch,scale,full):
+    """Dialogue lines of one caption group for the new look options that need more than tags on the old events: two lines,
+    backgrounds and highlights drawn as Layer 0 shapes, soft shadow copies and per-word or whole-line entrance motion."""
+    import hooks
+    from brands import ass_color
+    hl=nk.get('caption_hl','color');inn=nk.get('caption_in');keep_space=nk.get('caption_reveal')=='spoken';bg=nk.get('caption_bg','none')
+    soft=nk.get('caption_shadow')=='soft';sd=round(nk.get('caption_shadow_d',4)*scale)
+    if hl!='color':at=rt=''
+    bgc=ass_color(nk.get('caption_bg_c','#000000'));bga=_opacity_hex(nk.get('caption_bg_a',75))
+    if bg=='line':
+        ev_style='Boxed'
+        extra=re.sub(r'\\(?:bord|shad)[\d.]+|\\[34][ca]&H[0-9A-Fa-f]+&','',extra)+BS+'shad0'+BS+'3c'+bgc+BS+'3a'+bga
+    em=size*fit/100          # libass line height (= font size) as drawn, so boxes follow the shrink-to-fit scale
+    spoken=keep_space if 'caption_reveal' in nk else anim in ('build_up','pop_in','one_by_one')      # words enter one at a time
+    blur0=_last(extra,'blur','0')      # what a fade settles to: the style's own blur
+    legacy_pop=(pop or anim in ('pop_in','one_by_one')) if inn is None else False
+    fitter=(BS+'fscx'+str(fit)+BS+'fscy'+str(fit)) if fit<100 else ''
+
+    def layout(visible):
+        """word index -> (left, centre y, width) as libass places it; None when a glyph cannot be measured (no boxes then)."""
+        rows=[r for r in ([k for k in visible if brk is None or k<brk],[k for k in visible if brk is not None and k>=brk]) if r]
+        placed={}
+        for j,row in enumerate(rows):
+            total=caption_look.text_width(' '.join(cased[k] for k in row),font,size)
+            if total is None:return None
+            left=width/2-total*fit/200;cy=position+(j-(len(rows)-1)/2)*em
+            for i,k in enumerate(row):
+                ahead=caption_look.text_width(' '.join(cased[m] for m in row[:i])+' ',font,size) if i else 0
+                own=caption_look.text_width(cased[k],font,size)
+                if ahead is None or own is None:return None
+                placed[k]=(left+ahead*fit/100,cy,own*fit/100)
+        return placed
+
+    def where(x,y,seg):
+        t0,t1,d0,d1,ms=seg
+        if d0==d1:return f'{BS}pos({round(x)},{round(y+d0)})'
+        return f'{BS}move({round(x)},{round(y+d0)},{round(x)},{round(y+d1)},0,{ms})'
+
+    def shape(a,b,x,y,w,h,r,colour,alpha,seg,fade_in):
+        move=where(x,y,seg)
+        fade=(BS+'alpha&HFF&'+BS+'t(0,150,'+BS+'alpha&H00&)') if fade_in else ''
+        return f'Dialogue: 0,{stamp(a,True)},{stamp(b,True)},Main,,0,0,0,,{{{BS}an7{move}{BS}bord0{BS}shad0{BS}1c{colour}{BS}1a{alpha}{fade}{BS}p1}}{hooks.rounded(max(2,round(w)),max(2,round(h)),r)}'
+
+    def event(a,b,visible,n,hidden=()):
+        """Lines for [a,b]: `visible` word indexes drawn, `n` the word being spoken (None = whole line, nothing lit)."""
+        entering=(lambda k:True) if n is None else ((lambda k:k==n) if spoken else (lambda k:n==0))
+        line_level=n is None or n==0
+        segs=[(a,b,0,0,0)]
+        if line_level and inn=='bounce':
+            segs=[s for s in ((a,min(b,a+.25),round(.6*em),-round(.1*em),250),(a+.25,min(b,a+.35),-round(.1*em),0,100),(a+.35,b,0,0,0)) if s[1]-s[0]>=.02]
+        elif line_level and inn=='slide':
+            segs=[s for s in ((a,min(b,a+.25),round(.5*em),0,250),(a+.25,b,0,0,0)) if s[1]-s[0]>=.02]
+        placed=layout(visible) if (bg=='word' or (hl in ('pill','under') and n is not None)) else None
+        out=[]
+        for si,seg in enumerate(segs):
+            t0,t1=seg[0],seg[1];fresh=si==0
+            if bg=='word' and placed:
+                gap=caption_look.text_width('I I',font,size)-caption_look.text_width('II',font,size)      # boxes of neighbours must not overlap (alpha would double up)
+                pad=max(2,round(gap*fit/200)-3)
+                for k in visible:
+                    x,y,w=placed[k];out.append(shape(t0,t1,x-pad,y-em*.46,w+2*pad,em*.92,round(em*.2),bgc,'&HFF&' if k in hidden else bga,seg,False))
+            if n is not None and placed and n in placed and hl=='pill':
+                x,y,w=placed[n];pad=round(em*.18);out.append(shape(t0,t1,x-pad,y-em*.46,w+2*pad,em*.92,round(em*.3),active,'&H00&',seg,fresh))
+            if n is not None and placed and n in placed and hl=='under':
+                x,y,w=placed[n];h=max(3,round(em*.14));out.append(shape(t0,t1,x,y+em*.34,w,h,h//2,active,'&H00&',seg,False))
+            chunks=[]
+            for i,k in enumerate(visible):
+                lit=n is not None and k==n;mark=lit or punch[k];after=''
+                colour=('&H00000000&' if (hl=='pill' and lit) else active) if mark else rest
+                grow=118 if (hl=='scale' and lit) else 100
+                tags=BS+'c'+colour+((at if mark else rt))
+                go=fresh and entering(k)
+                if inn=='pop' and go:tags+=BS+'fscx'+sc(40)+BS+'fscy'+sc(40)+BS+'t(0,220,'+BS+'fscx'+sc(grow)+BS+'fscy'+sc(grow)+')'
+                elif hl=='scale' and lit and fresh:tags+=BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+BS+'t(0,120,'+BS+'fscx'+sc(118)+BS+'fscy'+sc(118)+')'
+                elif inn=='pop' or hl=='scale':tags+=BS+'fscx'+sc(grow)+BS+'fscy'+sc(grow)
+                elif legacy_pop and lit:
+                    pp=int(pop or 118);tags+=BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+BS+'t(0,110,'+BS+'fscx'+sc(pp)+BS+'fscy'+sc(pp)+')'+BS+'t(110,230,'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+')'
+                    after='{'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+'}'      # the pop must not carry on into the next words
+                if inn=='fade' and spoken and go and n is not None:tags+=BS+'alpha&HFF&'+BS+'blur3'+BS+'t(0,250,'+BS+'alpha&H00&'+BS+'blur'+blur0+')'
+                if k in hidden:tags+=BS+'alpha&HFF&'
+                sep='' if i==0 else (BS+'N' if k==brk else ' ')
+                chunks.append(sep+'{'+tags+'}'+cased[k]+after)
+            head=BS+'c'+rest if n is None else ''
+            if n is None and inn is None:head+=BS+'fad(90,0)'
+            if inn=='fade' and not spoken and fresh and line_level:head+=BS+'fad(250,0)'+BS+'blur3'+BS+'t(0,250,'+BS+'blur'+blur0+')'
+            if anim=='pop_in_line' and n==0 and inn is None and fresh:head+=BS+'fscx'+sc(82)+BS+'fscy'+sc(82)+BS+'t(0,140,'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+')'+BS+'fad(80,0)'
+            cx=width//2
+            text='{'+fitter+where(cx,position,seg)+BS+'fs'+str(size)+extra+head+'}'+''.join(chunks)
+            stamp_a,stamp_b=stamp(t0,True),stamp(t1,True)
+            if soft:
+                sh=re.sub(r'\\bord[\d.]+','',text)
+                sh=sh.replace(BS+'alpha&H00&',BS+'alpha&H60&')      # the copy keeps its own transparency and blur when a fade settles
+                sh=re.sub(r'\\blur(?:3(?![\d.])|[\d.]+\))',lambda m:BS+'blur8'+(')' if m.group(0).endswith(')') else ''),sh)
+                sh=re.sub(r'\\1?c&H[0-9A-Fa-f]+&',lambda m:BS+'c&H00000000&',sh)
+                sh=re.sub(r'\\pos\((-?\d+),(-?\d+)\)',lambda m:f'{BS}pos({m.group(1)},{int(m.group(2))+sd})',sh)
+                sh=re.sub(r'\\move\((-?\d+),(-?\d+),(-?\d+),(-?\d+),',lambda m:f'{BS}move({m.group(1)},{int(m.group(2))+sd},{m.group(3)},{int(m.group(4))+sd},',sh)
+                sh=sh.replace('}',BS+'bord0'+BS+'blur8'+BS+'1a&H60&}',1)
+                out.append(f'Dialogue: 0,{stamp_a},{stamp_b},Main,,0,0,0,,{sh}')
+            out.append(f'Dialogue: 1,{stamp_a},{stamp_b},{ev_style},,0,0,0,,{text}')
+        return out
+
+    lines=[]
+    everyone=list(range(len(group)))
+    if full:
+        return event(begin,end,everyone,None)
+    for n,word in enumerate(group):
+        a=max(begin,word['start']);b=group[n+1]['start'] if n+1<len(group) else end
+        if n+1<len(group):b=min(b,max(word['end'],a)+0.8)
+        if b<=a:continue
+        if anim=='one_by_one':visible=[n]
+        elif anim in ('build_up','pop_in') and not keep_space:visible=list(range(n+1))
+        else:visible=everyone
+        lines+=event(a,b,visible,n,range(n+1,len(group)) if keep_space else ())
+    return lines
+
 def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,height=1920,anim='highlight',appearance=None):
     from brands import appearance as validate_appearance,ass_color
     custom=validate_appearance(appearance or {})
+    try:nk=caption_look.validate(appearance or {})      # new look keys present in this appearance (none = the old code path)
+    except ValueError:nk={}
     scale=min(width/1080,height/1920)
     # Font fallback resolves Hindi through installed Windows Nirmala UI.
     ass=['[Script Info]','ScriptType: v4.00+',f'PlayResX: {width}',f'PlayResY: {height}','WrapStyle: 2',
@@ -327,7 +457,10 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
     punch={re.sub(r'[^\wऀ-ॿ]','',str(p).lower()) for p in ((appearance or {}).get('punch_words') or [])[:8] if str(p).strip()}
     punch.discard('')
     is_punch=lambda text:re.sub(r'[^\wऀ-ॿ]','',str(text).lower()) in punch
-    srt=[];groups=group_words(words,max_words=flags.get('max_words') or custom.get('caption_max_words',DEFAULT_WORDS),max_chars=int((width-100*width/1080)/(font_size*scale*0.62)))
+    two=2 if nk.get('caption_lines')==2 else 1
+    fancy=any(k in nk for k in ('caption_lines','caption_bg','caption_hl','caption_in','caption_reveal')) or nk.get('caption_shadow')=='soft'
+    if 'caption_reveal' in nk:anim='build_up' if nk['caption_reveal']=='spoken' else 'highlight'
+    srt=[];groups=group_words(words,max_words=(flags.get('max_words') or custom.get('caption_max_words',DEFAULT_WORDS))*two,max_chars=int((width-100*width/1080)/(font_size*scale*0.62))*two)
     for i,group in enumerate(groups):
         if not group:continue
         begin=group[0]['start'];end=group[-1]['end']
@@ -339,6 +472,13 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
         if 'caption_outline' in custom:extra+=BS+'3c'+ass_color(custom['caption_outline'])
         size=round(custom.get('caption_size',size)*font_mult*scale)
         cs=(lambda v:v.lower()) if (style=='clean' or flags.get('lower')) else ((lambda v:v) if flags.get('mixed') else (lambda v:v.upper()))
+        if 'caption_case' in nk:cs={'upper':lambda v:v.upper(),'lower':lambda v:v.lower(),'normal':lambda v:v}[nk['caption_case']]
+        if 'caption_outline_w' in nk:extra+=BS+'bord'+str(round(nk['caption_outline_w']*font_mult*scale))
+        if 'caption_shadow' in nk:
+            extra=re.sub(r'\\4c&H[0-9A-Fa-f]+&','',extra)
+            d=round(nk.get('caption_shadow_d',4)*scale)
+            if nk['caption_shadow']=='hard':extra+=BS+'shad'+str(d)+BS+'4a&H00&'+BS+'4c'+(ass_color(custom['caption_outline']) if 'caption_outline' in custom else _last(extra,'3c','&H00100B18&'))
+            else:extra+=BS+'shad0'+BS+'4a&HFF&'
         ev_style=flags.get('style','Main');at=flags.get('active_tags','');rt=flags.get('rest_tags','')
         # Fit: libass does not wrap (WrapStyle 2), so a line wider than the safe width is shrunk with scx/scy; lines that fit stay untouched
         look=appearance or {}
@@ -348,8 +488,18 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
         cased_line=' '.join(cs(safe(w['text'])) for w in group)
         grows=bool(pop) or anim in ('pop_in','one_by_one') or look.get('caption_hl')=='scale'
         fit=caption_look.fit_scale(cased_line,font,size,safe_px,caption_look.POP_GROW if grows else 1.0,floor=25)
+        brk=_break([cs(safe(w['text'])) for w in group]) if two>1 else None
+        if brk:
+            cw_=[cs(safe(w['text'])) for w in group]
+            fit=min(caption_look.fit_scale(' '.join(cw_[:brk]),font,size,safe_px,caption_look.POP_GROW if grows else 1.0,floor=25),
+                    caption_look.fit_scale(' '.join(cw_[brk:]),font,size,safe_px,caption_look.POP_GROW if grows else 1.0,floor=25))
         sc=lambda v:str(round(v*fit/100))
         pos=(BS+'fscx'+str(fit)+BS+'fscy'+str(fit) if fit<100 else '')+BS+'pos('+str(width//2)+','+str(position)+')'+BS+'fs'+str(size)+extra
+        if fancy:
+            ass.extend(_fancy(group=group,begin=begin,end=end,cased=[cs(safe(w['text'])) for w in group],brk=brk,nk=nk,font=font,size=size,fit=fit,sc=sc,
+                              width=width,position=position,extra=extra,rest=rest,active=active,at=at,rt=rt,pop=pop,anim=anim,ev_style=ev_style,
+                              punch=[is_punch(w['text']) for w in group],scale=scale,full=(anim=='full_line' or (style=='clean' and anim=='highlight' and 'caption_active' not in custom)) and 'caption_reveal' not in nk))
+            continue
         if anim=='full_line' or (style=='clean' and anim=='highlight' and 'caption_active' not in custom):
             text='{'+pos+BS+'c'+rest+BS+'fad(90,0)}'+' '.join(('{'+BS+'c'+active+'}'+cs(safe(w['text']))+'{'+BS+'c'+rest+'}') if is_punch(w['text']) else cs(safe(w['text'])) for w in group)
             ass.append(f'Dialogue: 1,{stamp(begin,True)},{stamp(end,True)},{ev_style},,0,0,0,,{text}')

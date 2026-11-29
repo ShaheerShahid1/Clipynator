@@ -45,7 +45,9 @@ class CaptionLookTests(unittest.TestCase):
         self.assertEqual(cl.text_width('Hello','No Such Font',84),cl.text_width('Hello','Arial',84))
         cl.fit_scale('x','No Such Font',84,10)
         self.assertLess(cl.fit_scale('A'*20,'Poppins Black',84,500,grow=3.0),cl.fit_scale('A'*20,'Poppins Black',84,500))
-        self.assertAlmostEqual(cl.pillow_size('Poppins Black',100),100*100/sum(cl._font('Poppins Black',100).getmetrics()),places=6)
+        # libass sizes a font by its OS/2 win ascent+descent (1762/1000 em for Poppins Black), measured against real renders
+        self.assertAlmostEqual(cl.pillow_size('Poppins Black',100),100*1000/1762,places=6)
+        self.assertAlmostEqual(cl.pillow_size('Arial',100),100*2048/2288,places=6)
 
     def test_unmeasurable_falls_back(self):
         self.assertIsNone(cl.text_width('🎮🎮🎮','Poppins Black',84))

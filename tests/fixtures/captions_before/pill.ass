@@ -1,0 +1,17 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Main,Poppins ExtraBold,72,&H00FFFFFF,&H0000FFFF,&H00100B18,&H99000000,0,0,0,0,100,100,0,0,1,5,2,5,50,50,0,1
+Style: Boxed,Poppins ExtraBold,72,&H00FFFFFF,&H0000FFFF,&H00181018,&H00000000,0,0,0,0,100,100,0,0,3,14,0,5,50,50,0,1
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+Dialogue: 1,0:00:00.30,0:00:00.75,Main,,0,0,0,,{\pos(540,1450)\fs118\bord4\3c&H00000000&\shad0}{\c&H00000000&\1c&H00000000&\3c&H0058FBD4&\bord16\shad0}Go {\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}on {\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}it
+Dialogue: 1,0:00:00.75,0:00:01.20,Main,,0,0,0,,{\pos(540,1450)\fs118\bord4\3c&H00000000&\shad0}{\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}Go {\c&H00000000&\1c&H00000000&\3c&H0058FBD4&\bord16\shad0}on {\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}it
+Dialogue: 1,0:00:01.20,0:00:01.60,Main,,0,0,0,,{\pos(540,1450)\fs118\bord4\3c&H00000000&\shad0}{\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}Go {\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}on {\c&H00000000&\1c&H00000000&\3c&H0058FBD4&\bord16\shad0}it
+Dialogue: 1,0:00:01.65,0:00:02.10,Main,,0,0,0,,{\pos(540,1450)\fs118\bord4\3c&H00000000&\shad0}{\c&H00000000&\1c&H00000000&\3c&H0058FBD4&\bord16\shad0}is {\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}so {\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}fun
+Dialogue: 1,0:00:02.10,0:00:02.55,Main,,0,0,0,,{\pos(540,1450)\fs118\bord4\3c&H00000000&\shad0}{\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}is {\c&H00000000&\1c&H00000000&\3c&H0058FBD4&\bord16\shad0}so {\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}fun
+Dialogue: 1,0:00:02.55,0:00:02.95,Main,,0,0,0,,{\pos(540,1450)\fs118\bord4\3c&H00000000&\shad0}{\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}is {\c&H00FFFFFF&\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0}so {\c&H00000000&\1c&H00000000&\3c&H0058FBD4&\bord16\shad0}fun

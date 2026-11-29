@@ -13,10 +13,12 @@
   // ---------- badges (app.js renderLibrary calls this per card)
   window.uploadBadges = (host, uploads) => {
     const yt = uploads.filter(u => u.platform === 'youtube'), tt = uploads.filter(u => u.platform === 'tiktok');
-    if (yt.length) {
+    const byChannel = new Map();          // one badge per YouTube channel it went to: "▶ RDX · 5 views"
+    yt.forEach(u => { const k = u.channel_id || u.channel || ''; if (!byChannel.has(k)) byChannel.set(k, []); byChannel.get(k).push(u); });
+    for (const ups of byChannel.values()) {
       const a = document.createElement('a');
-      a.className = 'up-badge yt'; a.href = yt[yt.length - 1].url; a.target = '_blank'; a.rel = 'noopener';
-      a.dataset.yt = yt.map(u => u.id).join(','); a.dataset.n = yt.length;
+      a.className = 'up-badge yt'; a.href = ups[ups.length - 1].url; a.target = '_blank'; a.rel = 'noopener';
+      a.dataset.yt = ups.map(u => u.id).join(','); a.dataset.n = ups.length; a.dataset.ch = ups[ups.length - 1].channel || '';
       host.append(a); paint(a);
     }
     if (tt.length) {
@@ -30,10 +32,10 @@
   function paint(a) {
     const ids = a.dataset.yt.split(','), n = +a.dataset.n, got = ids.map(i => saved.videos[i]).filter(Boolean);
     const live = got.filter(s => !s.gone), sum = k => live.reduce((t, s) => t + (s[k] || 0), 0);
-    const label = '▶ YouTube' + (n > 1 ? ' ×' + n : '');
-    if (got.length && !live.length) { a.textContent = '▶ Removed from YouTube'; a.classList.add('gone'); return; }
+    const ch = a.dataset.ch || '', label = '▶ ' + (ch || 'YouTube') + (n > 1 ? ' ×' + n : '');
+    if (got.length && !live.length) { a.textContent = '▶ Removed from ' + (ch || 'YouTube'); a.classList.add('gone'); return; }
     a.textContent = live.length ? label + ' · ' + short(sum('views')) + (sum('views') === 1 ? ' view' : ' views') : label;
-    a.title = (n > 1 ? 'Uploaded ' + n + ' times (numbers added together)\n' : '') +
+    a.title = (ch ? 'Posted on the YouTube channel ' + ch + '\n' : '') + (n > 1 ?'Uploaded ' + n + ' times (numbers added together)\n' : '') +
       (live.length ? sum('likes') + ' likes · ' + sum('comments') + ' comments · numbers from ' + ago(saved.updated) : 'Press 📊 Update stats at the top for views');
   }
 

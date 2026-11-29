@@ -29,5 +29,9 @@ class Preview(unittest.TestCase):
         p=captions.preview(words('hi there'),'karaoke')
         self.assertEqual((p['shadow_mode'],p['bg'],p['hl'],p['reveal'],p['lines'],p['safe_width']),('style','none','color','line',1,980))
         self.assertEqual(p['scale'],[100]*len(p['groups']))
+        self.assertEqual(p['anim_in'],'style')
+    def test_reveal_follows_caption_anim_when_unset(self):
+        self.assertEqual(captions.preview(words('a b c'),'karaoke','build_up')['reveal'],'spoken')
+        self.assertEqual(captions.preview(words('a b c'),'karaoke','full_line')['reveal'],'line')
 
 if __name__=='__main__':unittest.main()

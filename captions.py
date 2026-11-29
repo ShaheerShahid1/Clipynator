@@ -330,7 +330,7 @@ def preview(words,style,anim='highlight',appearance=None,position=1450):
             'y':position,'groups':[[index[id(w)] for w in g] for g in groups if g],'scale':scales,'safe_width':safe_width,
             'outline_w':nk.get('caption_outline_w',float(_last(extra,'bord',5))),'shadow_mode':soft_default,'shadow_d':nk.get('caption_shadow_d',4),
             'bg':nk.get('caption_bg','none'),'bg_color':nk.get('caption_bg_c','#000000'),'bg_alpha':nk.get('caption_bg_a',80),
-            'hl':nk.get('caption_hl','color'),'anim_in':nk.get('caption_in','pop'),'reveal':nk.get('caption_reveal','line'),'lines':two}
+            'hl':nk.get('caption_hl','color'),'anim_in':nk.get('caption_in','style'),'reveal':nk.get('caption_reveal','spoken' if anim in ('build_up','pop_in','one_by_one') else 'line'),'lines':two}
 
 def _break(cased):
     """Index of the word that starts line 2: the word boundary nearest the middle (by characters); None for a single word."""

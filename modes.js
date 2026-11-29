@@ -113,7 +113,7 @@
   async function publishPane(check) {
     const b = $('st-body'); if (!b) return; b.innerHTML = 'Loading…'; let s;
     try { s = await request('/autopost/status' + (check ? '?check=1' : '')); } catch (e) { b.textContent = e.message; return; }
-    const d = s.discord, y = s.youtube, c = s.settings, tk = s.tiktok || {};
+    const d = s.discord, y = s.youtube, c = s.settings, tk = s.tiktok || {}, chans = y.channels || [];
     const dOk = d.state === 'ready' && d.channel;
     const dState = dOk ? pill('ok', 'Online') : d.state === 'connecting' ? pill('warn', 'Connecting…') : d.token_saved ? pill('warn', 'Not connected') : pill('off', 'Not set up');
     const yState = y.connected ? pill('ok', 'Connected') : y.app_saved ? pill('warn', 'Not connected') : pill('off', 'Not set up');
@@ -128,8 +128,14 @@
       keys(!d.token_saved, d.token_saved ? 'Replace the bot token' : 'Set up',
         '<input id="ap-token" type="password" autocomplete="off" placeholder="Bot token (Developer Portal › Bot › Reset Token)"><div class="kd-row"><button type="button" class="primary" data-ap="token">Save token</button></div>') + '</div>' +
       '<div class="au-card">' + cardHead('YouTube', yState) +
-      '<small>' + (y.connected ? 'Uploads go to <b>' + esc(y.channel || 'your channel') + '</b>.' : 'Connect your channel so Publish can upload Shorts.') + '</small>' + err(y.error) +
-      (ON_PC ? '<div class="kd-row">' + (y.app_saved ? '<button type="button" class="' + (y.connected ? 'mini-btn' : 'primary') + '" data-ap="connect">' + (y.connected ? 'Reconnect' : 'Connect YouTube') + '</button>' : '') + (y.app_saved ? '<button type="button" class="mt-link" data-ap="check">Check connection</button>' : '') + '</div>' : '') +
+      '<small>' + (chans.length > 1 ? 'You pick the channel each time you upload, in the app and in Discord. The default one is picked for you.'
+        : y.connected ? 'Uploads go to <b>' + esc(y.channel || 'your channel') + '</b>.' : 'Connect your channel so Publish can upload Shorts.') + '</small>' + err(y.error) +
+      (chans.length ? '<div class="yt-chans">' + chans.map(ch => '<div class="yt-chan' + (ch.default ? ' on' : '') + '"><span class="yt-chan-name">▶ ' + esc(ch.name) + '</span>' +
+        (ch.default ? '<span class="yt-def">Default</span>' : '') + (ON_PC ? '<span class="yt-chan-act">' +
+        (ch.default ? '' : '<button type="button" class="mt-link" data-ap="ytdefault" data-id="' + esc(ch.id) + '" data-name="' + esc(ch.name) + '">Make default</button>') +
+        '<button type="button" class="mt-link" data-ap="ytremove" data-id="' + esc(ch.id) + '" data-name="' + esc(ch.name) + '">Remove</button></span>' : '') + '</div>').join('') + '</div>' : '') +
+      (ON_PC ? '<div class="kd-row">' + (y.app_saved ? '<button type="button" class="' + (y.connected ? 'mini-btn' : 'primary') + '" data-ap="connect"' + (y.connected ? ' title="Sign in with Google and pick the account or brand channel. Picking one that is already here signs it in again."' : '') + '>' + (y.connected ? '+ Add another channel' : 'Connect YouTube') + '</button>' : '') + (y.app_saved ? '<button type="button" class="mt-link" data-ap="check">Check connection</button>' : '') + '</div>' : '') +
+      '<small class="yt-note" id="ap-ytnote" role="status"></small>' +
       keys(!y.app_saved, y.app_saved ? 'Change the Google client' : 'Set up',
         '<small>Redirect URI to register in Google Cloud: <code>' + esc(y.redirect) + '</code></small><input id="ap-cid" autocomplete="off" placeholder="Client ID (…apps.googleusercontent.com)"><input id="ap-secret" type="password" autocomplete="off" placeholder="Client secret">' +
         '<div class="kd-row"><button type="button" class="primary" data-ap="ytapp">Save client</button></div>') + '</div>' +
@@ -148,18 +154,25 @@
       '<div class="au-card"><label class="au-sw"><input type="checkbox" id="ap-live"' + (c.live_alerts !== false ? ' checked' : '') + '><span><b>Live alerts in Discord</b><small>When a creator goes live, #' + esc(c.live_channel || 'live-alerts') + ' gets one message with a Start auto-clipping button.</small></span></label></div>' +
       '<div class="kd-row st-foot"><button type="button" class="primary" data-ap="save">Save</button><button type="button" class="mini-btn" data-ap="test">Send my latest clip to Discord</button><span class="muted" id="ap-note"></span></div>';
   }
-  async function publishAction(a) {
-    const note = t => { const n = $('ap-note'); if (n) n.textContent = t; };
+  async function publishAction(a, el) {
+    const yt = a === 'connect' || a === 'ytdefault' || a === 'ytremove';      // YouTube channel actions answer inside the YouTube card
+    const note = t => { const n = (yt && $('ap-ytnote')) || $('ap-note'); if (n) n.textContent = t; };
+    const id = el && el.dataset.id, name = (el && el.dataset.name) || 'this channel';
     try {
       if (a === 'token') { const v = $('ap-token').value.trim(); if (!v) return note('Paste the token first.'); await request('/autopost/discord-token', { token: v }); note('Saved. Connecting…'); setTimeout(() => publishPane(), 4000); return; }
       if (a === 'ytapp') { await request('/autopost/youtube-app', { client_id: $('ap-cid').value.trim(), client_secret: $('ap-secret').value.trim() }); publishPane(); return; }
-      if (a === 'connect') { const r = await request('/social/connect/youtube', {}); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab, then press Check connection.'); return; }
+      if (a === 'connect') { const r = await request('/social/connect/youtube', {}); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab: pick the Google account or brand channel, allow access, then press Check connection.'); return; }
+      if (a === 'ytdefault') { el.disabled = true; note('Saving…'); await request('/autopost/channels/default', { id }); await publishPane(); note('✓ ' + name + ' is now the default channel.'); return; }
+      if (a === 'ytremove') {
+        if (!confirm('Remove ' + name + '?\n\nClipynator stops uploading to this channel and forgets its sign-in. Videos already on YouTube stay there.')) return;
+        el.disabled = true; note('Removing…'); await request('/autopost/channels/remove', { id }); await publishPane(); note('✓ Removed ' + name + '.'); return;
+      }
       if (a === 'ttapp') { await request('/autopost/tiktok-app', { client_key: $('ap-tkey').value.trim(), client_secret: $('ap-tsecret').value.trim() }); publishPane(); return; }
       if (a === 'ttconnect') { const r = await request('/social/connect/tiktok', {}); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab, then press Check connection.'); return; }
       if (a === 'check') { publishPane(true); return; }
       if (a === 'save') { await request('/autopost/settings', { live_alerts: $('ap-live').checked, enabled: $('ap-on').checked, min_score: Number($('ap-min').value), daily_cap: Number($('ap-cap').value), privacy: $('ap-priv').value }); note('✓ Saved'); return; }
       if (a === 'test') { note('Writing the title and description…'); const r = await request('/autopost/test', {}); note('✓ Sent. Check #clip-review in a few seconds (review ' + r.review + ').'); }
-    } catch (e) { note('✗ ' + e.message); }
+    } catch (e) { note('✗ ' + e.message); if (el && el.isConnected) el.disabled = false; }
   }
   async function autoSave() {
     const note = t => { const n = $('au-note'); if (n) n.textContent = t; };
@@ -238,7 +251,7 @@
     if (e.target.closest('#mt-what')) { panelOpen = !panelOpen; draw(); return; }
     if (e.target.closest('#mt-reset')) { own = {}; saveOwn(); draw(); return; }
     if (e.target.closest('[data-au="save"]')) { autoSave(); return; }
-    const apb = e.target.closest('[data-ap]'); if (apb) { publishAction(apb.dataset.ap); return; }
+    const apb = e.target.closest('[data-ap]'); if (apb) { publishAction(apb.dataset.ap, apb); return; }
     if (e.target.closest('[data-sc]')) { shortcutAction(e.target.closest('[data-sc]').dataset.sc); return; }
     const f = e.target.closest('[data-feat]'); if (f && cat) { const feat = cat.features.find(x => x.key === f.dataset.feat); const def = feat.modes.includes(mode()); const next = !isOn(feat); if (next === def) delete own[feat.key]; else own[feat.key] = next; saveOwn(); draw(); return; }
     const stt = e.target.closest('[data-st]'); if (stt) { document.querySelectorAll('.st-tabs button').forEach(x => x.classList.toggle('on', x === stt)); openPane(stt.dataset.st); return; }

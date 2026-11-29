@@ -254,14 +254,17 @@
     async function loadPhone() {
       try {
         const p = await baseRequest('/phone/status');
+        const toggle = '<label style="display:inline-flex;gap:6px;align-items:center;margin-left:8px;cursor:pointer"><input type="checkbox" id="lan-on"' + (p.enabled ? ' checked' : '') + '> Allow other devices on this Wi-Fi</label>';
+        const restart = p.restart_needed ? '<br><b style="color:var(--amber,#ffb020)">Restart Clipynator to apply this.</b> Windows may ask once to allow Python on private networks: choose Allow.' : '';
         if (!p.enabled) {
-          phoneBox.innerHTML = '📱 <b>Phone access is off.</b> To control live clipping and watch clips on your phone, close Clipynator and start it with the <b>Clipynator (phone access)</b> shortcut. Windows may ask once to allow it on private networks: choose Allow.';
+          phoneBox.innerHTML = '📱 <b>Other devices: off.</b>' + toggle + restart;
         } else {
           const urls = p.urls.length ? p.urls.map(u => '<b>' + u + '</b>').join(' or ') : '(no Wi-Fi address found)';
-          phoneBox.innerHTML = '📱 <b>Phone access is on.</b> On a phone connected to the same Wi-Fi open ' + urls + ' and enter the PIN <b style="color:var(--lime);font-size:18px;letter-spacing:.1em">' + p.pin + '</b> <button class="secondary" id="phone-newpin" style="margin-left:8px;padding:4px 10px">New PIN</button>' +
-            '<br><span class="muted">Only people on your Wi-Fi who know the PIN can open it. Uploads and file tools stay on this PC.</span>';
+          phoneBox.innerHTML = '📱 <b>Other devices: on.</b>' + toggle + '<br>On a phone, tablet or laptop on the same Wi-Fi open ' + urls + ' and enter the PIN <b style="color:var(--lime);font-size:18px;letter-spacing:.1em">' + p.pin + '</b> <button class="secondary" id="phone-newpin" style="margin-left:8px;padding:4px 10px">New PIN</button>' +
+            '<br><span class="muted">Only people on your Wi-Fi who know the PIN can open it. Keys, passwords and account connections stay on this PC.</span>' + restart;
           $('phone-newpin').onclick = async () => { await baseRequest('/phone/newpin', {}); loadPhone(); };
         }
+        $('lan-on').onchange = async e => { await baseRequest('/phone/lan', { on: e.target.checked }); loadPhone(); };
       } catch (e) { phoneBox.textContent = ''; }
     }
     loadPhone();

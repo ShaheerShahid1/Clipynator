@@ -4,12 +4,13 @@ The heavy work (recording, speech, rendering) always happens on the PC. The phon
 paste a live link, watch the chat-hype meter, press "clip the last 20 s", and play / save the clips.
 
 Safety rules (this opens the tool to your home network, so they are strict):
-  * It is OFF unless Clipynator is started with NEONCLIPPING_LAN=1 (the "Start-Clipynator-Phone" shortcut).
-    Without it the server only listens on 127.0.0.1 and nothing here is reachable.
+  * It is OFF unless it is switched on in Settings (data/phone.json "lan": true) or Clipynator is started with NEONCLIPPING_LAN=1
+    (the "Start-Clipynator-Phone" shortcut). Without it the server only listens on 127.0.0.1 and nothing here is reachable.
   * Anything that is not the PC itself needs a 6-digit PIN (shown only on the PC, stored in data/phone.json). After 5 wrong
     tries an address is locked for 10 minutes. A correct PIN gives an HttpOnly cookie.
-  * Even with the PIN a phone can only use the live, library, make, status, clips, feedback and creators routes. Uploads,
-    file-based tools, the queue and every /phone route stay PC-only.
+  * With the PIN a device gets the whole tool (the same pages as on the PC, at http://<PC address>:8770/), except what is
+    PC_ONLY: passwords, keys and tokens, account connections, cookies, updates, the desktop shortcut and every /phone route.
+    (Older "phone remote" page: /m.)
 """
 import hmac
 import hashlib
@@ -21,11 +22,24 @@ import time
 from pathlib import Path
 
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+
+LOGIN_PAGE = '''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clipynator</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0c0d10;color:#f3f5f8;font:16px system-ui,sans-serif}
+form{width:min(340px,90vw);display:flex;flex-direction:column;gap:12px;text-align:center}h1{margin:0 0 4px;font-size:24px}p{color:#9aa2b1;margin:0 0 8px;font-size:14px}
+input{font:700 28px/1 ui-monospace,monospace;letter-spacing:8px;text-align:center;padding:14px;border-radius:12px;border:1px solid #30343d;background:#15171c;color:#fff}
+button{padding:14px;border-radius:12px;border:0;background:#ff5b2e;color:#fff;font:700 16px system-ui}#e{color:#ff7a7a;min-height:20px;font-size:14px}</style></head>
+<body><form id="f"><h1>Clipynator</h1><p>Enter the 6-digit PIN shown on the PC (Settings &gt; Other devices).</p>
+<input id="pin" inputmode="numeric" maxlength="6" autocomplete="one-time-code" autofocus><button>Open Clipynator</button><div id="e"></div></form>
+<script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const r=await fetch('/m/login',{method:'POST',headers:{'Content-Type':'application/json'},
+body:JSON.stringify({pin:document.getElementById('pin').value})});if(r.ok)location.href='/';else document.getElementById('e').textContent=(await r.json()).detail||'Wrong PIN';};</script></body></html>'''
 
 LOCAL = ('127.0.0.1', '::1', 'localhost')
 ALLOW = ('/m', '/manifest.webmanifest', '/phone-icon.svg', '/live', '/live-active', '/library', '/media', '/text', '/make', '/status',
          '/clips', '/feedback', '/creators', '/donate', '/healthz', '/assets')
+# never from another device, even with the PIN: secrets, account connections, cookies, self-update, OS shortcut, the PIN itself
+PC_ONLY = ('/phone', '/social', '/social-callback', '/llm/settings', '/llm/forget-key', '/ytdl/settings', '/update/apply', '/shortcut',
+           '/autopost/discord-token', '/autopost/youtube-app', '/autopost/tiktok-app')
 MAX_TRIES, LOCK_SECONDS = 5, 600
 COOKIE = 'nc_phone'
 
@@ -38,8 +52,27 @@ def allowed(path):
     return any(path == p or path.startswith(p + '/') for p in ALLOW)
 
 
-def lan_enabled():
-    return os.environ.get('NEONCLIPPING_LAN') == '1'
+def pc_only(path):
+    return any(path == p or path.startswith(p + '/') for p in PC_ONLY)
+
+
+def settings_file(data):
+    return Path(data) / 'phone.json'
+
+
+def lan_enabled(data=None):
+    """Network access is on when Settings switched it on (saved in data/phone.json) or the app was started with NEONCLIPPING_LAN=1."""
+    if os.environ.get('NEONCLIPPING_LAN') == '1':
+        return True
+    if data is None:
+        return False
+    try:
+        return json.loads(settings_file(data).read_text(encoding='utf-8')).get('lan') is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+LISTENING = {'lan': False}      # what the server was started with (switching the setting needs a restart)
 
 
 def lan_ips():
@@ -67,7 +100,7 @@ def lan_ips():
 
 
 def attach(app, data, root):
-    store = Path(data) / 'phone.json'
+    store = settings_file(data)
     fails = {}          # ip -> [count, first_time]
 
     def load():
@@ -80,7 +113,12 @@ def attach(app, data, root):
         return new_pin()
 
     def new_pin():
-        j = {'pin': f'{secrets.randbelow(10**6):06d}', 'salt': secrets.token_hex(16)}
+        old = {}
+        try:
+            old = json.loads(store.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            pass
+        j = {**(old if isinstance(old, dict) else {}), 'pin': f'{secrets.randbelow(10**6):06d}', 'salt': secrets.token_hex(16)}
         tmp = store.with_suffix('.tmp')
         tmp.write_text(json.dumps(j), encoding='utf-8')
         tmp.replace(store)
@@ -102,15 +140,22 @@ def attach(app, data, root):
         if is_local(host):
             return await call_next(request)
         path = request.url.path
-        if not lan_enabled():
-            return JSONResponse({'detail': 'Phone access is off on this computer.'}, status_code=403)
-        if path in ('/m', '/m/login', '/manifest.webmanifest', '/phone-icon.svg'):
-            return await call_next(request)                 # the page itself and the PIN form carry no data
-        if not allowed(path) or path.startswith('/phone'):
-            return JSONResponse({'detail': 'This is only available on the PC.'}, status_code=403)
+        if not lan_enabled(data):
+            return JSONResponse({'detail': 'Access from other devices is off on this computer.'}, status_code=403)
+        if path in ('/m', '/m/login', '/login', '/manifest.webmanifest', '/phone-icon.svg'):
+            return await call_next(request)                 # the pages with the PIN form carry no data
+        if pc_only(path):
+            return JSONResponse({'detail': 'This is only available on the PC itself.'}, status_code=403)
         if not authed(request):
+            if request.method == 'GET' and path in ('/', '/index.html'):
+                return RedirectResponse('/login')            # the full tool: sign in with the PIN first
             return JSONResponse({'detail': 'Enter the PIN shown on the PC.'}, status_code=401)
+        request.scope['clipynator_device'] = True          # a signed-in device: autopost.local() lets it through
         return await call_next(request)
+
+    @app.get('/login')
+    def login_page():
+        return HTMLResponse(LOGIN_PAGE)
 
     @app.get('/m')
     def mobile_page():
@@ -139,8 +184,22 @@ def attach(app, data, root):
         if not is_local(host):
             raise HTTPException(403, 'This is only available on the PC.')
         port = port_of(request)
-        on = lan_enabled()
-        return {'enabled': on, 'port': port, 'urls': [f'http://{ip}:{port}/m' for ip in lan_ips()] if on else [], 'pin': load()['pin'] if on else None}
+        on = lan_enabled(data)
+        return {'enabled': on, 'listening': LISTENING['lan'], 'restart_needed': on != LISTENING['lan'], 'port': port,
+                'urls': [f'http://{ip}:{port}/' for ip in lan_ips()] if on else [], 'pin': load()['pin'] if on else None}
+
+    @app.post('/phone/lan')
+    def set_lan(b: dict, request: Request):
+        """Settings switch: let other devices on this network use Clipynator (takes effect after a restart)."""
+        host = request.client.host if request.client else ''
+        if not is_local(host):
+            raise HTTPException(403, 'This is only available on the PC.')
+        j = load()
+        j['lan'] = b.get('on') is True
+        tmp = store.with_suffix('.tmp')
+        tmp.write_text(json.dumps(j), encoding='utf-8')
+        tmp.replace(store)
+        return {'enabled': j['lan'], 'restart_needed': j['lan'] != LISTENING['lan']}
 
     @app.post('/phone/newpin')
     def newpin(request: Request):

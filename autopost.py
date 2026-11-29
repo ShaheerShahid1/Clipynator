@@ -748,6 +748,8 @@ def attach(app, data):
     import social_accounts
 
     def local(request):
+        if request.scope.get('clipynator_device'):      # another device that signed in with the PIN (phone.py; secrets stay PC-only there)
+            return
         if request.client is None or request.client.host not in ('127.0.0.1', '::1', 'localhost'):
             raise HTTPException(403, 'Open auto-publish settings on this PC.')
 

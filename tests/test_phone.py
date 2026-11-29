@@ -63,10 +63,30 @@ class PhoneGate(unittest.TestCase):
         from fastapi.testclient import TestClient
         c = TestClient(self.A.app, client=('192.168.1.60', 40020))
         self.assertEqual(c.post('/m/login', json={'pin': self.pin()}).status_code, 200)
-        for method, path in (('get', '/phone/status'), ('post', '/phone/newpin'), ('get', '/queue'), ('post', '/upload'), ('post', '/upload-asset'),
-                             ('post', '/facecam/detect'), ('post', '/ai/parts'), ('post', '/export'), ('post', '/captions/parse'), ('get', '/layouts')):
+        for method, path in (('get', '/phone/status'), ('post', '/phone/newpin'), ('post', '/phone/lan'), ('post', '/llm/settings'),
+                             ('post', '/llm/forget-key'), ('post', '/ytdl/settings'), ('post', '/update/apply'), ('post', '/shortcut'),
+                             ('get', '/social/accounts'), ('post', '/autopost/discord-token'), ('post', '/autopost/youtube-app'),
+                             ('post', '/autopost/tiktok-app')):
             r = getattr(c, method)(path) if method == 'get' else c.post(path, json={})
             self.assertEqual(r.status_code, 403, (method, path, r.status_code))
+
+    def test_signed_in_device_gets_the_whole_tool(self):
+        from fastapi.testclient import TestClient
+        c = TestClient(self.A.app, client=('192.168.1.62', 40040))
+        self.assertEqual(c.post('/m/login', json={'pin': self.pin()}).status_code, 200)
+        for p in ('/', '/queue', '/layouts'):      # (autopost is attached only in the real app; checked live)
+            self.assertEqual(c.get(p).status_code, 200, p)
+
+    def test_full_tool_sends_strangers_to_the_pin_page(self):
+        from fastapi.testclient import TestClient
+        c = TestClient(self.A.app, client=('192.168.1.63', 40050))
+        r = c.get('/', follow_redirects=False)
+        self.assertIn(r.status_code, (302, 307))
+        self.assertEqual(r.headers['location'], '/login')
+        self.assertEqual(c.get('/login').status_code, 200)
+        self.assertIn('PIN', c.get('/login').text)
+        self.assertEqual(c.get('/queue').status_code, 401)
+        self.assertEqual(c.get('/autopost/status').status_code, 401)
 
     def test_new_pin_logs_everyone_out(self):
         from fastapi.testclient import TestClient
@@ -91,7 +111,7 @@ class PhoneGate(unittest.TestCase):
         s = self.pc.get('/phone/status').json()
         self.assertTrue(s['enabled'])
         for u in s['urls']:
-            self.assertRegex(u, r'^http://(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)[\d.]+:\d+/m$')
+            self.assertRegex(u, r'^http://(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)[\d.]+:\d+/$')
 
 
 class PhoneOff(unittest.TestCase):
@@ -106,7 +126,21 @@ class PhoneOff(unittest.TestCase):
             phone = TestClient(A.app, client=('192.168.1.50', 40000))
             for p in ('/m', '/library', '/live-active'):
                 self.assertEqual(phone.get(p).status_code, 403, p)
-            self.assertFalse(TestClient(A.app, client=('127.0.0.1', 1)).get('/phone/status').json()['enabled'])
+            pc = TestClient(A.app, client=('127.0.0.1', 1))
+            self.assertFalse(pc.get('/phone/status').json()['enabled'])
+            self.assertEqual(phone.post('/phone/lan', json={'on': True}).status_code, 403)     # only the PC can switch it on
+            r = pc.post('/phone/lan', json={'on': True}).json()
+            self.assertTrue(r['enabled'] and r['restart_needed'])                               # saved; takes effect after a restart
+            import phone as P
+            self.assertTrue(P.lan_enabled(d))
+            pin = pc.get('/phone/status').json()['pin']
+            self.assertEqual(phone.post('/m/login', json={'pin': pin}).status_code, 200)
+            self.assertEqual(phone.get('/library').status_code, 200)
+            pc.post('/phone/newpin')
+            self.assertTrue(P.lan_enabled(d))                                                     # a new PIN keeps the setting
+            pc.post('/phone/lan', json={'on': False})
+            self.assertFalse(P.lan_enabled(d))
+            self.assertEqual(phone.get('/library').status_code, 403)
             os.environ.pop('NEONCLIPPING_DATA_DIR', None)
 
 

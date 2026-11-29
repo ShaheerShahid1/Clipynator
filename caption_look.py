@@ -54,6 +54,7 @@ _ARIAL=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'arialbd.ttf'
 _FILES=None
 _FONT_CACHE={}
 _CMAP_CACHE={}
+_CELL_CACHE={}
 
 def _files():
     global _FILES
@@ -87,10 +88,25 @@ def _has_glyphs(font,text):
     cmap=_CMAP_CACHE[path]
     return all(ch.isspace() or ord(ch) in cmap for ch in text)
 
+def _cell_ratio(font):
+    """Line height libass divides Fontsize by, per em: the OS/2 win ascent+descent when the font has them (measured against real
+    libass renders of every bundled font), else Pillow's ascent+descent."""
+    path=str(_path(font))
+    if path not in _CELL_CACHE:
+        from fontTools.ttLib import TTFont
+        ratio=None
+        try:
+            with TTFont(path,lazy=True) as tt:
+                win=tt['OS/2'].usWinAscent+tt['OS/2'].usWinDescent
+                if win>0:ratio=win/tt['head'].unitsPerEm
+        except (OSError,KeyError,AttributeError):pass
+        if ratio is None:ratio=sum(_font(font,100).getmetrics())/100
+        _CELL_CACHE[path]=ratio
+    return _CELL_CACHE[path]
+
 def pillow_size(font,libass_size):
-    """Pillow em size drawing as tall as libass `Fontsize=libass_size` (libass makes ascent+descent equal to Fontsize)."""
-    ascent,descent=_font(font,100).getmetrics()
-    return libass_size*100/(ascent+descent)
+    """Pillow em size drawing as tall as libass `Fontsize=libass_size` (libass makes the font's win ascent+descent equal to Fontsize)."""
+    return libass_size/_cell_ratio(font)
 
 def text_width(text,font,libass_size):
     """Pixel width of `text` as libass draws it at `libass_size`; None when the font file or any glyph cannot be measured."""

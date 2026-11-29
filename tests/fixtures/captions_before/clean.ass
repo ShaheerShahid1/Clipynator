@@ -1,0 +1,13 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Main,Poppins SemiBold,72,&H00FFFFFF,&H0000FFFF,&H00100B18,&H99000000,0,0,0,0,100,100,0,0,1,5,2,5,50,50,0,1
+Style: Boxed,Poppins SemiBold,72,&H00FFFFFF,&H0000FFFF,&H00181018,&H00000000,0,0,0,0,100,100,0,0,3,14,0,5,50,50,0,1
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+Dialogue: 1,0:00:00.30,0:00:01.60,Main,,0,0,0,,{\pos(540,1450)\fs94\bord3\c&H00FFFFFF&\fad(90,0)}go on it
+Dialogue: 1,0:00:01.65,0:00:02.95,Main,,0,0,0,,{\pos(540,1450)\fs94\bord3\c&H00FFFFFF&\fad(90,0)}is so fun

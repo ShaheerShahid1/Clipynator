@@ -1112,7 +1112,7 @@ bundles.attach(app,DATA)
 
 import jobs
 import social, social_accounts
-social_accounts.attach(app)
+social_accounts.attach(app,DATA)
 send_post=social.attach(app,DATA,state,probe)
 jobs.attach(app,DATA,state,{'make':make,'export':export,'transcribe':caption_job,'social':send_post},resume_make)
 

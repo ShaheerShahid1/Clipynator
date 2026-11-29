@@ -149,3 +149,19 @@ html body #key-dialog .au-sw input[type=checkbox]:focus-visible{outline:2px soli
   #key-dialog #st-body{padding:14px 14px 0}
   #key-dialog .st-fields{grid-template-columns:1fr 1fr}
 }
+/* Settings > Publishing > YouTube: the connected channels; the default one is marked solid orange */
+#key-dialog .yt-chans{display:flex;flex-direction:column;gap:6px}
+#key-dialog .yt-chan{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border:1px solid #23262d;border-radius:10px;background:#0f1114}
+#key-dialog .yt-chan.on{border-color:#ff6a3d}
+#key-dialog .yt-chan-name{flex:1 1 140px;min-width:0;font-size:13.5px;font-weight:600;color:#f3f4f6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#key-dialog .yt-def{font-size:11px;font-weight:700;padding:2px 10px;border-radius:99px;background:#ff6a3d;color:#fff}
+#key-dialog .yt-chan-act{display:flex;gap:6px;margin-left:auto}
+html body #key-dialog #st-body .yt-chan-act button.mt-link{height:28px;padding:0 10px!important;font-size:12px!important}
+html body #key-dialog #st-body .yt-chan-act button[data-ap="ytremove"]:hover{border-color:#e5263b!important;color:#ff8a8a!important}
+#key-dialog #ap-ytnote:empty{display:none}
+/* Upload dialog: which YouTube channel this upload goes to (2+ connected); the picked one is solid orange */
+#upload-dialog .up-chan{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 10px}
+#upload-dialog .up-chan>span{font-size:13px;color:#9fa5b4;margin-right:2px}
+html body #upload-dialog .up-chan button{border:1px solid #2b2e36!important;background:#15161a!important;color:#d7dae1!important;border-radius:99px!important;padding:5px 12px!important;font-size:12.5px!important;font-weight:600!important;cursor:pointer;box-shadow:none!important;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html body #upload-dialog .up-chan button:hover{border-color:#ff6a3d!important;color:#fff!important}
+html body #upload-dialog .up-chan button.on{background:#ff6a3d!important;border-color:#ff6a3d!important;color:#fff!important}

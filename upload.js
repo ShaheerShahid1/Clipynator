@@ -20,7 +20,7 @@
     document.body.append(d);
     d.addEventListener('click', e => {
       const b = e.target.closest('[data-up]');
-      if (b) action(b.dataset.up);
+      if (b) action(b.dataset.up, b);
       else if (e.target === d) d.close();
     });
     return d;
@@ -35,6 +35,7 @@
       '<button type="button" data-up="tab-tt">♪ TikTok</button></div>' +
       '<div id="up-yt">' +
       '<p class="muted" id="up-status">Checking YouTube…</p>' +
+      '<div class="up-chan" id="up-chan" role="group" aria-label="YouTube channel" hidden></div>' +
       '<div class="up-camp" id="up-camp" hidden></div>' +
       '<label class="up-field">Title<input id="up-title" maxlength="100" placeholder="Writing with AI…"></label>' +
       '<label class="up-field">Description<textarea id="up-desc" rows="8" placeholder="Writing with AI…"></textarea></label>' +
@@ -59,6 +60,7 @@
       '<div class="kd-row"><button type="button" class="primary" data-up="tt-posted">✓ I posted it on TikTok</button></div>' +
       '<p class="muted" id="tt-note"></p></div>';
     d.dataset.tt = '';
+    d.dataset.channel = ''; d._channels = [];      // each upload starts on the default channel
     if (!d.open) d.showModal();
     status();
     draft();
@@ -74,9 +76,24 @@
       $('up-status').style.color = y.connected ? 'var(--ok)' : 'var(--warn)';
       $('up-priv').value = s.settings.privacy;
       $('upload-dialog').dataset.connected = y.connected ? '1' : '';
+      channels(y.channels || []);
       ready();
     } catch (e) { $('up-status').textContent = e.message; }
   }
+
+  // 2+ YouTube channels connected: chips to pick where this upload goes (the default one is picked first)
+  function channels(list) {
+    const d = $('upload-dialog'), box = $('up-chan');
+    d._channels = list;
+    if (list.length < 2) { box.hidden = true; box.innerHTML = ''; d.dataset.channel = ''; return; }
+    if (!list.some(c => c.id === d.dataset.channel)) d.dataset.channel = (list.find(c => c.default) || list[0]).id;
+    box.hidden = false;
+    box.innerHTML = '<span>Upload to</span>' + list.map(c => {
+      const on = c.id === d.dataset.channel;
+      return '<button type="button" data-up="chan" data-id="' + esc(c.id) + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '>▶ ' + esc(c.name) + '</button>';
+    }).join('');
+  }
+  const channelName = () => { const d = $('upload-dialog'), c = (d._channels || []).find(x => x.id === d.dataset.channel); return c ? c.name : ''; };
 
   async function draft() {
     const d = $('upload-dialog'), note = $('up-note');
@@ -192,25 +209,28 @@
     const rv = d && d.querySelector('[data-up="review"]'); if (rv) rv.disabled = !campOk;
   }
 
-  async function action(a) {
+  async function action(a, el) {
     const d = $('upload-dialog'), note = $('up-note');
     if (a === 'close') { d.close(); return; }
+    if (a === 'chan') { d.dataset.channel = el.dataset.id; channels(d._channels || []); note.textContent = '✓ This upload goes to ' + channelName() + '.'; return; }
     if (a === 'rewrite') { draft(); return; }
     if (a === 'tab-yt' || a === 'tab-tt') { tab(a.slice(4)); return; }
     if (a.startsWith('tt-')) { ttAction(a); return; }
-    const body = { clip: d.dataset.clip, title: $('up-title').value, description: $('up-desc').value, tags: $('up-tags').value, privacy: $('up-priv').value };
+    const body = { clip: d.dataset.clip, title: $('up-title').value, description: $('up-desc').value, tags: $('up-tags').value, privacy: $('up-priv').value,
+      channel: d.dataset.channel || undefined };
+    const where = channelName();
     if (!body.title.trim()) { note.textContent = 'Give it a title first.'; return; }
     d.dataset.busy = '1'; ready();
     try {
       if (a === 'upload') {      // runs in the background (tasks.js tray): close this and keep working
         const { job } = await api('/autopost/upload', body);
-        window.trackTask({ url: '/autopost/job/' + job, label: 'Uploading · ' + body.title.slice(0, 40), files: [body.clip],
+        window.trackTask({ url: '/autopost/job/' + job, label: 'Uploading' + (where ? ' to ' + where.slice(0, 24) : '') + ' · ' + body.title.slice(0, 40), files: [body.clip],
           onDone: () => { if (typeof refreshLibrary === 'function') refreshLibrary().catch(() => {}); } });
-        note.textContent = '⏳ Uploading in the background. You can close this; progress and the link appear in the corner.';
+        note.textContent = '⏳ Uploading' + (where ? ' to ' + where : '') + ' in the background. You can close this; progress and the link appear in the corner.';
       } else if (a === 'review') {
         note.textContent = 'Sending to Discord…';
         await api('/autopost/review', body);
-        note.textContent = '✅ Sent to #clip-review. Tap Publish there when you are happy with it.';
+        note.textContent = '✅ Sent to #clip-review' + (where ? ' (for ' + where + ')' : '') + '. Tap Publish there when you are happy with it.';
       }
     } catch (e) { note.textContent = '✗ ' + e.message; }
     d.dataset.busy = ''; ready();

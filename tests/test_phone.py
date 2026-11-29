@@ -66,7 +66,8 @@ class PhoneGate(unittest.TestCase):
         for method, path in (('get', '/phone/status'), ('post', '/phone/newpin'), ('post', '/phone/lan'), ('post', '/llm/settings'),
                              ('post', '/llm/forget-key'), ('post', '/ytdl/settings'), ('post', '/update/apply'), ('post', '/shortcut'),
                              ('get', '/social/accounts'), ('post', '/autopost/discord-token'), ('post', '/autopost/youtube-app'),
-                             ('post', '/autopost/tiktok-app')):
+                             ('post', '/autopost/tiktok-app'), ('post', '/autopost/channels/default'),
+                             ('post', '/autopost/channels/remove')):
             r = getattr(c, method)(path) if method == 'get' else c.post(path, json={})
             self.assertEqual(r.status_code, 403, (method, path, r.status_code))
 

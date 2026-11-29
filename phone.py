@@ -39,7 +39,8 @@ ALLOW = ('/m', '/manifest.webmanifest', '/phone-icon.svg', '/live', '/live-activ
          '/clips', '/feedback', '/creators', '/donate', '/healthz', '/assets')
 # never from another device, even with the PIN: secrets, account connections, cookies, self-update, OS shortcut, the PIN itself
 PC_ONLY = ('/phone', '/social', '/social-callback', '/llm/settings', '/llm/forget-key', '/ytdl/settings', '/update/apply', '/shortcut',
-           '/autopost/discord-token', '/autopost/youtube-app', '/autopost/tiktok-app')
+           '/autopost/discord-token', '/autopost/youtube-app', '/autopost/tiktok-app',
+           '/autopost/channels/default', '/autopost/channels/remove')
 MAX_TRIES, LOCK_SECONDS = 5, 600
 COOKIE = 'nc_phone'
 

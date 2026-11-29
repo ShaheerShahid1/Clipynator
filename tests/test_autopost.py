@@ -267,5 +267,212 @@ class TikTokKit(unittest.TestCase):
                 urllib.request.urlopen(url + '/video.mp4', timeout=5)
 
 
+def channels(d, *ids, default=None, legacy=None):
+    """A registry of connected YouTube channels (youtube_channels.json): 'UCa' -> name 'A'."""
+    import json
+    (Path(d) / 'youtube_channels.json').write_text(json.dumps({
+        'default': default or ids[0], 'legacy': legacy or ids[0],
+        'channels': [{'id': c, 'name': c[2:].upper(), 'key': 'youtube' if i == 0 else 'youtube:' + c} for i, c in enumerate(ids)]}),
+        encoding='utf-8')
+
+
+class SeveralChannels(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.clip = 'a' * 32
+        (Path(self.d) / (self.clip + '.mp4')).write_bytes(b'0' * 2000)
+        (Path(self.d) / (self.clip + '.json')).write_text('{"settings": {"title": "T", "uploader": "IShowSpeed", "viral_score": 40}}', encoding='utf-8')
+        channels(self.d, 'UCa', 'UCb')
+        self.quiet = mock.patch('discord_bot.announce_upload')
+        self.tell = self.quiet.start()
+        self.addCleanup(self.quiet.stop)
+
+    def up(self, title='T', channel=None, vid='v1'):
+        with mock.patch.object(autopost, 'upload_youtube', return_value=vid) as up:
+            autopost.upload_now(self.d, self.clip, title, '', [], 'public', channel=channel)
+        return up
+
+    def waiting(self, channel=None):
+        with mock.patch.object(autopost.threading, 'Thread'):
+            rid = autopost.offer(self.d, {'file': self.clip, 'title': 'T', 'viral': 80}, {}, force=True, channel=channel)
+        autopost.update(self.d, rid, status='pending', message_id='123')
+        return rid
+
+    def test_upload_goes_to_the_chosen_channel_or_the_default(self):
+        up = self.up(channel='UCb')
+        self.assertEqual(up.call_args.kwargs['channel'], 'UCb')
+        self.assertEqual(autopost.queue(self.d)[0]['channel'], 'UCb')
+        up = self.up(vid='v2')                                                         # no choice: the default channel
+        self.assertEqual(up.call_args.kwargs['channel'], 'UCa')
+        self.assertEqual([r['channel'] for r in autopost.queue(self.d)], ['UCa', 'UCb'])
+
+    def test_a_channel_that_is_gone_is_refused_before_uploading(self):
+        with mock.patch.object(autopost, 'upload_youtube') as up:
+            with self.assertRaises(ValueError) as caught:
+                autopost.upload_now(self.d, self.clip, 'T', '', [], 'public', channel='UCgone')
+            up.assert_not_called()
+        self.assertEqual(str(caught.exception), 'That YouTube channel is not connected any more.')
+        with self.assertRaises(ValueError):
+            autopost.start_upload(self.d, self.clip, 'T', '', [], 'public', channel='UCgone')
+
+    def test_same_clip_may_go_to_two_channels_but_not_twice_to_one(self):
+        self.up(channel='UCa', vid='v1')
+        self.up(channel='UCb', vid='v2')
+        with mock.patch.object(autopost, 'upload_youtube') as up:
+            with self.assertRaises(ValueError) as caught:
+                autopost.upload_now(self.d, self.clip, 'again', '', [], 'public', channel='UCb')
+            up.assert_not_called()
+        self.assertIn('already on YouTube (B)', str(caught.exception))
+        ups = autopost.uploads_by_moment(self.d)[self.clip]
+        self.assertEqual([(u['id'], u['channel']) for u in ups], [('v1', 'A'), ('v2', 'B')])
+
+    def test_uploads_from_before_channels_count_for_the_first_channel(self):
+        with mock.patch.object(autopost.threading, 'Thread'):
+            old = autopost.offer(self.d, {'file': self.clip, 'title': 'T', 'viral': 80}, {}, force=True)
+        autopost.update(self.d, old, status='published', youtube_id='vOld', decided=time.time() - 86400 * 3)   # no channel stored
+        with self.assertRaises(ValueError):
+            self.up(channel='UCa')
+        self.assertEqual(self.up(channel='UCb', vid='v2').call_count, 1)
+
+    def test_upload_closes_waiting_reviews_for_the_same_channel_only(self):
+        same, other, unset = self.waiting('UCa'), self.waiting('UCb'), self.waiting()
+        self.up(channel='UCa', vid='v1')
+        self.assertEqual([autopost.row(self.d, r)['status'] for r in (same, other, unset)], ['published', 'pending', 'published'])
+        self.assertEqual(sorted(self.tell.call_args[0][2]), sorted([same, unset]))
+        self.assertEqual(len(autopost.uploads_by_moment(self.d)[self.clip]), 1)
+
+    def test_discord_choice_is_stored_and_publish_uses_it(self):
+        rid = self.waiting()
+        opts = autopost.channel_options(self.d, autopost.row(self.d, rid))
+        self.assertEqual([(o['id'], o['name'], o['selected']) for o in opts], [('UCa', 'A', True), ('UCb', 'B', False)])
+        self.assertEqual(autopost.set_review_channel(self.d, rid, 'UCb'), 'B')
+        self.assertEqual([o['selected'] for o in autopost.channel_options(self.d, autopost.row(self.d, rid))], [False, True])
+        with self.assertRaises(ValueError):
+            autopost.set_review_channel(self.d, rid, 'UCgone')
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v3') as up:
+            autopost.publish(self.d, rid)
+        self.assertEqual(up.call_args.kwargs['channel'], 'UCb')
+        with self.assertRaises(ValueError):                      # decided: the choice cannot change any more
+            autopost.set_review_channel(self.d, rid, 'UCa')
+
+    def test_one_channel_shows_no_choice(self):
+        channels(self.d, 'UCa')
+        rid = self.waiting()
+        self.assertEqual(autopost.channel_options(self.d, autopost.row(self.d, rid)), [])
+
+
+class ChannelRoutes(unittest.TestCase):
+    def setUp(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        self.d = tempfile.mkdtemp()
+        channels(self.d, 'UCa', 'UCb', 'UCc')
+        app = FastAPI()
+        import social_accounts
+        keep = mock.patch.object(social_accounts, 'DATA', social_accounts.DATA)      # attach() may set it: restore after
+        keep.start()
+        self.addCleanup(keep.stop)
+        with mock.patch.object(autopost.threading, 'Timer'):
+            autopost.attach(app, self.d)
+        self.pc = TestClient(app, client=('127.0.0.1', 50000))
+        self.other = TestClient(app, client=('192.168.1.5', 50001))
+
+    def test_list_make_default_and_remove(self):
+        r = self.pc.get('/autopost/channels').json()
+        self.assertEqual((r['default'], [c['name'] for c in r['channels']]), ('UCa', ['A', 'B', 'C']))
+        self.assertNotIn('key', r['channels'][0])
+        r = self.pc.post('/autopost/channels/default', json={'id': 'UCc'}).json()
+        self.assertEqual(r['default'], 'UCc')
+        (Path(self.d) / ('f' * 32 + '.mp4')).write_bytes(b'0')
+        with mock.patch.object(autopost.threading, 'Thread'):
+            waiting = autopost.offer(self.d, {'file': 'f' * 32, 'title': 'T', 'viral': 80}, {}, force=True, channel='UCc')
+        with mock.patch('social_accounts.forget') as forget, mock.patch('discord_bot.review_changed'):
+            r = self.pc.post('/autopost/channels/remove', json={'id': 'UCc'}).json()
+        forget.assert_called_once_with('youtube:UCc')
+        self.assertIsNone(autopost.row(self.d, waiting)['channel'])                 # no review left pointing at it
+        self.assertEqual((r['default'], [c['id'] for c in r['channels']]), ('UCa', ['UCa', 'UCb']))
+        self.assertEqual(self.pc.post('/autopost/channels/default', json={'id': 'UCgone'}).status_code, 400)
+        self.assertEqual(self.pc.post('/autopost/channels/remove', json={'id': 'UCgone'}).status_code, 400)
+
+    def test_only_this_pc(self):
+        self.assertEqual(self.other.get('/autopost/channels').status_code, 403)
+        self.assertEqual(self.other.post('/autopost/channels/default', json={'id': 'UCb'}).status_code, 403)
+        import phone
+        self.assertTrue(phone.pc_only('/autopost/channels/default') and phone.pc_only('/autopost/channels/remove'))
+        self.assertFalse(phone.pc_only('/autopost/channels'))          # the Upload dialog on a signed-in phone lists them
+
+
+
+class ChannelRemoved(unittest.TestCase):
+    """A channel is removed while reviews wait for it: they go back to the default and stay publishable."""
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.clip = 'a' * 32
+        (Path(self.d) / (self.clip + '.mp4')).write_bytes(b'0' * 2000)
+        (Path(self.d) / (self.clip + '.json')).write_text('{"settings": {"title": "T"}}', encoding='utf-8')
+        channels(self.d, 'UCa', 'UCb')
+        for p in (mock.patch('discord_bot.announce_upload'), mock.patch('social_accounts.forget')):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def waiting(self, channel=None):
+        with mock.patch.object(autopost.threading, 'Thread'):
+            rid = autopost.offer(self.d, {'file': self.clip, 'title': 'T', 'viral': 80}, {}, force=True, channel=channel)
+        autopost.update(self.d, rid, status='pending', message_id='123')
+        return rid
+
+    def test_waiting_reviews_follow_the_default_and_their_posts_are_redrawn(self):
+        gone, kept = self.waiting('UCb'), self.waiting('UCa')
+        with mock.patch('discord_bot.review_changed') as redraw:
+            autopost.remove_channel(self.d, 'UCb')
+        self.assertEqual((autopost.row(self.d, gone)['channel'], autopost.row(self.d, kept)['channel']), (None, 'UCa'))
+        self.assertEqual([c.args[1] for c in redraw.call_args_list], [gone])
+        self.assertEqual(autopost.channel_options(self.d, autopost.row(self.d, gone)), [])     # one channel left: no select
+        with mock.patch.object(autopost, 'upload_youtube', return_value='v1') as up:
+            self.assertEqual(autopost.publish(self.d, gone), 'v1')
+        self.assertEqual(up.call_args.kwargs['channel'], 'UCa')
+
+    def test_a_failed_publish_does_not_pin_the_channel(self):
+        rid = self.waiting()
+        with mock.patch.object(autopost, 'upload_youtube', side_effect=ValueError('HTTP 503')):
+            with self.assertRaises(ValueError):
+                autopost.publish(self.d, rid)
+        r = autopost.row(self.d, rid)
+        self.assertEqual((r['status'], r['channel']), ('pending', None))          # still follows the default
+        autopost.set_review_channel(self.d, rid, 'UCb')
+        with mock.patch.object(autopost, 'upload_youtube', side_effect=ValueError('HTTP 503')):
+            with self.assertRaises(ValueError):
+                autopost.publish(self.d, rid)
+        self.assertEqual(autopost.row(self.d, rid)['channel'], 'UCb')            # its own pick stays
+
+    def test_channel_removed_during_the_upload(self):
+        rid = self.waiting('UCb')
+        def upload(*a, **kw):
+            import youtube_channels
+            youtube_channels.remove(self.d, 'UCb')
+            raise ValueError('Connect your account first.')
+        with mock.patch.object(autopost, 'upload_youtube', side_effect=upload):
+            with self.assertRaises(ValueError):
+                autopost.publish(self.d, rid)
+        self.assertEqual(autopost.row(self.d, rid)['channel'], None)
+
+
+class UploadAddress(unittest.TestCase):
+    def test_a_chosen_channel_uses_its_own_tokens_for_every_request(self):
+        class Init:
+            headers = {'Location': 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=1'}
+        class Done:
+            status_code, headers = 200, {}
+            def json(self): return {'id': 'vid1'}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'c.mp4'; p.write_bytes(b'x' * 10)
+            with mock.patch('social.call', return_value=Init()) as call, mock.patch('social.token', return_value='tok') as token, \
+                    mock.patch('requests.put', return_value=Done()):
+                self.assertEqual(autopost.upload_youtube(p, 'T', 'D', [], 'public', channel='UCb'), 'vid1')
+                autopost.upload_youtube(p, 'T', 'D', [], 'public')
+        self.assertEqual([c.args[2] for c in call.call_args_list], ['youtube:UCb', 'youtube'])
+        self.assertEqual([c.args[0] for c in token.call_args_list], ['youtube:UCb', 'youtube'])
+
+
 if __name__ == '__main__':
     unittest.main()

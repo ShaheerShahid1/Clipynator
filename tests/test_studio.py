@@ -43,7 +43,7 @@ class NativePosting(unittest.TestCase):
         self.assertEqual(86400, social.pick_post_slot(120,[60],0,1,0))
         self.assertEqual(86400-19800, social.pick_post_slot(120,[60],0,1,330))
     def test_oauth_callback_bound_to_original_request_and_one_use(self):
-        with patch.dict("os.environ",{"NEONCLIPPING_YOUTUBE_CLIENT_ID":"test-id","NEONCLIPPING_YOUTUBE_TOKEN":""}),patch.object(social_accounts,"vault") as vault,patch.object(social_accounts,"exchange",return_value={"access_token":"fixture"}) as exchange:
+        with patch.dict("os.environ",{"NEONCLIPPING_YOUTUBE_CLIENT_ID":"test-id","NEONCLIPPING_YOUTUBE_TOKEN":""}),patch.object(social_accounts,"DATA",None),patch.object(social_accounts,"vault") as vault,patch.object(social_accounts,"exchange",return_value={"access_token":"fixture"}) as exchange:
             url=social_accounts.begin("youtube")["url"]
             params=parse_qs(urlparse(url).query)
             self.assertIn("code_challenge",params)

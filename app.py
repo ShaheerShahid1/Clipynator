@@ -18,6 +18,7 @@ import math
 import layouts
 from layouts import CATALOG, geometry, render_graph, text_positions, output_settings
 import captions
+import caption_look
 import mastering  # loudness / compression on every exported clip
 from captions import transcribe, large_v3, write as write_captions, ANIMS, ascii_fold, collapse_repeats
 from translit import DEVA as DEVA_RX
@@ -93,6 +94,7 @@ def caption_preview(b:dict):
   top=float(b.get('top',.32));y=int(b.get('caption_y',1450))
   layout=b.get('layout','stack') if b.get('layout','stack') in {x[0] for x in CATALOG} else 'stack'
   y=round(text_positions(layout,top if .2<=top<=.5 else .32,y if 400<=y<=1750 else 1450)['caption_y'])
+  caption_look.validate(b)      # a bad look value is a 400 here, not silently ignored
   return captions.preview(words,style,b.get('caption_anim') or 'highlight',b,y)
  except (ValueError,KeyError,TypeError,OverflowError) as e:raise HTTPException(400,str(e)[:200])
 @app.get('/fonts/{name}')

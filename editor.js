@@ -105,9 +105,9 @@
     sec.id = 'clip-editor-view'; sec.hidden = true;
     sec.innerHTML = '<section class="library-heading"><h2>Clip editor</h2><span class="ed-note" id="ed-note" role="status"></span></section>' +
       '<div class="ed-grid"><aside class="ed-list panel"><button type="button" class="mini-btn" id="ed-sort">Sort: newest</button><div id="ed-list"></div></aside>' +
-      '<div class="ed-center panel"><div class="ed-stage" id="ed-stage"><canvas id="ed-canvas" width="540" height="960"></canvas><div class="ed-safe" id="ed-safe" hidden></div><div class="ed-cap" id="ed-cap" title="Drag up or down to move the captions"></div></div>' +
+      '<div class="ed-center panel"><div class="ed-stage" id="ed-stage"><canvas id="ed-canvas" width="540" height="960"></canvas><div class="ed-safe" id="ed-safe" hidden><div class="ed-sz ed-sz-top"><span>App top bar</span></div><div class="ed-sz ed-sz-right"><span>Like · comment · share</span></div><div class="ed-sz ed-sz-bot"><span>Title, channel &amp; post text</span></div><div class="ed-capw" id="ed-capw"></div></div><div class="ed-cap" id="ed-cap" title="Drag up or down to move the captions"></div></div>' +
       '<div class="ed-bar"><button class="mini-btn primary" id="ed-play" aria-label="Play or pause">▶</button><span id="ed-clock" class="muted">0:00.0 / 0:00.0</span><button class="mini-btn" id="ed-undo" disabled>↶</button><button class="mini-btn" id="ed-redo" disabled>↷</button>' +
-      '<label class="ed-chk" title="Dashed lines at the caption width: no caption text goes outside them"><input type="checkbox" id="ed-safe-on"> Show safe area</label></div></div>' +
+      '<label class="ed-chk" title="Orange: covered by the YouTube Shorts, TikTok and Reels buttons and text. Dashed lines: the caption width (no caption text goes outside them)."><input type="checkbox" id="ed-safe-on"> Show safe area</label><small class="ed-safe-key" id="ed-safe-key" hidden><i class="k-zone"></i>covered by the app <i class="k-cap"></i>caption width</small></div></div>' +
       '<div class="ed-side panel"><div class="ed-tabs" id="ed-tabs"></div><div class="ed-pane" id="ed-pane"></div>' +
       '<div class="ed-export"><label class="ed-chk"><input type="radio" name="ed-scope" value="one" checked> Only this clip</label><label class="ed-chk"><input type="radio" name="ed-scope" value="video"> All clips of this video <small id="ed-count"></small></label>' +
       '<label class="ed-chk" id="ed-scope-creator" hidden><input type="radio" name="ed-scope" value="creator"> All of <b class="ed-cname"></b>\'s clips <small id="ed-ccount"></small></label>' +
@@ -130,7 +130,7 @@
     $('ed-sort').onclick = () => { sortBest = !sortBest; $('ed-sort').textContent = 'Sort: ' + (sortBest ? 'best first' : 'newest'); loadList(); };
     $('ed-undo').onclick = () => jump(undo, redo); $('ed-redo').onclick = () => jump(redo, undo);
     $('ed-reset').onclick = () => commit(() => { st = JSON.parse(original); });
-    $('ed-safe-on').onchange = e => { $('ed-safe').hidden = !e.target.checked; };
+    $('ed-safe-on').onchange = e => { $('ed-safe').hidden = $('ed-safe-key').hidden = !e.target.checked; };
     $('ed-save-style').onclick = () => saveStyle().catch(e => note('✗ ' + e.message));
     $('ed-pick-creator').onchange = e => { $('ed-save-pick').disabled = !e.target.value; };
     $('ed-save-pick').onclick = () => {
@@ -290,7 +290,7 @@
     return best[1];
   }
   function placeSafe(sp) {
-    const el = $('ed-safe'), side = ((1080 - (sp ? sp.safe_width : 980)) / 2 / 1080 * 100).toFixed(2) + '%';
+    const el = $('ed-capw'), side = ((1080 - (sp ? sp.safe_width : 980)) / 2 / 1080 * 100).toFixed(2) + '%';
     if (el && el.style.left !== side) { el.style.left = side; el.style.right = side; }
   }
   function drawCaption() {

@@ -215,7 +215,7 @@ def safe(text):return str(text).replace('\\','/').replace('{','(').replace('}','
 
 # ---- star-censoring (caption_star): a swear keeps its first letter and loses its first vowel, SH*T, F*CK
 _SWEAR_ROOTS=('fuck','shit','bitch','damn','ass','asshole','bastard','dick','crap','piss','cunt','motherfucker','bullshit','goddamn','dumbass','wtf',
-              'chutiya','bhenchod','madarchod','gandu','bsdk','bc','mc')
+              'chutiya','bhenchod','madarchod','gandu','bsdk')      # not 'bc' / 'mc': MC (Minecraft, an MC) and BC are everyday words
 SWEARS=frozenset(root+end for root in _SWEAR_ROOTS+('motherfuck',) for end in ('','s','es','ed','er','ers','ing','in','y'))
 _STAR_FROM={'motherf':7}      # compound swears starred in their swear part: motherf*cking, not m*therfucking
 

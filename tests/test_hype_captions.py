@@ -51,11 +51,22 @@ class Star(unittest.TestCase):
                 self.assertEqual(captions.star(text), want)
 
     def test_swears_forms(self):
-        for form in ('fuck', 'fucks', 'fucked', 'fucker', 'fuckers', 'fuckin', 'shity', 'bitches', 'bhenchod', 'bc', 'mc', 'motherfucker'):
+        for form in ('fuck', 'fucks', 'fucked', 'fucker', 'fuckers', 'fuckin', 'shity', 'bitches', 'bhenchod', 'bsdk', 'motherfucker'):
             with self.subTest(form=form):
                 self.assertIn(form, captions.SWEARS)
         self.assertIsInstance(captions.SWEARS, frozenset)
         self.assertNotIn('class', captions.SWEARS)
+        for word in ('mc', 'bc', 'mcs', 'bcs'):
+            self.assertNotIn(word, captions.SWEARS)
+
+    def test_everyday_abbreviations_are_not_starred(self):
+        # MC and BC are normal words (Minecraft, an MC, 300 BC), dotted or not; the dotted forms of a real swear still are
+        for text in ('MC', 'mc', 'M.C.', 'Minecraft', 'MC!', 'BC', 'B.C.', '300 BC', 'mcs', 'MC-ing'):
+            with self.subTest(text=text):
+                self.assertEqual(captions.star(text), text)
+        self.assertEqual(captions.star('bsdk'), 'b*dk')
+        self.assertEqual(captions.star('B.S.D.K.'), 'B.*.D.K.')
+        self.assertEqual(captions.star('s.h.i.t'), 's.h.*.t')
 
 
 class Position(unittest.TestCase):

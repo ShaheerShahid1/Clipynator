@@ -11,7 +11,8 @@
   const FLASH_COLOURS = ['#FFFFFF', '#FFE600', '#FF3B3B'];
   const ACCENTS = ['#B266FF', '#FFE600', '#39FF14', '#FF3B3B'];          // captions.HYPE_ACCENTS
   const DUR = { zoom: .87, shake: .4, flash: .15, speed: .35, emoji: .9, whoosh: .4 };
-  const END_CARD = 1.2, MAX_CUES = 60;
+  const END_CARD = 1.2, MAX_CUES = 60, MIN_GAP = 1.2;                       // hype.MIN_GAP
+  const BASICS = ['whoosh', 'boom', 'impact', 'riser', 'ding', 'pop', 'sting'];   // hype_sounds.BASICS: generated into data/sounds/basic
   const SOUND_TAGS = { zoom: ['boom', 'impact'], shake: ['impact', 'boom'], flash: ['whoosh'], speed: ['whoosh', 'impact'], whoosh: ['whoosh'],
     end: ['sting', 'ding'] };
   const EMOJI_TAGS = { '😂': ['laugh', 'pop'], '💀': ['laugh', 'shock', 'pop'], '😭': ['laugh', 'wholesome', 'ding'], '❤️': ['wholesome', 'ding'],
@@ -129,8 +130,11 @@
   }
 
   // ---------- state of one open clip
-  let had = new Set(), loadedOn = false, selected = -1, placing = false, placeErr = '', placeSeq = 0, replay = null, curVt = 0, cardShown = false;
-  let lastCommit = null, lastRepaint = null, lib = null, libLoading = false;
+  let loadedOn = false, selected = -1, placing = false, placeErr = '', placeSeq = 0, replay = null, curVt = 0, cardShown = false;
+  let lastCommit = null, lastRepaint = null, lib = null, libLoading = false, libRetry = 0;
+  // what the owner changed by hand in this clip's Hype edit (cues, ending line) since it was opened, and what it was opened with
+  let edited = { cues: false, end: false }, loadedCues = 'null', loadedEnd = 'null';
+  const LIB_RETRY_MS = 30000;
   const snd = { last: null, playing: false, cache: new Map() };
   const level = st => (LEVELS.includes(st.hype_level) ? st.hype_level : 'medium');
   const music = st => (typeof st.hype_music === 'string' && st.hype_music ? st.hype_music : 'auto');
@@ -138,7 +142,6 @@
 
   function load(st, settings, info) {
     const s = settings || {};
-    had = new Set(STYLE_KEYS.concat(CLIP_KEYS).filter(k => s[k] !== undefined && s[k] !== null));
     const cues = Array.isArray(s.hype_cues) ? s.hype_cues.filter(isObj).map(c => Object.assign({}, c)).sort(byAt) : null;
     const stage = Array.isArray(s.hype_stage) ? s.hype_stage.filter(isObj).map(x => Object.assign({}, x)) : null;
     st.hype = s.hype === true;
@@ -152,7 +155,18 @@
     st.hype_span = s.hype_span != null && isFinite(Number(s.hype_span)) ? Number(s.hype_span) : null;
     loadedOn = st.hype;
     selected = -1; placing = false; placeErr = ''; placeSeq++; replay = null; cardShown = false;
-    snd.last = null; snd.playing = false;
+    edited = { cues: false, end: false }; loadedCues = cuesSig(st.hype_cues); loadedEnd = JSON.stringify(st.hype_end);
+    stopSounds(); snd.last = null; snd.playing = false;
+  }
+  const cuesSig = cues => JSON.stringify(Array.isArray(cues) ? cues.map(cleanCue) : null);
+  // Export to more than this clip: the clip keys are left out (each clip places its own), so edits made here by hand would be
+  // lost without a word. Like the timed effects, they go out with "Only this clip" only: the reason, or '' when fine.
+  function scopeProblem(st, scope) {
+    if (!st || st.hype !== true || !scope || scope === 'one') return '';
+    const cues = cueList(st), changedCues = cuesSig(st.hype_cues) !== loadedCues;
+    const byHand = edited.cues || edited.end || (changedCues && cues.some(c => c.auto !== true)) ||
+      (loadedEnd !== 'null' && JSON.stringify(st.hype_end) !== loadedEnd);
+    return byHand ? 'Your Hype effect and ending edits belong to this clip. Pick "Only this clip" to export them.' : '';
   }
 
   function cleanCue(c) {
@@ -192,19 +206,21 @@
   }
 
   // ---------- the sound library (GET /hype/sounds): {sounds: [{file, name, tags, famous, pack}], music: ['Folder/file.mp3']}
+  // a failed load is tried again only after LIB_RETRY_MS (the pane redraws on every change: no request storm)
   function loadLib() {
-    if (lib || libLoading || typeof fetch !== 'function') return;
+    if (lib || libLoading || typeof fetch !== 'function' || now() < libRetry) return;
     libLoading = true;
-    Promise.resolve().then(() => fetch('/hype/sounds')).then(r => r.json()).then(j => {
+    Promise.resolve().then(() => fetch('/hype/sounds')).then(r => { if (!r || !r.ok) throw new Error('sounds'); return r.json(); }).then(j => {
       lib = { sounds: Array.isArray(j && j.sounds) ? j.sounds : [], music: Array.isArray(j && j.music) ? j.music : [] };
       libLoading = false; redrawPane(current(null));
-    }).catch(() => { libLoading = false; });
+    }).catch(() => { libLoading = false; libRetry = now() + LIB_RETRY_MS; });
   }
   const soundsOk = st => ((lib && lib.sounds) || []).filter(e => st.hype_famous === true || !e.famous);
   function defaultSound(st, kind, emoji) {
     const tags = SOUND_TAGS[kind] || EMOJI_TAGS[emoji] || [], pool = soundsOk(st);
     for (const tag of tags) { const hit = pool.find(e => (e.tags || []).includes(tag)); if (hit) return hit.file; }
-    return tags.length ? 'basic/' + tags[0] + '.wav' : null;
+    const basic = tags.find(t => BASICS.includes(t));                // the library is not loaded (yet): a generated basic
+    return basic ? 'basic/' + basic + '.wav' : null;
   }
   const stem = f => String(f).split('/').pop().replace(/\.[^.]+$/, '');
   const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -224,9 +240,15 @@
   }
   // while playing: every cue whose time was crossed since the last frame; a seek (back, or ahead by more than 1 s:
   // a slow frame is never that long) plays nothing
+  function stopSounds() {
+    for (const a of snd.cache.values()) { try { a.pause(); } catch (e) { /* gone */ } }
+  }
   function cueSounds(st, vt, playing) {
     if (!playing) {
-      if (snd.playing && vt >= len() - .05 && cardOn(st)) play(defaultSound(st, 'end'));      // the clip ran out: the card's sting
+      if (snd.playing) {                                           // paused (or ran out): the cue sounds stop with the video
+        stopSounds();
+        if (vt >= len() - .05 && cardOn(st)) play(defaultSound(st, 'end'));      // the clip ran out: the card's sting
+      }
       snd.playing = false; snd.last = vt; return;
     }
     const prev = snd.playing && snd.last !== null ? snd.last : vt - 1e-3;
@@ -249,8 +271,13 @@
       if (seq !== placeSeq || a.file() !== file) return;
       const s = current(st);
       if (!s || s.hype !== true) return;
-      (lastCommit || (f => f()))(() => {
-        s.hype_cues = (Array.isArray(j.hype_cues) ? j.hype_cues : []).filter(isObj).map(cleanCue).sort(byAt);
+      commitFn()(() => {
+        // the owner's cues as they are now (some may have been added, moved or deleted while this ran), and the placed
+        // automatic ones that keep their distance from them
+        const mine = cueList(s).filter(c => c.auto !== true);
+        const auto = (Array.isArray(j.hype_cues) ? j.hype_cues : []).filter(c => isObj(c) && c.auto === true).map(cleanCue)
+          .filter(c => !mine.some(m => Math.abs(m.at - c.at) < MIN_GAP - 1e-6));
+        s.hype_cues = mine.concat(auto).sort(byAt).slice(0, MAX_CUES);
         s.hype_span = Number(j.hype_span) || len();
         if (!isObj(s.hype_end) && isObj(j.hype_end)) s.hype_end = cleanEnd(j.hype_end);
         if (!Array.isArray(s.hype_stage) && Array.isArray(j.hype_stage)) s.hype_stage = j.hype_stage.filter(isObj).map(cleanStage);
@@ -263,11 +290,14 @@
     }
   }
   const replace = st => place(st, cueList(st).filter(c => c.auto !== true));
+  // the editor's commit (one undo step, draft saved, Export enabled): the one handed to event(), else EditorApi's
+  const commitFn = () => lastCommit || (api() && typeof api().commit === 'function' ? api().commit : null) || (f => f());
 
   // ---------- switching Hype on / off swaps the captions (the hype preset, then back to what they were)
   function captionKeys(st) {
     const out = {};
     for (const k of CAP_KEYS) if (st[k] !== undefined && st[k] !== null && st[k] !== '' && ['string', 'number', 'boolean'].includes(typeof st[k])) out[k] = st[k];
+    if (typeof st.captions === 'boolean') out.captions = st.captions;     // the preset turns captions on; off comes back too
     return out;
   }
   function switchOn(st, commit) {
@@ -293,6 +323,7 @@
           else continue;
           touch(k);
         }
+        if (typeof caps.captions === 'boolean') st.captions = caps.captions;
       } else if (a && typeof a.applyPreset === 'function') a.applyPreset('karaoke');
       st.hype_caps = null;
     });
@@ -316,12 +347,14 @@
     if (kind === 'zoom') cue.focus = 'middle';
     cue.sound = defaultSound(st, kind, cue.emoji);
     placeErr = '';
+    edited.cues = true;
     commit(() => { st.hype_cues = cues.concat([cue]).sort(byAt); selected = st.hype_cues.indexOf(cue); });
     play(cue.sound);
   }
   function editCue(st, i, commit, fn) {
     const cues = cueList(st), c = cues[i];
     if (!c) return;
+    edited.cues = true;
     commit(() => { fn(c); c.auto = false; st.hype_cues = cues.slice().sort(byAt); selected = st.hype_cues.indexOf(c); });
   }
 
@@ -350,11 +383,11 @@
         if (LEVELS.includes(v) && v !== level(st)) { commit(() => { st.hype_level = v; }); replace(st); }
       } else if ((b = t.closest('[data-hyemoji]'))) {
         const v = b.dataset.hyemoji, end = isObj(st.hype_end) ? st.hype_end : { text: '', emoji: '' };
-        if (EMOJI.includes(v)) { commit(() => { st.hype_end = { text: end.text || '', emoji: end.emoji === v ? '' : v }; }); if (cardOn(st)) startReplay(); }
+        if (EMOJI.includes(v)) { edited.end = true; commit(() => { st.hype_end = { text: end.text || '', emoji: end.emoji === v ? '' : v }; }); if (cardOn(st)) startReplay(); }
       } else if ((b = t.closest('[data-hyadd]'))) addCue(st, b.dataset.hyadd, commit);
       else if ((b = t.closest('[data-hydel]'))) {
         const i = Number(b.dataset.hydel), cues = cueList(st);
-        if (cues[i]) commit(() => { st.hype_cues = cues.filter((_, k) => k !== i); selected = -1; });
+        if (cues[i]) { edited.cues = true; commit(() => { st.hype_cues = cues.filter((_, k) => k !== i); selected = -1; }); }
       } else if ((b = t.closest('[data-hynudge]'))) {
         const [i, d] = String(b.dataset.hynudge).split(':').map(Number), L = len();
         editCue(st, i, commit, c => { c.at = round3(clamp(c.at + d * .1, 0, Math.max(0, round3(L - cueDur(c)) - .01))); });
@@ -383,7 +416,7 @@
       else if (k === 'music') { const v = String(t.value || 'auto'); if (v !== music(st)) commit(() => { st.hype_music = v; }); }
       else if (k === 'endtext') {
         const v = textField(t.value, 30), end = isObj(st.hype_end) ? st.hype_end : { text: '', emoji: '' };
-        if (v !== end.text) { commit(() => { st.hype_end = { text: v, emoji: end.emoji || '' }; }); if (cardOn(st)) startReplay(); }
+        if (v !== end.text) { edited.end = true; commit(() => { st.hype_end = { text: v, emoji: end.emoji || '' }; }); if (cardOn(st)) startReplay(); }
       }
     }
     return true;
@@ -440,9 +473,11 @@
       const d = drag, st = current(null); drag = null;
       if (!st) return;
       const to = d.cue.at; d.cue.at = d.from;
-      if (d.moved && to !== d.from && lastCommit) {
-        lastCommit(() => { d.cue.at = to; d.cue.auto = false; st.hype_cues = cueList(st).slice().sort(byAt); selected = st.hype_cues.indexOf(d.cue); });
-      } else if (d.moved) { d.cue.at = to; d.cue.auto = false; st.hype_cues = cueList(st).slice().sort(byAt); selected = st.hype_cues.indexOf(d.cue); redrawPane(st); repaint(); }
+      if (d.moved && to !== d.from) {
+        // the editor's commit even when nothing in the pane was clicked yet: one undo step, the draft saved, Export enabled
+        edited.cues = true;
+        commitFn()(() => { d.cue.at = to; d.cue.auto = false; st.hype_cues = cueList(st).slice().sort(byAt); selected = st.hype_cues.indexOf(d.cue); });
+      }
       else redrawPane(st);
     });
   }
@@ -663,7 +698,7 @@
     drawTimeline();
   }
 
-  window.HypeDraw = { STYLE_KEYS, CLIP_KEYS, LEVELS, KINDS, EMOJI, DUR, END_CARD, ACCENTS, FLASH_COLOURS, MAX_CUES, SOUND_TAGS, EMOJI_TAGS, FX, CAP_KEYS,
-    zoomValue, shakeOffset, popScale, emojiAlpha, emojiBox, emojiPad, hypeY, streaks, clampAt, load, changes, styleChanges, pane, event, transform, paint,
+  window.HypeDraw = { STYLE_KEYS, CLIP_KEYS, LEVELS, KINDS, EMOJI, DUR, END_CARD, ACCENTS, FLASH_COLOURS, MAX_CUES, MIN_GAP, BASICS, SOUND_TAGS, EMOJI_TAGS, FX, CAP_KEYS,
+    zoomValue, shakeOffset, popScale, emojiAlpha, emojiBox, emojiPad, hypeY, streaks, clampAt, load, changes, scopeProblem, styleChanges, defaultSound, pane, event, transform, paint,
     hidesCaptions: () => cardShown, setLibrary: l => { lib = { sounds: (l && l.sounds) || [], music: (l && l.music) || [] }; } };
 })();

@@ -918,7 +918,7 @@
     const anchor = file, label = (info && info.settings && info.settings.title) || 'clip';
     if (window.FrameDraw) Object.assign(changes, FrameDraw.changes(st));
     if (window.HeadDraw) Object.assign(changes, HeadDraw.changes(st));
-    if (window.HypeDraw) Object.assign(changes, HypeDraw.changes(st, scope));
+    if (window.HypeDraw) { const why = HypeDraw.scopeProblem(st, scope); if (why) { note(why); return; } Object.assign(changes, HypeDraw.changes(st, scope)); }
     exporting = true; updateButtons();
     try {
       const { job, clips: n } = await req('/clips/reedit', body);

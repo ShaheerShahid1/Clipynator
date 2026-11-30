@@ -31,7 +31,6 @@ STAGE_DUR = (.5, 4.0)
 STAGE_DEFAULT = 2.0
 
 CUE_ERROR = 'Check the Hype effects: one of them is not valid.'
-_SOUND = re.compile(r'[\w\- .]+/[\w\- .]+')
 _HEX = re.compile(r'#[0-9A-Fa-f]{6}')
 
 
@@ -71,7 +70,7 @@ def cue(value):
     sound = value.get('sound')
     if sound in (None, ''):
         sound = None
-    elif not (isinstance(sound, str) and _SOUND.fullmatch(sound) and '..' not in sound and sound.lower().endswith(SOUND_EXT)):
+    elif not sound_name(sound):
         raise ValueError(CUE_ERROR)
     out = {'kind': kind, 'at': at, 'dur': dur, 'sound': sound}
     if kind == 'emoji':
@@ -107,6 +106,18 @@ def music_name(value):
     return value.lower().endswith(MUSIC_EXT)
 
 
+def sound_name(value):
+    """True for a sound path relative to data/sounds: '<pack>/<file>' (exactly one folder, so 'meme/Bruh (meme).wav' too),
+    with the same rules as music_name: no '..', ':' or '\\', no leading '/', no hidden or blank part, printable, an allowed
+    extension. hype_sounds.library lists only names that pass; existence and containment are checked where it is played."""
+    if not isinstance(value, str) or not value or len(value) > 255 or '..' in value or ':' in value or '\\' in value:
+        return False
+    parts = value.split('/')
+    if len(parts) != 2 or any(not p.strip() or p.startswith('.') or not p.isprintable() for p in parts):
+        return False
+    return value.lower().endswith(SOUND_EXT)
+
+
 def _music(value):
     message = 'Choose a music track from data/sounds/music, Auto or None.'
     if value in (None, ''):
@@ -124,7 +135,7 @@ def _caps(value):
         return None
     if not isinstance(value, dict):
         raise ValueError(message)
-    allowed = _CAPTION_BASE + tuple(caption_look.KEYS)
+    allowed = _CAPTION_BASE + tuple(caption_look.KEYS) + ('captions',)        # 'captions': whether they were on at all
     for key, item in value.items():
         if key not in allowed or not isinstance(item, (str, int, float, bool)):
             raise ValueError(message)

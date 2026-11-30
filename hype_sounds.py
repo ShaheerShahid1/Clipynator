@@ -156,8 +156,9 @@ def library(data):
             if not isinstance(row, dict) or not isinstance(row.get('file'), str):
                 continue
             name = row['file']
-            if '/' in name or '\\' in name or name.startswith('.') or not (folder / name).is_file():
-                continue
+            if '/' in name or '\\' in name or name.startswith('.') or not hype.sound_name(f'{folder.name}/{name}') \
+                    or not (folder / name).is_file():
+                continue                        # a name hype.cue would refuse is never offered (the export would fail)
             tags, famous = _clean_tags(row.get('tags')), row.get('famous')
             if folder.name == 'meme' and name in MEME:
                 tags = list(MEME[name][0]) if tags is None else tags

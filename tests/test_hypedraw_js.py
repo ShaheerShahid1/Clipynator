@@ -468,6 +468,22 @@ class HypeFieldsJs(unittest.TestCase):
         self.assertEqual(r['c'], ['apply:karaoke'])
         self.assertEqual(r['on'], {'hype': False})
 
+    def test_presets_not_loaded_retries_when_they_arrive(self):
+        r = node(FIELDS + "let READY=false;const subs=[];ctx.window.captionLook.applyPreset=n=>{calls.push('apply:'+n);return READY;};"
+                 "ctx.window.captionLook.onChange=f=>subs.push(f);click('on');const note1=F.rbPane();const early=calls.slice();subs.forEach(f=>f());const still=calls.length;"
+                 "READY=true;subs.forEach(f=>f());const applied=calls.slice();const note2=F.rbPane();subs.forEach(f=>f());const once=calls.length;"
+                 "click('on');calls.length=0;READY=false;click('on');READY=true;click('on');const offAt=calls.length;subs.forEach(f=>f());"
+                 "console.log(JSON.stringify({note1,early,still,applied,note2,once,subs:subs.length,after:calls.length-offAt,on:F()}))")
+        self.assertEqual(r['early'], ['snapshot', 'apply:hype'])
+        self.assertNotIn('Captions switched', r['note1'])
+        self.assertIn('once the caption styles load', r['note1'])
+        self.assertEqual(r['still'], 3)                       # a change before the presets arrive: tried again, still waiting
+        self.assertEqual(r['applied'], ['snapshot', 'apply:hype', 'apply:hype', 'apply:hype'])
+        self.assertIn('Captions switched to Hype', r['note2'])
+        self.assertEqual(r['once'], 4)                        # applied: no more retries
+        self.assertEqual(r['subs'], 1)
+        self.assertEqual(r['after'], 0)                       # Hype went off again before the presets arrived: nothing applied
+
     def test_rb_pane(self):
         r = node(FIELDS + "const off=F.rbPane();click('on');const on=F.rbPane();console.log(JSON.stringify({off,on}))")
         self.assertIn('Hype edit', r['off'])
@@ -492,7 +508,9 @@ class HypeFieldsJs(unittest.TestCase):
         for name in ('hypedraw.js', 'extras.js', 'right-bar.js', 'creator-style.js'):
             out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)
             self.assertEqual(out.returncode, 0, out.stderr)
-
-
+
+
+
+
 if __name__ == '__main__':
     unittest.main()

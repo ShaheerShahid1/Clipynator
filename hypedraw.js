@@ -704,6 +704,7 @@
   const hyVal = k => { const e = gid(HY_IDS[k]); return e ? String(e.value == null ? '' : e.value) : ''; };
   const hySet = (k, v) => { const e = gid(HY_IDS[k]); if (e) e.value = v; };
   const hyOn = () => hyVal('on') === 'true';
+  let hyWaiting = false, hyWatching = false;      // the hype caption preset could not be applied yet (presets still loading)
   const hyCaps = () => { try { const c = JSON.parse(hyVal('caps') || 'null'); return c && typeof c === 'object' ? c : null; } catch (e) { return null; } };
   function HypeFields() {
     if (!hyOn()) return { hype: false };
@@ -726,7 +727,8 @@
     if (on) {
       const lv = LEVELS.includes(hyVal('level')) ? hyVal('level') : 'medium';
       h += '<div class="rb-row">' + LEVELS.map(v => chip('level:' + v, v.charAt(0).toUpperCase() + v.slice(1), lv === v)).join('') + '</div>' +
-        '<p class="rb-note">' + RB_NOTE[lv] + '. Captions switched to Hype; turn Hype edit off to get yours back.</p>';
+        '<p class="rb-note">' + RB_NOTE[lv] + '. ' + (hyWaiting ? 'Captions will switch to Hype once the caption styles load.' : 'Captions switched to Hype') +
+        '; turn Hype edit off to get yours back.</p>';
     }
     return h + '</div>';
   };
@@ -739,10 +741,22 @@
         let snap = null;
         try { snap = L && L.snapshot ? L.snapshot() : null; } catch (e) { snap = null; }
         hySet('caps', snap ? JSON.stringify(snap) : ''); hySet('on', 'true');
-        if (L && L.applyPreset) L.applyPreset('hype');
+        hyWaiting = false;
+        if (L && L.applyPreset && L.applyPreset('hype') === false) {
+          hyWaiting = true;
+          if (!hyWatching && typeof L.onChange === 'function') {      // once the presets arrive, apply it (only while Hype is still on)
+            hyWatching = true;
+            L.onChange(() => {
+              if (!hyWaiting) return;
+              if (!hyOn()) { hyWaiting = false; return; }
+              hyWaiting = false;
+              if (window.captionLook.applyPreset('hype') === false) hyWaiting = true;
+            });
+          }
+        }
       } else {
         const caps = hyCaps();
-        hySet('on', ''); hySet('caps', '');
+        hySet('on', ''); hySet('caps', ''); hyWaiting = false;
         if (L) { if (caps && L.restore) L.restore(caps); else if (L.applyPreset) L.applyPreset('karaoke'); }
       }
     } else if (v.startsWith('level:') && LEVELS.includes(v.slice(6)) && hyOn()) hySet('level', v.slice(6));

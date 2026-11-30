@@ -164,6 +164,44 @@
     ['input', 'change', 'click'].forEach(ev => view.addEventListener(ev, later, true));
     summarize();
 
+    // ---- What Make clips makes, right on the card: how many clips, how many story clips, Hype edit on or off.
+    // The same fields as Advanced and the right-hand bar; this row only makes them easy to find.
+    const opts = document.createElement('div');
+    opts.id = 'make-options'; opts.className = 'mk-opts';
+    const setField = (id, value) => { const el = $(id); if (!el) return; el.value = String(value); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+    const hypeOn = () => !!($('hy-on') && $('hy-on').value === 'true');
+    const chip = (attr, label, on, title) => '<button type="button" class="mk-chip' + (on ? ' on' : '') + '" ' + attr + ' aria-pressed="' + !!on + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + label + '</button>';
+    let optsKey = '';
+    function drawOptions() {
+      const n = Number(($('count') || {}).value) || 4, st = Number(($('stories') || {}).value) || 0, hy = hypeOn();
+      const key = n + '|' + st + '|' + hy;
+      if (key === optsKey) return;
+      optsKey = key;
+      const counts = [2, 4, 6, 8, 12].includes(n) ? [2, 4, 6, 8, 12] : [2, 4, 6, 8, 12].concat(n).sort((x, y) => x - y);
+      opts.innerHTML =
+        '<div class="mk-opt"><b>Clips</b><div class="mk-row">' + counts.map(v => chip('data-mkn="' + v + '"', v, v === n)).join('') + '</div><small>The best single moments.</small></div>' +
+        '<div class="mk-opt"><b>Story clips</b><div class="mk-row">' + [0, 1, 2, 3].map(v => chip('data-mkst="' + v + '"', v === 0 ? 'None' : v, v === st)).join('') + '</div><small>Moments from across the stream cut into one story under a minute.</small></div>' +
+        '<div class="mk-opt"><b>Hype edit</b><div class="mk-row">' + chip('data-mkhy="off"', 'Off', !hy) + chip('data-mkhy="on"', 'On', hy) + '</div><small>Zooms, shakes, sounds, music and Hype captions on every clip.</small></div>';
+    }
+    opts.addEventListener('click', e => {
+      const t = e.target; let b;
+      if ((b = t.closest('[data-mkn]'))) setField('count', b.dataset.mkn);
+      else if ((b = t.closest('[data-mkst]'))) setField('stories', b.dataset.mkst);
+      else if ((b = t.closest('[data-mkhy]'))) {
+        if ((b.dataset.mkhy === 'on') !== hypeOn() && window.HypeFields && HypeFields.rbEvent) HypeFields.rbEvent({ closest: sel => (sel === '[data-hyrb]' ? { dataset: { hyrb: 'on' } } : null) });   // 'on' toggles it
+      } else return;
+      drawOptions(); later();
+    });
+    function placeOptions() {
+      const anchor = $('mode-tiles') || document.querySelector('.make-row') || ($('make') && $('make').closest('.url-row'));
+      if (anchor && opts.previousElementSibling !== anchor) anchor.after(opts);
+      return !!$('mode-tiles');
+    }
+    drawOptions(); placeOptions();
+    let tries = 0;
+    const settle = setInterval(() => { if (placeOptions() || ++tries > 40) clearInterval(settle); }, 250);    // the mode tiles are added a moment later
+    setInterval(drawOptions, 700);        // the right-hand bar or Advanced changed a value
+
     // preview frames arrived: show the frame tab so the facecam and gameplay boxes can be drawn
     const frames = $('frames');
     if (frames) new MutationObserver(() => { if (frames.children.length && !open.current) open('frame'); }).observe(frames, { childList: true });

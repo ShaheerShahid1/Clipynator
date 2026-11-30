@@ -65,7 +65,8 @@
   const busy = new Set();      // clips with an Apply still running in the background
   let pendingOpen = null, exporting = false, sortBest = false, clips = [], file = '', info = null, st = null, original = null, undo = [], redo = [], tab = 'captions';
   let vt = 0, playing = false, curPiece = 0, token = 0, sel = 0;
-  let captionProfiles = {}, profilesReady = false, capPresets = null;
+  let captionProfiles = {}, profilesReady = false, capPresets = null, capLoading = false;
+  const presetWaiters = [];      // EditorApi.onPresets callbacks for the next load of the caption presets
   // Captions tab groups that are open (Presets by default); remembered across clips and visits
   const openGroups = new Set(['presets']);
   try { const g = JSON.parse(localStorage.getItem('neon-editor-capgroups') || 'null'); if (Array.isArray(g)) { openGroups.clear(); g.forEach(x => openGroups.add(String(x))); } } catch (e) { /* ignore */ }
@@ -579,15 +580,19 @@
   const setLook = (k, v) => { st[k] = v; touch(k); };
   const sameVal = (a, b) => String(a == null ? '' : a).toUpperCase() === String(b == null ? '' : b).toUpperCase();
   const presetOn = name => { const p = capPresets && capPresets[name]; return !!p && Object.entries(p).every(([k, v]) => sameVal(st[k], v)); };
+  // false when the presets failed or are not loaded yet (they are fetched again): nothing changed, EditorApi.onPresets says when
   function applyPreset(name) {
-    const p = capPresets && capPresets[name]; if (!p) return;
+    const p = capPresets && capPresets[name]; if (!p) { if (!capPresets) loadCapPresets(); return false; }
     // the look options the preset does not set go back to unset (the style's own look), as on Create clips: Karaoke after Hype has no stars
     commit(() => { for (const k of LOOK_KEYS) if (!(k in p) && st[k] !== '') { st[k] = ''; touch(k); } for (const [k, v] of Object.entries(p)) { st[k] = v; touch(k); } st.captions = true; });
     const tile = document.querySelector('#ed-pane [data-cpreset="' + name + '"]');
     if (tile) { tile.classList.add('just'); setTimeout(() => tile.classList.remove('just'), 900); }
     note('✓ ' + ((CAPTION_PRESETS.find(x => x[0] === name) || [, name])[1]) + ' preset applied. Change any control below to adjust it.');
+    return true;
   }
-  window.EditorApi = { applyPreset, touch, length: () => length(), file: () => file, state: () => st, commit, seek: t => seekTo(t), paint: () => paint() };
+  // f runs once the caption presets are loaded (soon, when they already are)
+  const onPresets = f => { if (typeof f !== 'function') return; if (capPresets) setTimeout(f, 0); else { presetWaiters.push(f); loadCapPresets(); } };
+  window.EditorApi = { applyPreset, onPresets, touch, length: () => length(), file: () => file, state: () => st, commit, seek: t => seekTo(t), paint: () => paint() };
   // a small sample of the preset: its font, colours, outline, shadow, background and how the spoken word shows
   function presetDemo(p) {
     const cs = t => caseText(p.caption_case === 'normal' ? 'mixed' : p.caption_case, t), ow = Number(p.caption_outline_w) || 0;
@@ -978,7 +983,9 @@
     }
   }
   async function loadCapPresets() {
-    try { capPresets = await req('/captions/presets'); } catch (error) { capPresets = null; return; }
+    if (capLoading) return; capLoading = true;
+    try { capPresets = await req('/captions/presets'); } catch (error) { capPresets = null; return; } finally { capLoading = false; }
+    for (const f of presetWaiters.splice(0)) { try { f(); } catch (error) { /* one waiter's problem */ } }
     if (st && tab === 'captions') drawPane();
   }
   async function show() {

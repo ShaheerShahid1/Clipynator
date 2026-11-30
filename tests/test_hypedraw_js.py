@@ -395,21 +395,21 @@ class HypeDrawJs(unittest.TestCase):
 
     def test_sound_names_agree_with_the_library(self):
         import tempfile
-        for ok in ('meme/Bruh (meme).wav', 'basic/boom.wav', 'meme pack/vine-boom_2.mp3', "meme/Oh no! It's #1 & done.WAV"):
+        for ok in ('meme/Bruh (meme).wav', 'basic/boom.wav', 'meme pack/vine-boom_2.mp3', "meme/Oh no! It's #1 & done.WAV", 'meme/a..b.wav'):
             self.assertEqual(hype.cue({'kind': 'zoom', 'at': 1, 'sound': ok})['sound'], ok)
-        for bad in ('../x.wav', 'x.wav', 'a/b/c.wav', 'meme/.hidden.wav', '.meme/x.wav', 'meme/a..b.wav', 'meme/x.exe', 'C:/x.wav',
+        for bad in ('../x.wav', 'x.wav', 'a/b/c.wav', 'meme/.hidden.wav', '.meme/x.wav', 'meme/..', '../meme.wav', 'meme/x.exe', 'C:/x.wav',
                     '/meme/x.wav', 'meme\\x.wav', ' /x.wav', 'meme/x\n.wav', 'm:e/x.wav'):
             with self.assertRaises(ValueError, msg=bad):
                 hype.cue({'kind': 'zoom', 'at': 1, 'sound': bad})
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / 'sounds' / 'meme'
             folder.mkdir(parents=True)
-            names = ['Bruh (meme).wav', 'wait..what.wav', 'ok.wav']
+            names = ['Bruh (meme).wav', 'wait..what.wav', 'ok.wav', 'zero​width.wav']      # the last is not printable
             for name in names:
                 (folder / name).write_bytes(b'RIFF')
             (folder / 'sounds.json').write_text(json.dumps([{'file': n, 'name': n} for n in names]), encoding='utf-8')
             files = [e['file'] for e in hype_sounds.library(tmp)]
-        self.assertEqual(files, ['meme/Bruh (meme).wav', 'meme/ok.wav'])
+        self.assertEqual(files, ['meme/Bruh (meme).wav', 'meme/ok.wav', 'meme/wait..what.wav'])
         for f in files:
             hype.settings({'hype': True, 'hype_cues': [{'kind': 'zoom', 'at': 1, 'sound': f}]})
 
@@ -434,6 +434,119 @@ class HypeDrawJs(unittest.TestCase):
         for name in ('hypedraw.js', 'editor.js'):
             out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)
             self.assertEqual(out.returncode, 0, out.stderr)
+
+        self.assertIn('if (!p) { if (!capPresets) loadCapPresets(); return false; }', editor)     # M4: says when nothing happened
+        self.assertIn('onPresets', editor)
+
+    STAGE2 = [{'at': 2.0, 'dur': 1.5, 'text': 'GOES QUIET'}, {'at': 8.0, 'dur': 1.5, 'text': 'STARTS RECORDING'}]
+
+    def test_stage_edits(self):
+        snap = 'r.push(JSON.parse(JSON.stringify(s.hype_stage)));'
+        got = node(EVENT + 'const s={caption_style:"hype",captions:true};CUR=s;'
+                   'D.load(s,{hype:true,hype_cues:' + json.dumps(CUES) + ',hype_span:10,hype_stage:' + json.dumps(self.STAGE2) + '},{});'
+                   'const r=[],pane0=D.pane(s,{}),scope0=D.scopeProblem(s,"video");'
+                   'D.event(ev({dataset:{hystage:"0"},type:"text",value:"  he is *so* gone {x}  "},"change"),s,commit,()=>{});' + snap +
+                   'D.event(ev({dataset:{hystnudge:"0:1"}},"click"),s,commit,()=>{});' + snap +
+                   'D.event(ev({dataset:{hystnudge:"0:-1"}},"click"),s,commit,()=>{});D.event(ev({dataset:{hystnudge:"0:-1"}},"click"),s,commit,()=>{});' + snap +
+                   'for(let k=0;k<5;k++)D.event(ev({dataset:{hystnudge:"1:1"}},"click"),s,commit,()=>{});' + snap +
+                   'const sent=D.changes(s),scope1=D.scopeProblem(s,"video"),pane1=D.pane(s,{});'
+                   'D.event(ev({dataset:{hystage:"1"},type:"text",value:"   "},"change"),s,commit,()=>{});' + snap +
+                   'D.event(ev({dataset:{hystdel:"0"}},"click"),s,commit,()=>{});' + snap +
+                   'let n=0;const counting=f=>{n++;f();};D.event(ev({dataset:{hystage:"0"},type:"text",value:"x"},"change"),s,counting,()=>{});'
+                   'console.log(JSON.stringify({r,pane0,pane1,sent,scope0,scope1,n,after:D.pane(s,{})}));')
+        r = got['r']
+        self.assertEqual(r[0][0]['text'], 'he is so gone (x)')         # no asterisks, braces made safe, spaces collapsed
+        self.assertEqual(r[0][1], self.STAGE2[1])
+        self.assertAlmostEqual(r[1][0]['at'], 2.25)
+        self.assertAlmostEqual(r[2][0]['at'], 1.75)
+        self.assertAlmostEqual(r[3][1]['at'], 8.5)                     # never past the clip's end (10 s - 1.5 s)
+        self.assertEqual(len(r[4]), 1)                                 # a cleared line goes
+        self.assertEqual(r[5], [])                                     # ✕
+        self.assertEqual(got['n'], 0)                                  # nothing left to edit: no commit
+        for text in ('Stage directions', 'data-hystage="0"', 'value="GOES QUIET"', 'data-hystnudge="0:-1"', 'data-hystnudge="1:1"',
+                     'data-hystdel="1"', '0.25 s earlier', '0:02.0'):
+            self.assertIn(text, got['pane0'])
+        self.assertIn('value="he is so gone (x)"', got['pane1'])
+        self.assertNotIn('Stage directions', got['after'])             # none left: the section goes
+        self.assertEqual(got['sent']['hype_stage'], [{'at': 1.75, 'dur': 1.5, 'text': 'he is so gone (x)'},
+                                                     {'at': 8.5, 'dur': 1.5, 'text': 'STARTS RECORDING'}])
+        hs = hype.settings(got['sent'])                                # the server accepts the edited text
+        self.assertEqual(hs['hype_stage'][0]['text'], 'he is so gone (x)')
+        self.assertEqual(got['scope0'], '')
+        self.assertIn('Only this clip', got['scope1'])                 # stage edits belong to this clip
+
+    def test_stage_edits_commit_through_the_editor(self):
+        got = node(EVENT + 'const s={caption_style:"hype",captions:true};CUR=s;'
+                   'D.load(s,{hype:true,hype_cues:[],hype_span:10,hype_stage:' + json.dumps(self.STAGE2) + '},{});'
+                   'D.event(ev({dataset:{hystnudge:"0:1"}},"click"),s,ctx.window.EditorApi.commit,()=>{});'
+                   'D.event(ev({dataset:{hystage:"1"},value:"NEW"},"change"),s,ctx.window.EditorApi.commit,()=>{});'
+                   'D.event(ev({dataset:{hystdel:"0"}},"click"),s,ctx.window.EditorApi.commit,()=>{});'
+                   'console.log(JSON.stringify({commits:commits.length,stage:s.hype_stage}));')
+        self.assertEqual(got['commits'], 3)                            # one undo step each
+        self.assertEqual(got['stage'], [{'at': 8.0, 'dur': 1.5, 'text': 'NEW'}])
+
+    def test_stage_preview_upper_case(self):
+        got = node(REC_CTX + 'const s={caption_style:"hype",captions:true};CUR=s;'
+                   'D.load(s,{hype:true,hype_cues:[],hype_span:10,hype_stage:[{at:2,dur:1.5,text:"goes quiet"}]},{});'
+                   'D.paint(rec,s,2.5,540,960,false);console.log(JSON.stringify(texts()));')
+        self.assertIn('*GOES QUIET*', got)
+
+    def test_cut_places_stage_and_span_again(self):
+        got = node(REC_CTX + EVENT + 'const s={caption_style:"hype",captions:true,pieces:[{start:0,end:10}]};CUR=s;'
+                   'D.load(s,{hype:true,hype_cues:' + json.dumps(CUES) + ',hype_span:10,hype_stage:' + json.dumps(self.STAGE2) + '},{});'
+                   'const before=D.changes(s);s.pieces=[{start:0,end:4},{start:6,end:10}];const same=D.changes(s);'
+                   's.pieces=[{start:0.5,end:10}];const cut=D.changes(s),pane=D.pane(s,{});'
+                   'D.paint(rec,s,2.5,540,960,false);const drawn=texts();s.pieces=[{start:0,end:10}];'
+                   'console.log(JSON.stringify({before,same,cut,pane,drawn,back:D.changes(s)}));')
+        self.assertIn('hype_stage', got['before'])
+        self.assertEqual(got['before']['hype_span'], 10)
+        for key in ('cut', 'same'):              # a cut (or moved pieces with the same length): the server places both again
+            self.assertNotIn('hype_stage', got[key])
+            self.assertNotIn('hype_span', got[key])
+            self.assertEqual(len(got[key]['hype_cues']), 2)            # the cues still go: owner cues are kept, auto ones re-placed
+        self.assertIn('placed again for the new cut', got['pane'])
+        self.assertNotIn('data-hystage', got['pane'])
+        self.assertFalse([t for t in got['drawn'] if 'GOES QUIET' in str(t)])
+        self.assertIn('hype_stage', got['back'])                        # undone: the saved times are right again
+        hype.settings(got['cut'])
+
+    def test_multi_clip_scope_leaves_hype_caps_out(self):
+        got = node('const s={caption_style:"hype",captions:true};CUR=s;'
+                   'D.load(s,{hype:true,hype_caps:{caption_style:"gta",captions:true},hype_cues:[],hype_span:10},{});'
+                   'console.log(JSON.stringify([D.changes(s,"video"),D.changes(s,"creator"),D.changes(s,"one"),D.changes(s),D.styleChanges(s)]));')
+        video, creator, one, plain, style = got
+        self.assertNotIn('hype_caps', video)
+        self.assertNotIn('hype_caps', creator)
+        self.assertEqual(one['hype_caps'], {'caption_style': 'gta', 'captions': True})
+        self.assertEqual(plain['hype_caps'], {'caption_style': 'gta', 'captions': True})
+        self.assertIn('hype_caps', style)                               # a creator style still saves them for its next clips
+
+    def test_editor_presets_not_loaded_switches_once_they_arrive(self):
+        code = (EVENT + 'let READY=false;const waiters=[];ctx.window.EditorApi.applyPreset=n=>{presets.push(n);if(!READY)return false;'
+                'if(n==="hype"&&CUR){CUR.caption_style="hype";}return true;};ctx.window.EditorApi.onPresets=f=>waiters.push(f);'
+                'const on=s=>D.event(ev({dataset:{hy:"on"},type:"checkbox",checked:true},"change"),s,commit,()=>{});'
+                'const off=s=>D.event(ev({dataset:{hy:"on"},type:"checkbox",checked:false},"change"),s,commit,()=>{});'
+                'const run=()=>{const w=waiters.splice(0);w.forEach(x=>x());return w.length;};')
+        got = node(code + 'const s={caption_style:"karaoke",captions:true};CUR=s;D.load(s,{},{});on(s);'
+                   'const note1=D.pane(s,{}),caps=JSON.parse(JSON.stringify(s.hype_caps)),style1=s.caption_style;READY=true;const ran=run();'
+                   'const note2=D.pane(s,{}),style2=s.caption_style,p1=presets.slice();'
+                   'presets.length=0;READY=false;const t={caption_style:"karaoke",captions:true};CUR=t;D.load(t,{},{});on(t);off(t);READY=true;run();'
+                   'const p2=presets.slice(),style3=t.caption_style;'
+                   'presets.length=0;READY=false;const u={caption_style:"karaoke",captions:true};CUR=u;D.load(u,{},{});on(u);run();'
+                   'console.log(JSON.stringify({note1,caps,style1,ran,note2,style2,p1,p2,style3,note3:D.pane(u,{}),p3:presets}));')
+        self.assertIn('Captions will switch to Hype once the caption styles load.', got['note1'])
+        self.assertNotIn('Captions switched to Hype', got['note1'])
+        self.assertEqual(got['caps'], {'caption_style': 'karaoke', 'captions': True})
+        self.assertEqual(got['style1'], 'karaoke')
+        self.assertEqual(got['ran'], 1)
+        self.assertEqual(got['p1'], ['hype', 'hype'])                   # once more when they arrived
+        self.assertEqual(got['style2'], 'hype')
+        self.assertIn('Captions switched to Hype.', got['note2'])
+        self.assertEqual(got['p2'], ['hype'])       # switched off before they arrived (hype_caps restored, no preset): no retry
+        self.assertEqual(got['style3'], 'karaoke')
+        self.assertEqual(got['p3'], ['hype', 'hype'])
+        self.assertIn('could not be loaded, so your captions stay as they are', got['note3'])
+        self.assertNotIn('Captions switched to Hype', got['note3'])
 
 
 FIELDS = ("const calls=[];const ins={};for(const k of ['hy-on','hy-level','hy-famous','hy-music','hy-caps'])ins[k]={value:''};"

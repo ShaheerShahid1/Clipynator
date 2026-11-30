@@ -133,7 +133,14 @@
   let loadedOn = false, selected = -1, placing = false, placeErr = '', placeSeq = 0, replay = null, curVt = 0, cardShown = false;
   let lastCommit = null, lastRepaint = null, lib = null, libLoading = false, libRetry = 0;
   // what the owner changed by hand in this clip's Hype edit (cues, ending line) since it was opened, and what it was opened with
-  let edited = { cues: false, end: false }, loadedCues = 'null', loadedEnd = 'null';
+  let edited = { cues: false, end: false, stage: false }, loadedCues = 'null', loadedEnd = 'null';
+  // the clip's pieces as opened: once they change (a cut or trim), Export drops the stage directions and the span, as the
+  // server does, so both are placed again for the new cut (the preview stops drawing the old ones)
+  let loadedPieces = 'null';
+  const piecesSig = st => JSON.stringify(st && Array.isArray(st.pieces) ? st.pieces.map(p => [Number(p.start), Number(p.end)]) : null);
+  const recut = st => !!st && Array.isArray(st.pieces) && piecesSig(st) !== loadedPieces;
+  // switching Hype on while the Editor's caption presets are not loaded yet: the hype preset is applied once they arrive
+  let capsWaiting = false, capsMissing = false, capsSeq = 0;
   const LIB_RETRY_MS = 30000;
   const snd = { last: null, playing: false, cache: new Map() };
   const level = st => (LEVELS.includes(st.hype_level) ? st.hype_level : 'medium');
@@ -155,7 +162,8 @@
     st.hype_span = s.hype_span != null && isFinite(Number(s.hype_span)) ? Number(s.hype_span) : null;
     loadedOn = st.hype;
     selected = -1; placing = false; placeErr = ''; placeSeq++; replay = null; cardShown = false;
-    edited = { cues: false, end: false }; loadedCues = cuesSig(st.hype_cues); loadedEnd = JSON.stringify(st.hype_end);
+    edited = { cues: false, end: false, stage: false }; loadedCues = cuesSig(st.hype_cues); loadedEnd = JSON.stringify(st.hype_end);
+    loadedPieces = piecesSig(st); capsWaiting = capsMissing = false; capsSeq++;
     stopSounds(); snd.last = null; snd.playing = false;
   }
   const cuesSig = cues => JSON.stringify(Array.isArray(cues) ? cues.map(cleanCue) : null);
@@ -164,9 +172,9 @@
   function scopeProblem(st, scope) {
     if (!st || st.hype !== true || !scope || scope === 'one') return '';
     const cues = cueList(st), changedCues = cuesSig(st.hype_cues) !== loadedCues;
-    const byHand = edited.cues || edited.end || (changedCues && cues.some(c => c.auto !== true)) ||
+    const byHand = edited.cues || edited.end || edited.stage || (changedCues && cues.some(c => c.auto !== true)) ||
       (loadedEnd !== 'null' && JSON.stringify(st.hype_end) !== loadedEnd);
-    return byHand ? 'Your Hype effect and ending edits belong to this clip. Pick "Only this clip" to export them.' : '';
+    return byHand ? 'Your Hype effect, ending and stage edits belong to this clip. Pick "Only this clip" to export them.' : '';
   }
 
   function cleanCue(c) {
@@ -182,19 +190,22 @@
   const cleanStage = x => ({ at: round3(clamp(Number(x.at) || 0, 0, 600)), dur: round3(clamp(Number(x.dur) || 2, .5, 4)), text: textField(String(x.text || '').replace(/\*/g, ''), 30) });
 
   // what Export sends: {} for a clip that never had Hype and was not switched on; {hype:false} when switched off; else the
-  // settings and (for this clip only) its cues placed for this length, the ending line and the stage directions
+  // settings and (for this clip only) the captions to give back, its cues placed for this length, the ending line and the
+  // stage directions. After a cut or trim the span and the stage directions stay out: the server places both again for the new cut.
   function changes(st, scope) {
     if (!st || st.hype === undefined) return {};
     if (st.hype !== true) return loadedOn ? { hype: false } : {};
     const L = len(), out = { hype: true, hype_level: level(st), hype_famous: st.hype_famous === true, hype_music: music(st) };
+    // cues and saved captions belong to one clip: other clips place their own and keep their own hype_caps (the server)
+    if (scope && scope !== 'one') return out;
     if (isObj(st.hype_caps)) out.hype_caps = Object.assign({}, st.hype_caps);
-    if (scope && scope !== 'one') return out;                   // cues belong to one clip: other clips place their own
+    const cut = recut(st);
     if (Array.isArray(st.hype_cues)) {
       out.hype_cues = st.hype_cues.filter(c => c.at < L).slice(0, MAX_CUES).map(cleanCue);
-      out.hype_span = round3(L);
+      if (!cut) out.hype_span = round3(L);
     }
     if (isObj(st.hype_end)) out.hype_end = cleanEnd(st.hype_end);
-    if (Array.isArray(st.hype_stage)) out.hype_stage = st.hype_stage.filter(x => x.at < L).slice(0, 3).map(cleanStage);
+    if (!cut && Array.isArray(st.hype_stage)) out.hype_stage = st.hype_stage.filter(x => x.at < L).slice(0, 3).map(cleanStage);
     return out;
   }
   // a creator style gets only the style keys
@@ -302,16 +313,28 @@
   }
   function switchOn(st, commit) {
     const a = api();
+    capsWaiting = capsMissing = false;
     commit(() => {
       st.hype = true;
       st.hype_caps = captionKeys(st);
-      if (a && typeof a.applyPreset === 'function') a.applyPreset('hype');
+      // the Editor's applyPreset says false when its caption presets failed or are not loaded yet
+      if (a && typeof a.applyPreset === 'function' && a.applyPreset('hype') === false) capsWaiting = true;
     });
+    if (capsWaiting && typeof a.onPresets === 'function') {
+      const seq = ++capsSeq, f = a.file();
+      a.onPresets(() => {              // the presets arrived: one more try, only while this clip still has Hype on
+        const b = api(), s = current(st);
+        if (seq !== capsSeq || !capsWaiting || !b || b.file() !== f) return;
+        capsWaiting = false;
+        if (s && s.hype === true && b.applyPreset('hype') === false) capsMissing = true;      // loaded, but no hype preset
+        redrawPane(current(st));
+      });
+    }
     if (!cueList(st).length) place(st, []); else repaint();
   }
   function switchOff(st, commit) {
     const a = api(), touch = k => { if (a && typeof a.touch === 'function') a.touch(k); };
-    placeSeq++; placing = false;
+    placeSeq++; placing = false; capsWaiting = capsMissing = false; capsSeq++;
     commit(() => {
       st.hype = false;
       const caps = isObj(st.hype_caps) ? st.hype_caps : null;
@@ -357,6 +380,14 @@
     edited.cues = true;
     commit(() => { fn(c); c.auto = false; st.hype_cues = cues.slice().sort(byAt); selected = st.hype_cues.indexOf(c); });
   }
+  // a stage direction: its text, its time (± 0.25 s, never past the clip's end) or gone; fn changes a copy, null deletes it
+  const stageList = st => (st && Array.isArray(st.hype_stage) ? st.hype_stage : []);
+  function editStage(st, i, commit, fn) {
+    const list = stageList(st);
+    if (!list[i]) return;
+    edited.stage = true;
+    commit(() => { const next = list.map(x => Object.assign({}, x)); next[i] = fn(next[i]); st.hype_stage = next.filter(Boolean).sort(byAt); });
+  }
 
   // ---------- the ending card replay ("Preview ending") and the stage, all repainted through the editor
   function repaint() {
@@ -394,6 +425,13 @@
       } else if ((b = t.closest('[data-hysel]'))) {
         const i = Number(b.dataset.hysel), c = cueList(st)[i];
         if (c) { selected = i; const a = api(); if (a && typeof a.seek === 'function') a.seek(c.at); redrawPane(st); play(c.sound); }
+      } else if ((b = t.closest('[data-hystnudge]'))) {
+        const [i, d] = String(b.dataset.hystnudge).split(':').map(Number), L = len();
+        editStage(st, i, commit, g => Object.assign(g, { at: round3(clamp(Number(g.at) + d * .25, 0, Math.max(0, round3(L - (Number(g.dur) || 2))))) }));
+      } else if ((b = t.closest('[data-hystdel]'))) editStage(st, Number(b.dataset.hystdel), commit, () => null);
+      else if ((b = t.closest('[data-hystsel]'))) {
+        const g = stageList(st)[Number(b.dataset.hystsel)], a = api();
+        if (g && a && typeof a.seek === 'function') a.seek(Number(g.at));
       } else if ((b = t.closest('[data-hy]'))) {
         const k = b.dataset.hy;
         if (k === 'replace') replace(st);
@@ -409,6 +447,9 @@
     } else if ((b = t.closest('[data-hyemo]'))) {
       const v = t.value;
       if (EMOJI.includes(v)) editCue(st, Number(b.dataset.hyemo), commit, c => { c.emoji = v; });
+    } else if ((b = t.closest('[data-hystage]'))) {           // cleared: that stage direction goes
+      const i = Number(b.dataset.hystage), g = stageList(st)[i], v = textField(String(t.value || '').replace(/\*/g, ''), 30);
+      if (g && v !== g.text) editStage(st, i, commit, x => (v ? Object.assign(x, { text: v }) : null));
     } else if ((b = t.closest('[data-hy]'))) {
       const k = b.dataset.hy;
       if (k === 'on') { if (t.checked && st.hype !== true) switchOn(st, commit); else if (!t.checked && st.hype === true) switchOff(st, commit); }
@@ -436,7 +477,7 @@
     x.fillStyle = '#23262d';
     for (let s = 5; s < L; s += 5) x.fillRect(Math.round(X(s)), h - 6 * dpr, Math.max(1, dpr), 6 * dpr);
     x.fillStyle = '#ffffff2a';
-    for (const g of (Array.isArray(st.hype_stage) ? st.hype_stage : [])) x.fillRect(X(g.at), h - 10 * dpr, Math.max(2, X(g.at + g.dur) - X(g.at)), 4 * dpr);
+    for (const g of (recut(st) ? [] : stageList(st))) x.fillRect(X(g.at), h - 10 * dpr, Math.max(2, X(g.at + g.dur) - X(g.at)), 4 * dpr);
     cueList(st).forEach((q, i) => {
       const on = i === selected, x0 = X(q.at), ww = Math.max(5 * dpr, X(q.at + cueDur(q)) - x0), y0 = h * .22, hh = h * .5;
       x.fillStyle = on ? ORANGE : MARK[q.kind] || '#fff';
@@ -495,6 +536,8 @@
       '.hy-cue{display:flex;align-items:center;gap:4px;border:1px solid #26292f;border-radius:10px;padding:3px 4px;background:#111317}' +
       '.hy-cue .hy-t{flex:1 1 auto;min-width:0;background:none;border:0;color:inherit;text-align:left;cursor:pointer;font-size:12px;padding:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '.hy-cue .mini-btn{padding:2px 8px;min-width:0}.hy-cue .ed-sel{width:auto;max-width:120px;font-size:12px;padding:3px 4px}.hy-cue .hy-emsel{max-width:56px}' +
+      '.hy-cue .hy-stext{flex:1 1 auto;min-width:0;width:auto;font-size:12px;padding:3px 6px;text-transform:uppercase}.hy-cue .hy-at{font-variant-numeric:tabular-nums}' +
+      'html body #clip-editor-view .hy-pane .hy-stext:focus{border-color:#ff6a3d!important;outline:none}' +
       'html body #clip-editor-view .hy-pane .ed-chip.on,html body #clip-editor-view .hy-pane .hy-cue.on{background:#ff6a3d!important;border-color:#ff6a3d!important;color:#ffffff!important;font-weight:700}' +
       'html body #clip-editor-view .hy-pane .hy-cue .hy-t{background:transparent!important;border:0!important;box-shadow:none!important}' +
       'html body #clip-editor-view .hy-pane .hy-cue.on .hy-t{color:#ffffff!important;font-weight:700}' +
@@ -535,13 +578,31 @@
       '<button type="button" class="mini-btn" data-hynudge="' + i + ':1" title="0.1 s later" aria-label="0.1 s later">+</button>' +
       soundSelect(st, c, i) + '<button type="button" class="mini-btn" data-hydel="' + i + '" title="Remove this effect" aria-label="Remove">✕</button></div>';
   }
+  // the stage directions (*STARTS RECORDING*): text, time ± 0.25 s, delete. Shown only when the clip has some.
+  function stagePane(st) {
+    const list = stageList(st);
+    if (!list.length) return '';
+    let h = '<h4>Stage directions</h4>';
+    if (recut(st)) return h + '<p class="hy-hint">You cut this clip, so the stage directions are placed again for the new cut when you export.</p>';
+    return h + '<div class="hy-cues hy-stage">' + list.map((g, i) => '<div class="hy-cue">' +
+      '<button type="button" class="mini-btn hy-at" data-hystsel="' + i + '" title="Jump here">' + fmt(Number(g.at) || 0) + '</button>' +
+      '<input type="text" class="ed-text hy-stext" data-hystage="' + i + '" maxlength="30" value="' + esc(g.text) + '" aria-label="Stage direction">' +
+      '<button type="button" class="mini-btn" data-hystnudge="' + i + ':-1" title="0.25 s earlier" aria-label="0.25 s earlier">−</button>' +
+      '<button type="button" class="mini-btn" data-hystnudge="' + i + ':1" title="0.25 s later" aria-label="0.25 s later">+</button>' +
+      '<button type="button" class="mini-btn" data-hystdel="' + i + '" title="Remove this stage direction" aria-label="Remove">✕</button></div>').join('') +
+      '</div><p class="hy-hint">Clear a line to remove it.</p>';
+  }
   function pane(st, info) {
     css(); loadLib();
     st = st || {};
     const on = st.hype === true;
     let h = '<div class="hy-pane"><label class="ed-chk hy-switch"><input type="checkbox" data-hy="on"' + (on ? ' checked' : '') + '> <b>Hype edit</b></label>';
     if (!on) return h + '<p class="hy-hint">Adds zooms, shakes, flashes, emoji, sounds, music and an ending card, placed for you.</p></div>';
-    if (isObj(st.hype_caps)) h += '<p class="hy-note">Captions switched to Hype. Turn Hype edit off to get your previous captions back.</p>';
+    if (isObj(st.hype_caps)) {
+      h += '<p class="hy-note">' + (capsWaiting ? 'Captions will switch to Hype once the caption styles load.' :
+        capsMissing ? 'The Hype caption style could not be loaded, so your captions stay as they are.' : 'Captions switched to Hype.') +
+        ' Turn Hype edit off to get your previous captions back.</p>';
+    }
     const lv = level(st), end = isObj(st.hype_end) ? st.hype_end : { text: '', emoji: '' }, cues = cueList(st);
     h += '<h4>Strength</h4><div class="ed-row">' + LEVELS.map(k => chip('data-hylevel', k, LEVEL_INFO[k][0], lv === k)).join('') + '</div>' +
       '<p class="hy-hint">' + LEVEL_INFO[lv][1] + '</p>' +
@@ -551,7 +612,7 @@
       '" aria-label="Ending line"><div class="ed-row hy-emo">' + EMOJI.map(m => chip('data-hyemoji', m, m, end.emoji === m)).join('') +
       '<button type="button" class="mini-btn" data-hy="preview-end"' + (endText(st) ? '' : ' disabled') + '>Preview ending</button></div>' +
       (endText(st) ? (st.loop_end === true ? '<p class="hy-hint">The loop ending is on, so there is no ending card.</p>' : '') : '<p class="hy-hint">No ending card.</p>') + '</div>' +
-      '<h4>Effects</h4>';
+      stagePane(st) + '<h4>Effects</h4>';
     if (placing) h += '<p class="hy-note hy-wait">Placing effects…</p>';
     if (placeErr) h += '<p class="hy-note">✗ ' + esc(placeErr) + '</p>';
     h += '<canvas class="hy-tl" data-hytl width="600" height="96" aria-label="Effects timeline" title="Drag a mark to move that effect. Click empty space to jump there."></canvas>' +
@@ -682,10 +743,10 @@
       }
       n++;
     }
-    if (st.captions !== false) {
-      for (const g of (Array.isArray(st.hype_stage) ? st.hype_stage : [])) {
+    if (st.captions !== false && !recut(st)) {          // after a cut the export places them again: the old times would mislead
+      for (const g of stageList(st)) {
         if (!(vt >= g.at && vt < g.at + g.dur)) continue;
-        const text = '*' + String(g.text || '').replace(/\*/g, '') + '*';
+        const text = '*' + String(g.text || '').replace(/\*/g, '').toUpperCase() + '*';        // captions.stage_events: upper case
         let px = 64; ctx.font = px + 'px ' + TEXT_FONT;
         const w = ctx.measureText(text).width; if (w > 960) { px = px * 960 / w; ctx.font = px.toFixed(2) + 'px ' + TEXT_FONT; }
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';

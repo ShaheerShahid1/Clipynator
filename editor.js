@@ -252,7 +252,7 @@
   }
   function togglePlay() {
     if (!st) return; const v = $('ed-src');
-    if (playing) { playing = false; v.pause(); $('ed-play').textContent = '▶'; return; }
+    if (playing) { playing = false; v.pause(); $('ed-play').textContent = '▶'; paint(); return; }      // paint: the Hype music and cue sounds stop with the video
     if (vt >= length() - 0.05) seekTo(0);
     playing = true; v.volume = clamp(st.voice_volume, 0, 1); v.play().catch(() => { playing = false; }); $('ed-play').textContent = '❚❚'; loop();
   }

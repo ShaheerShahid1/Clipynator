@@ -273,7 +273,7 @@
   // ---------- the music bed in the preview: GET /hype/music_pick says which track the clip's choice plays (Auto: the same pick as
   // the export), then one <audio> follows the video: from hype_music_start + the playhead, at the bed volume x the music volume x
   // the volume point level there. Paused with the video; re-synced when it drifts more than .3 s.
-  const bed = { want: '', track: null, audio: null, loading: false, listening: false };
+  const bed = { want: '', track: null, audio: null, loading: false, listening: false, beat: 0 };
   function stopBed() { bed.listening = false; if (bed.audio) { try { bed.audio.pause(); } catch (e) { /* gone */ } } }
   function resolveBed(st) {
     const a = api(), file = a && typeof a.file === 'function' ? a.file() : '', key = file + '|' + music(st);
@@ -291,6 +291,8 @@
         redrawPane(current(null));
       }).catch(() => { if (bed.want === key) { bed.loading = false; redrawPane(current(null)); } });
   }
+  // the preview stopped without a last paint (paused, another page, another clip): the music stops within half a second
+  if (typeof setInterval === 'function') setInterval(() => { const a = bed.audio; if (a && !a.paused && !bed.listening && Date.now() - bed.beat > 500) stopBed(); }, 250);
   function musicStart(st) { return st && st.hype_music_start != null ? Number(st.hype_music_start) : 0; }
   function bedSync(st, vt, playing) {
     resolveBed(st);
@@ -298,7 +300,7 @@
     if (!a) return;
     if (!playing && bed.listening) return;                     // "Listen" plays the track on its own while the video is paused
     if (!playing || music(st) === 'none') { if (!a.paused) stopBed(); return; }
-    bed.listening = false;
+    bed.listening = false; bed.beat = Date.now();
     const vol = st.hype_music_vol != null ? Number(st.hype_music_vol) : 1;
     a.volume = clamp(MUSIC_BED * vol * musicLevel(st, vt), 0, 1);
     let want = musicStart(st) + vt;

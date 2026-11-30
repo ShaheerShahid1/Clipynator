@@ -85,6 +85,21 @@ class Settings(unittest.TestCase):
         self.assertEqual(hype.settings({'hype': True, 'hype_music': 'none'})['hype_music'], 'none')
         self.assertEqual(hype.settings({'hype': True})['hype_music'], 'auto')
 
+    def test_double_dots_inside_a_name_are_fine(self):
+        # real library tracks: only a whole '.' or '..' part could climb out of data/sounds/music
+        for name in ('Emotional/lucid..mp3', 'Instrumental Reflection/Gibran Alcocer - Idea 22 [Sped up] Ew..mp3', 'a...b.wav'):
+            with self.subTest(name=name):
+                self.assertTrue(hype.music_name(name))
+                self.assertEqual(hype.settings({'hype': True, 'hype_music': name})['hype_music'], name)
+        for name in ('../x.mp3', 'a/../b.mp3', './x.mp3', 'a/./x.mp3', '../a', 'Funny/..', 'x/.hidden.mp3'):
+            with self.subTest(name=name):
+                self.assertFalse(hype.music_name(name))
+        self.assertTrue(hype.sound_name('meme/wow...wav'))
+        self.assertTrue(hype.sound_name('my..pack/x.wav'))
+        for name in ('../x.wav', 'basic/../x.wav', './x.wav', '../basic.wav', 'basic/..'):
+            with self.subTest(name=name):
+                self.assertFalse(hype.sound_name(name))
+
     def test_cue_normalised(self):
         self.assertEqual(hype.cue({'kind': 'zoom', 'at': 1}),
                          {'kind': 'zoom', 'at': 1.0, 'dur': .87, 'sound': None, 'focus': 'middle', 'auto': False})

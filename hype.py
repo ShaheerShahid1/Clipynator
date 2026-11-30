@@ -97,23 +97,24 @@ def cue(value):
 
 def music_name(value):
     """True for a track path relative to data/sounds/music: 'file.mp3' or 'Mood folder/file.mp3' (one folder deep), with no
-    '..', no ':' or '\\', no leading '/', no hidden part and an allowed extension. Existence is checked where it is played."""
-    if not isinstance(value, str) or not value or len(value) > 255 or '..' in value or ':' in value or '\\' in value:
+    '.' or '..' part, no ':' or '\\', no leading '/', no hidden part and an allowed extension ('lucid..mp3' is fine: only a
+    whole '..' part climbs out). Existence and containment are checked where it is played (hype_sounds._music_path)."""
+    if not isinstance(value, str) or not value or len(value) > 255 or ':' in value or '\\' in value:
         return False
     parts = value.split('/')
-    if len(parts) > 2 or any(not p.strip() or p.startswith('.') or not p.isprintable() for p in parts):
+    if len(parts) > 2 or any(not p.strip() or p in ('.', '..') or p.startswith('.') or not p.isprintable() for p in parts):
         return False
     return value.lower().endswith(MUSIC_EXT)
 
 
 def sound_name(value):
     """True for a sound path relative to data/sounds: '<pack>/<file>' (exactly one folder, so 'meme/Bruh (meme).wav' too),
-    with the same rules as music_name: no '..', ':' or '\\', no leading '/', no hidden or blank part, printable, an allowed
-    extension. hype_sounds.library lists only names that pass; existence and containment are checked where it is played."""
-    if not isinstance(value, str) or not value or len(value) > 255 or '..' in value or ':' in value or '\\' in value:
+    with the same rules as music_name: no '.' or '..' part, no ':' or '\\', no leading '/', no hidden or blank part, printable,
+    an allowed extension. hype_sounds.library lists only names that pass; existence and containment are checked where it is played."""
+    if not isinstance(value, str) or not value or len(value) > 255 or ':' in value or '\\' in value:
         return False
     parts = value.split('/')
-    if len(parts) != 2 or any(not p.strip() or p.startswith('.') or not p.isprintable() for p in parts):
+    if len(parts) != 2 or any(not p.strip() or p in ('.', '..') or p.startswith('.') or not p.isprintable() for p in parts):
         return False
     return value.lower().endswith(SOUND_EXT)
 

@@ -156,6 +156,16 @@ class Library(Temp):
         (music / 'bad.mp3').write_text('junk')
         self.assertIsNone(hype_sounds.music_for(self.d, 'bad.mp3', 's'))
 
+    def test_music_names_with_dots_are_listed_and_play(self):
+        music = hype_sounds.sounds_dir(self.d) / 'music'
+        (music / 'Emotional').mkdir(parents=True)
+        tone(music / 'Emotional' / 'lucid..mp3', .5)
+        tone(music / 'Ew..wav', .5)
+        tone(music / 'Emotional' / 'zero​width.wav', .5)        # not printable: music_name refuses it, so it is not offered
+        self.assertEqual(hype_sounds.music_tracks(self.d), ['Emotional/lucid..mp3', 'Ew..wav'])
+        for name in hype_sounds.music_tracks(self.d):
+            self.assertEqual(hype_sounds.music_for(self.d, name, 's').relative_to(music).as_posix(), name)
+
     def test_music_mood_folders(self):
         music = hype_sounds.sounds_dir(self.d) / 'music'
         for rel in ('Funny/f1.wav', 'Funny/f2.wav', 'Dark Vibe/d (live) #2.wav', 'best/b.wav', 'top.wav', 'Funny/Deep/x.wav'):

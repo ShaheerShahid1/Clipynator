@@ -199,7 +199,8 @@ def _is_track(path):
 
 
 def music_tracks(data):
-    """Music files relative to data/sounds/music: 'file.mp3' at the top and 'Mood/file.mp3' one folder deep, sorted."""
+    """Music files relative to data/sounds/music: 'file.mp3' at the top and 'Mood/file.mp3' one folder deep, sorted. Only names
+    hype.music_name accepts are listed, so the menu never offers a track that Apply would refuse."""
     folder = sounds_dir(data) / 'music'
     if not folder.is_dir():
         return []
@@ -209,7 +210,7 @@ def music_tracks(data):
             out.extend(f'{p.name}/{q.name}' for q in p.iterdir() if _is_track(q))
         elif _is_track(p):
             out.append(p.name)
-    return sorted(out)
+    return sorted(name for name in out if hype.music_name(name))
 
 
 def _music_path(data, name):

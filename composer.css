@@ -153,3 +153,20 @@ html body .opt-layout label.check{display:flex!important;flex-direction:row!impo
 html body .opt-layout label.check input{position:static;margin:0;flex:none;width:auto;display:inline-block}
 .opt-hand #analyze{margin-top:4px}
 @media (max-width:760px){.opt-grid{grid-template-columns:1fr}}
+
+/* Advanced tabs: named sections (opt-sec, inside a panel) and whole collapsed rows (opt-wrap) */
+.opt-sec{border:1px solid #26292f;border-radius:14px;background:#111317;margin-top:10px}
+.opt-sec>summary{cursor:pointer;padding:12px 14px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;list-style:none}
+.opt-sec>summary::-webkit-details-marker{display:none}
+.opt-sec>summary::before{content:'\25B8';color:#ff6a3d;font-size:12px}
+.opt-sec[open]>summary::before{content:'\25BE'}
+.opt-sec>summary b{font-size:14px}
+.opt-sec>summary span{color:#8b90a0;font-size:12px}
+.opt-sec-body{padding:2px 14px 14px}
+.opt-sec-body>:first-child{margin-top:0}
+.opt-wrap>section.panel{border:0!important;background:none!important;padding:0!important;margin:10px 0 0!important;box-shadow:none!important}
+.opt-wrap.opt-hand #analyze{margin-top:10px}
+html body #adv .copy-grid label:has(>input[type=checkbox]),html body #adv .opt-sec-body label.toggle{display:flex!important;flex-direction:row!important;align-items:center;justify-content:flex-start;gap:8px;text-align:left}
+html body #adv .copy-grid label>input[type=checkbox],html body #adv .opt-sec-body label.toggle>input[type=checkbox]{position:static;margin:0;flex:none;width:auto;display:inline-block}
+.opt-sec-body #cl-block>.cl-head,.opt-sec-body #cl-block>.cl-intro{display:none}
+.opt-sec-body #cl-block{border:0;padding:0;margin:0;background:none}

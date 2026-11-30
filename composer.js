@@ -198,9 +198,8 @@
       }
       // "Find highlights": the pick-by-hand flow, beside the transcript tools
       if (panes.search && analyze) {
-        const hand = document.createElement('section'); hand.className = 'panel opt-hand';
-        hand.innerHTML = '<div class="section-head"><h2>Pick moments by hand</h2><span class="muted">Lists the candidates so you can review each one before making clips</span></div>';
-        hand.append(analyze);
+        const hand = wrap('Pick moments by hand', 'lists the candidates so you can review each one before making clips', [analyze]);
+        hand.classList.add('opt-hand');
         if (analyzeNote && analyzeNote.classList.contains('muted')) analyzeNote.remove();
         panes.search.prepend(hand);
       }
@@ -214,6 +213,75 @@
       }
     }
     setTimeout(tidyAdvanced, 0);
+
+    // The other tabs, the same way: named sections, the rarely used ones closed.
+    // sec(): a section inside a panel. wrap(): a whole collapsed row (the look of the queue and Cloud AI rows).
+    function sec(title, hint, nodes, isOpen) {
+      const d = document.createElement('details'); d.className = 'opt-sec'; d.open = !!isOpen;
+      d.innerHTML = '<summary><b>' + title + '</b>' + (hint ? '<span>' + hint + '</span>' : '') + '</summary><div class="opt-sec-body"></div>';
+      nodes.filter(Boolean).forEach(n => d.lastChild.append(n));
+      return d;
+    }
+    function wrap(title, hint, nodes, isOpen) {
+      const d = document.createElement('details'); d.className = 'panel opt-wrap'; d.open = !!isOpen;
+      d.innerHTML = '<summary><b>' + title + '</b>' + (hint ? ' <span class="muted">\u00b7 ' + hint + '</span>' : '') + '</summary>';
+      nodes.filter(Boolean).forEach(n => d.append(n));
+      return d;
+    }
+    let tidyMore = 0;
+    function tidyTabs() {
+      const cap = $('cl-block') && $('cl-block').closest('section.panel'), sp = $('style-panel');
+      if ((!cap || !sp || !$('fr-row') || !$('hd-in')) && ++tidyMore < 14) { setTimeout(tidyTabs, 300); return; }     // parts are added by other scripts
+      // Captions & heading
+      if (cap && !cap.dataset.tidy) {
+        cap.dataset.tidy = '1';
+        const kids = [...cap.children], head = cap.querySelector(':scope > .section-head'), styles = cap.querySelector(':scope > .caption-styles');
+        const look = $('cl-block'), copy = cap.querySelector(':scope > .copy-grid'), post = $('post-caption') && $('post-caption').closest('section.panel > label');
+        const timing = kids.filter(k => ![head, styles, look, copy, post].includes(k));
+        cap.append(
+          sec('Caption look', 'Pick a preset, then change any part of it.', [look], true),
+          sec('Opening heading', 'The line shown at the start of the clip, and how it looks.', [copy], true),
+          sec('All base caption styles', 'The built-in styles the presets start from.', [styles], false),
+          sec('Language, timing and subtitle files', 'Spoken language, word animation, import or paste subtitles, shift the timing.', timing, false),
+          sec('Post text', 'The text that goes out with the clip.', [post], false));
+        const h2 = head && head.querySelector('h2'); if (h2) h2.textContent = 'Captions & heading';
+      }
+      // Style extras
+      if (sp && !sp.dataset.tidy) {
+        sp.dataset.tidy = '1';
+        const row = id => { const e = $(id); return e ? e.closest('#style-panel > .controls') : null; };
+        const note = sp.querySelector(':scope > .import-note'), noteWith = note && note.previousElementSibling;
+        const reset = row('st-reset'), parts = [
+          ['Template', 'A ready-made look around the clip.', row('st-template')],
+          ['Background card', 'Colour or blur behind the clip, with padding and round corners.', row('st-bg-mode')],
+          ['Watermark', 'Your logo on every clip.', row('st-wm-file')],
+          ['Credit and outro', 'A credit line and an ending card.', row('st-credit')],
+          ['Music (your own file)', 'A track under the clip. Hype edit picks its own music.', row('st-music-file')],
+          ['Facecam frame', 'A border around the facecam.', $('fr-row')]];
+        parts.forEach(([title, hint, node]) => { if (node) sp.append(sec(title, hint, [node, noteWith === node ? note : null], false)); });
+        if (note && note.parentElement === sp) sp.append(note);
+        if (reset) sp.append(reset);
+        const h2 = sp.querySelector('.section-head h2'); if (h2) h2.textContent = 'Style extras';
+      }
+      // Transcript & review: the transcript search as a collapsed row like the two beside it
+      const tr = $('tr-query') && $('tr-query').closest('section.panel');
+      if (tr && !tr.dataset.tidy && panes.search) {
+        tr.dataset.tidy = '1';
+        const h2 = tr.querySelector(':scope > h2'), box = wrap(h2 ? h2.textContent.trim() : 'Find a passage in the transcript', 'search the whole talk and jump to a moment', []);
+        tr.before(box); box.append(tr); if (h2) h2.hidden = true;
+      }
+      // Streams & tools: Live clipping as a collapsed row too (opened while a live session runs)
+      const live = $('live-panel');
+      if (live && !live.dataset.tidy) {
+        live.dataset.tidy = '1';
+        const box = wrap('\u26a1 Live clipping', 'clip a stream while it is live', []), liveBox = $('live-box');
+        live.before(box); box.append(live);
+        const lh = live.querySelector(':scope > .section-head'); if (lh) lh.hidden = true;
+        const sync = () => { if (liveBox && !liveBox.hidden) box.open = true; };
+        sync(); if (liveBox) new MutationObserver(sync).observe(liveBox, { attributes: true, attributeFilter: ['hidden'] });
+      }
+    }
+    setTimeout(tidyTabs, 200);
 
     // ---- What Make clips makes, right on the card: how many clips, how many story clips, Hype edit on or off.
     // The same fields as Advanced and the right-hand bar; this row only makes them easy to find.

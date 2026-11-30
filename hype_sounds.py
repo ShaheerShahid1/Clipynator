@@ -13,15 +13,35 @@ import hype
 
 log = logging.getLogger(__name__)
 
-BASICS = {'whoosh': .45, 'boom': .9, 'impact': .5, 'riser': 1.2, 'ding': 1.0, 'pop': .15, 'sting': 1.2}
+BASICS = {'whoosh': .5, 'swish': .28, 'boom': 1.1, 'bass': .8, 'impact': .6, 'zoomin': .35, 'camera': .25, 'glitch': .5,
+          'riser': 1.2, 'ding': 1.0, 'pop': .15, 'sting': 1.2}
+BASICS_VERSION = 2          # bump when a recipe changes: ensure_basics then makes every basic again
+# extra tags a basic is found by (its own name is always a tag): what each kind of cue looks for (hype.SOUND_TAGS)
+BASIC_TAGS = {'swish': ('whoosh', 'flash'), 'bass': ('boom', 'impact'), 'zoomin': ('whoosh',), 'camera': ('flash',),
+              'glitch': ('impact',)}
 _LIMIT = 'alimiter=limit=0.85:level=disabled'                  # -1.4 dBFS peak ceiling, no auto-levelling
-_WHOOSH = ('anoisesrc=d=0.45:c=pink:r=48000:a=0.9', 'lowpass=f=3200,highpass=f=300,volume=4,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.25')
+_NOISE = '(random(0)*2-1)'
+# Layered, saturated designs (tanh soft-clips the low end so a boom reads on phone speakers; noise transients give the attack)
 _RECIPES = {
-    'whoosh': _WHOOSH,
-    'boom': ("aevalsrc='0.9*sin(2*PI*(110*t-60*t*t))*exp(-4*t)':d=0.9:s=48000", 'afade=t=in:d=0.004,afade=t=out:st=0.78:d=0.12'),
-    'impact': ("aevalsrc='0.8*sin(2*PI*(180*t-150*t*t))*exp(-9*t)+0.3*(random(0)*2-1)*exp(-30*t)':d=0.5:s=48000",
-               'afade=t=in:d=0.002,afade=t=out:st=0.4:d=0.1'),
-    'riser': ("aevalsrc='0.6*sin(2*PI*(200*t+330*t*t))*(t/1.2)':d=1.2:s=48000", 'volume=1.5,afade=t=out:st=1.12:d=0.08'),
+    'whoosh': ('anoisesrc=d=0.5:c=pink:r=48000:a=1',
+               'highpass=f=250,lowpass=f=6000,bandpass=f=1400:width_type=o:w=2.4,aphaser=type=t:speed=2:decay=0.5,volume=14,'
+               'afade=t=in:curve=exp:d=0.3,afade=t=out:st=0.3:d=0.2'),
+    'swish': ('anoisesrc=d=0.28:c=white:r=48000:a=1',
+              'highpass=f=1800,lowpass=f=9000,volume=3,afade=t=in:curve=exp:d=0.14,afade=t=out:st=0.14:d=0.14'),
+    'boom': (f"aevalsrc='0.95*tanh(2.6*(sin(2*PI*(88*t-10*t*t))*exp(-2.6*t)+0.6*sin(2*PI*(176*t-20*t*t))*exp(-4.5*t)))"
+             f"+0.3*{_NOISE}*exp(-70*t)':d=1.1:s=48000", 'lowpass=f=2200,afade=t=in:d=0.003,afade=t=out:st=0.95:d=0.15'),
+    'bass': ("aevalsrc='0.95*tanh(2.8*sin(2*PI*(75*t+4*(1-exp(-25*t))))*exp(-3.2*t))':d=0.8:s=48000",
+             'lowpass=f=1600,afade=t=in:d=0.003,afade=t=out:st=0.68:d=0.12'),
+    'impact': (f"aevalsrc='0.9*tanh(2.2*(sin(2*PI*(90*t+3*(1-exp(-30*t))))*exp(-6*t)+0.7*{_NOISE}*exp(-28*t)))':d=0.6:s=48000",
+               'lowpass=f=5000,afade=t=in:d=0.002,afade=t=out:st=0.5:d=0.1'),
+    'zoomin': (f"aevalsrc='0.55*{_NOISE}*pow(t/0.35,3)+0.35*sin(2*PI*(300*t+1500*t*t))*pow(t/0.35,2)':d=0.35:s=48000",
+               'bandpass=f=2200:width_type=o:w=3,volume=2.5,afade=t=out:st=0.32:d=0.03'),
+    'camera': (f"aevalsrc='0.9*{_NOISE}*(exp(-140*t)+0.7*exp(-140*(t-0.09))*gte(t,0.09))':d=0.25:s=48000",
+               'highpass=f=1500,lowpass=f=9000,volume=4,afade=t=out:st=0.2:d=0.05'),
+    'glitch': (f"aevalsrc='0.6*{_NOISE}*gt(sin(2*PI*14*t),0)*exp(-2*t)+0.4*sin(2*PI*800*t)*gt(sin(2*PI*22*t),0.3)*exp(-3*t)'"
+               ':d=0.5:s=48000', 'bandpass=f=1800:width_type=o:w=3,volume=2,afade=t=out:st=0.42:d=0.08'),
+    'riser': (f"aevalsrc='0.5*sin(2*PI*(200*t+330*t*t))*pow(t/1.2,2)+0.35*{_NOISE}*pow(t/1.2,3)':d=1.2:s=48000",
+              'highpass=f=250,volume=1.6,afade=t=out:st=1.12:d=0.08'),
     'ding': ("aevalsrc='0.6*(sin(2*PI*880*t)*exp(-5*t)+0.4*sin(2*PI*1760*t)*exp(-8*t))':d=1.0:s=48000",
              'afade=t=in:d=0.002,afade=t=out:st=0.9:d=0.1'),
     'pop': ("aevalsrc='0.9*sin(2*PI*(900*t-3000*t*t))*exp(-25*t)':d=0.15:s=48000", 'afade=t=in:d=0.001,afade=t=out:st=0.12:d=0.03'),
@@ -129,11 +149,22 @@ def ensure_basics(data):
     folder.mkdir(parents=True, exist_ok=True)
     with _basics_lock:
         paths = []
+        stamp = folder / '.version'
+        try:
+            fresh = stamp.read_text(encoding='utf-8').strip() == str(BASICS_VERSION)
+        except OSError:
+            fresh = False
         for name in BASICS:
             target = folder / f'{name}.wav'
-            if (target.exists() and usable(target)) or _make_basic(name, target):
+            if (fresh and target.exists() and usable(target)) or _make_basic(name, target):
                 paths.append(target)
-        rows = [{'file': f'{p.stem}.wav', 'name': p.stem, 'seconds': BASICS[p.stem], 'tags': [p.stem], 'famous': False} for p in paths]
+        if len(paths) == len(BASICS):
+            try:
+                stamp.write_text(str(BASICS_VERSION), encoding='utf-8')
+            except OSError as e:
+                log.warning('hype basics version could not be written: %s', e)
+        rows = [{'file': f'{p.stem}.wav', 'name': p.stem, 'seconds': BASICS[p.stem], 'tags': [p.stem, *BASIC_TAGS.get(p.stem, ())],
+                 'famous': False} for p in paths]
         text = json.dumps(rows, indent=1)
         index = folder / 'sounds.json'
         try:
@@ -186,14 +217,21 @@ def _index(seed, count):
     return int(hashlib.sha1(str(seed).encode('utf-8')).hexdigest(), 16) % count
 
 
-def pick(lib, tags, famous, seed, used=()):
-    """The file for the first tag that has candidates (famous ones only when `famous`), seeded and avoiding `used`."""
-    for tag in tags:
+def pick(lib, tags, famous, seed, used=(), avoid=None):
+    """The file for the first tag that has candidates (famous ones only when `famous`), seeded and avoiding `used`; when that tag
+    has a single candidate the next tag's are pooled with it, so cues of one kind do not all sound the same. `avoid` (the previous
+    cue's sound) is skipped while any other candidate is left."""
+    for n, tag in enumerate(tags):
         found = [e for e in lib if tag in e.get('tags', ()) and (famous or not e.get('famous'))]
         if not found:
             continue
-        fresh = [e for e in found if e['file'] not in used]
-        found = fresh or found
+        if len(found) < 2:
+            for more in tags[n + 1:]:
+                found += [e for e in lib if more in e.get('tags', ()) and (famous or not e.get('famous')) and e not in found]
+                if len(found) >= 2:
+                    break
+        fresh = [e for e in found if e['file'] not in used and e['file'] != avoid]
+        found = fresh or [e for e in found if e['file'] != avoid] or found
         return found[_index(seed, len(found))]['file']
     return None
 

@@ -65,7 +65,7 @@ class Maths(unittest.TestCase):
 
     def test_constants(self):
         self.assertEqual((hype_fx.VERSION, hype_fx.ZOOM, hype_fx.SHAKE_ZOOM, hype_fx.SHAKE_AMP, hype_fx.FLASH_ALPHA,
-                          hype_fx.CARD_DIM, hype_fx.CARD_SAT, hype_fx.ACCENT), (1, .18, 1.06, .025, .45, .55, .5, '#FFE600'))
+                          hype_fx.CARD_DIM, hype_fx.CARD_SAT, hype_fx.ACCENT), (2, .18, 1.06, .025, .45, .55, .5, '#FFE600'))
 
     def test_emoji_box(self):
         self.assertEqual(hype_fx.emoji_box(1450, 1080, 1920, 0), (238, 276, 216))
@@ -140,10 +140,11 @@ class CardLayer(unittest.TestCase):
         self.assertEqual((im.size, im.mode), ((1080, 1920), 'RGBA'))
         a = np.asarray(im)
         self.assertEqual(a[10, 10, 3], 0)
-        white = (a[..., 3] == 255) & np.all(a[..., :3] == 255, -1)
-        accent = (a[..., 3] == 255) & np.all(a[..., :3] == (0xFF, 0xE6, 0x00), -1)
-        self.assertGreater(white.mean(), .002)
-        self.assertGreater(accent.mean(), .0005)
+        green = (a[..., 3] == 255) & np.all(a[..., :3] == hype_fx.CARD_COLOUR, -1)      # the line: solid green ...
+        self.assertGreater(green.mean(), .002)
+        glow = (a[..., 3] > 0) & (a[..., 3] < 200) & (a[..., 1] > a[..., 0] + 60)          # ... with a green glow around it
+        self.assertGreater(glow.mean(), .002)
+        self.assertFalse(np.any((a[..., 3] == 255) & np.all(a[..., :3] == 0, -1)), 'no black outline')
         x0, y0, x1, y1 = im.getchannel('A').getbbox()
         self.assertTrue(y0 < .45 * 1920 < y1)
 
@@ -153,11 +154,24 @@ class CardLayer(unittest.TestCase):
         both = np.asarray(hype_fx.card_image('speed made his day', '🥹', 1080, 1920))[..., 3] > 0
         emoji = both & ~text
         ys, xs = np.nonzero(emoji)
-        top_of_text = np.nonzero(text.any(1))[0][0]
+        solid = np.asarray(hype_fx.card_image('speed made his day', '', 1080, 1920))[..., 3] > 200     # the letters, not the glow
+        top_of_text = np.nonzero(solid.any(1))[0][0]
         self.assertLess(ys.max(), top_of_text)                   # wholly above the line, with a gap
         self.assertGreater(top_of_text - ys.max(), 10)
-        self.assertLess(abs(ys.max() - ys.min() + 1 - .16 * 1080), .03 * 1080)    # about .16 W tall
+        self.assertLess(abs(ys.max() - ys.min() + 1 - .11 * 1080), .03 * 1080)    # about .11 W tall
         self.assertLess(abs((xs.min() + xs.max()) / 2 - 540), 3)  # centred
+
+    @unittest.skipUnless(EMOJI_FONT, 'needs the Segoe UI Emoji font')
+    def test_burst_shrinks_and_fades(self):
+        fr = hype_fx.burst_frames('😂', 119, 30)
+        self.assertEqual(len(fr), 15)                                        # .5 s at 30 fps
+        self.assertEqual(fr[0].size, (math.ceil(2.6 * 119),) * 2)
+        alpha = [np.asarray(f)[..., 3] for f in fr]
+        extent = [int((x > 8).any(0).sum()) for x in alpha]
+        self.assertGreater(extent[0], extent[10])                            # shrinks ...
+        self.assertGreater(alpha[0].max(), alpha[10].max())                  # ... and fades
+        self.assertLessEqual(alpha[0].max(), round(.7 * 255) + 1)            # never solid: a soft glow behind the line
+        self.assertIsNone(hype_fx.burst_frames('', 119, 30))
 
     def test_card_odd_text(self):
         for text in ('दादी गेम', '', '   '):

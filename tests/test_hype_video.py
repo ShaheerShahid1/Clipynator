@@ -133,7 +133,8 @@ class Base(unittest.TestCase):
         if fake_layers:
             patches += [mock.patch.object(hype_fx, 'render_emoji', lambda emoji, size, fps, data: str(Path(data) / f'emoji{size}.mov')),
                         mock.patch.object(hype_fx, 'render_speed', lambda W, H, fps, v, data: str(Path(data) / f'speed{v}.mov')),
-                        mock.patch.object(hype_fx, 'render_card', lambda text, emoji, W, H, data: str(Path(data) / 'card.png'))]
+                        mock.patch.object(hype_fx, 'render_card', lambda text, emoji, W, H, data: str(Path(data) / 'card.png')),
+                        mock.patch.object(hype_fx, 'render_burst', lambda emoji, size, fps, data: str(Path(data) / f'burst{size}.mov'))]
         for p in patches:
             p.start()
         try:
@@ -168,7 +169,7 @@ class Graph(Base):
         self.assertIn('[hvs1]null,zoompan', fc)
         self.assertIn('[hvs3]null,zoompan', fc)
         self.assertIn('[hvs2]null,setpts=PTS-STARTPTS[hvc2]', fc)
-        self.assertIn('setpts=PTS-STARTPTS,tmix=frames=3[', fc)
+        self.assertIn('setpts=PTS-STARTPTS,tmix=frames=3,rgbashift=rh=-10:bh=10:edge=smear,gblur=sigma=1.6[', fc)    # RGB split + blur
         self.assertEqual(fc.count('tmix'), 1)
         self.assertNotIn('between(', fc[fc.index('[hybase]'):])
         self.assertIn('drawbox=x=0:y=0:w=iw:h=ih:color=0xFFFFFF@0.45:t=fill', fc)
@@ -223,9 +224,12 @@ class Graph(Base):
     def test_end_card_graph(self):
         got = self.capture(self.body(hype_end={'text': 'SPEED MADE HIS DAY', 'emoji': '🥹'}))
         fc, cmd = self.fc(got), got['cmd']
-        self.assertIn("[hyend]format=yuv420p,tpad=stop_mode=clone:stop_duration=1.200,lutyuv=y='val*0.55':u='128+(val-128)*0.5':"
-                      "v='128+(val-128)*0.5':enable='gte(t,6.000)'[hyendd]", fc)
-        self.assertIn("overlay=0:0:enable='gte(t,6.000)':eof_action=pass[base]", fc)
+        self.assertIn('[hyend]format=yuv420p,tpad=stop_mode=clone:stop_duration=1.200,segment=timestamps=6.000[hyea][hyeb]', fc)
+        self.assertIn("[hyeb]setpts=PTS-STARTPTS,zoompan=z='1+0.06*on/36':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=1080x1920:fps=30,"
+                      "gblur=sigma=5,lutyuv=y='val*0.55':u='128+(val-128)*0.5':v='128+(val-128)*0.5'[hyeb2]", fc)   # frozen: zoom, blur, dim
+        self.assertIn('[hyea][hyeb2]concat=n=2:v=1:a=0[hyendd]', fc)
+        self.assertRegex(fc, r"\[hyendd\]\[hyburst\]overlay=\d+:\d+:eof_action=pass:enable='gte\(t,6\.000\)'\[hyendb\]")   # the burst
+        self.assertIn("[hyendb][hycard]overlay=0:0:enable='gte(t,6.000)':eof_action=pass[base]", fc)
         self.assertLess(fc.index('tpad'), fc.index('[base]ass='))
         self.assertEqual(cmd[cmd.index('-c:a') - 1], '7.2')                                       # output -t
         self.assertIn('apad=whole_dur=7.200', fc)
@@ -326,8 +330,8 @@ class Real(Base):
         self.assertEqual(meta['frames'], 126)                                      # 3 s + 1.2 s at 30 fps, none lost
         live, card = frame_at(got['out'], 2.9), frame_at(got['out'], 3.6)
         self.assertLess(luma(card[:300]).mean(), .7 * luma(live[:300]).mean())
-        text = card[700:1030, 60:1020]
-        self.assertGreater(int((text.min(axis=2) > 225).sum()), 500)               # the white line is on the card
+        text = card[700:1030, 60:1020].astype(int)
+        self.assertGreater(int(((text[..., 1] > 200) & (text[..., 0] < 150)).sum()), 500)   # the green line is on the card
 
     def test_short_clip_and_loop_end(self):
         make_source(self.d / (ID + '.mp4'), 1920, 1080, 3)

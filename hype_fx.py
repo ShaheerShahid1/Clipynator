@@ -12,13 +12,13 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 import frames
 import headings
 import hype
 
-VERSION = 1                     # bump when a drawing changes: old cached layers are then never reused
+VERSION = 2                     # bump when a drawing changes: old cached layers are then never reused
 ZOOM = .18                      # punch zoom: 1 -> 1.18
 SHAKE_ZOOM = 1.06               # the zoom held while a shake runs (so its moves never show an edge)
 SHAKE_AMP = .025                # shake dx amplitude, times the output width ...
@@ -33,7 +33,7 @@ EMOJI_PAD = .125                # the pop layer reaches this share of the box pa
 SPEED_RED = (0xFF, 0x2B, 0x2B)  # speed lines: red needles (#FF2B2B) ...
 SPEED_CORE = .45                # ... with a white core this share of the needle's width ...
 SPEED_CORE_ALPHA = .85          # ... at this strength
-CARD_EMOJI = .16                # ending card: the emoji's larger side, times W, above the line ...
+CARD_EMOJI = .11                # ending card: the emoji's larger side, times W, above the line ...
 CARD_GAP = .02                  # ... with this gap (times W) between it and the line
 _ACCENT_RGB = (0xFF, 0xE6, 0x00)
 
@@ -258,8 +258,8 @@ def speed_frames(W, H, fps, variant):
 
 # ---------- ending card
 def _fit(words, W):
-    """Poppins Black at .085 W, shrunk x .92 until the words wrap into <= 2 lines no wider than .84 W."""
-    size, width = .085 * W, .84 * W
+    """Poppins Black at .066 W, shrunk x .92 until the words wrap into <= 2 lines no wider than .84 W."""
+    size, width = .066 * W, .84 * W
     for _ in range(40):
         b = headings._block(words, size, 0, width)
         if len(b.lines) <= 2 and max(b.widths, default=0) <= width:
@@ -268,45 +268,86 @@ def _fit(words, W):
     return b
 
 
-def card_image(text, emoji, W, H):
-    """The ending card's full-frame RGBA layer: the line upper case in Poppins Black, white with the accent word in
-    ACCENT and a black stroke, centred at .45 H, and the emoji (CARD_EMOJI W) above it. None for blank or undrawable text
-    (or text that draws nothing); the emoji is left out when the emoji font is missing."""
+CARD_COLOUR = (0x39, 0xFF, 0x14)     # the ending line: green (#39FF14) with a green glow and a soft dark shadow, like the reference
+CARD_GLOW = .022                     # glow blur radius, times W
+CARD_ZOOM = .06                      # the frozen last frame zooms 1 -> 1.06 over the card ...
+CARD_BLUR = 5                        # ... blurred (Gaussian sigma, px at 1080 wide) and dimmed
+BURST = .5                           # s: the big blurred emoji behind the line shrinks and fades out over this
+BURST_FROM, BURST_TO = 2.6, 1.3      # its scale, times the card emoji's size
+BURST_ALPHA = .7
+
+
+def card_metrics(text, W, H):
+    """(block, y0, emoji_centre_y, emoji_px) of the ending card's line, or None for blank or undrawable text."""
     W, H = int(W), int(H)
     text = headings.clean(text).upper()
     if not text.strip() or not headings.drawable(text):
         return None
-    words = text.split()
-    b = _fit(words, W)
-    accents = headings.accent_index(words, '')
+    b = _fit(text.split(), W)
     lh = 1.08 * b.size
-    text_h = len(b.lines) * lh
-    y0 = .45 * H - text_h / 2
-    stroke_w = max(2, _round(.006 * W))
-    stroke, fill = Image.new('L', (W, H)), {'white': Image.new('L', (W, H)), 'accent': Image.new('L', (W, H))}
-    ds = ImageDraw.Draw(stroke)
-    df = {key: ImageDraw.Draw(m) for key, m in fill.items()}
+    y0 = .45 * H - len(b.lines) * lh / 2
+    px = _round(CARD_EMOJI * W)
+    return b, y0, max(px / 2, y0 - CARD_GAP * W - px / 2), px
+
+
+def card_image(text, emoji, W, H):
+    """The ending card's full-frame RGBA layer: the line upper case in Poppins Black, green (CARD_COLOUR) with a green glow and a
+    soft dark drop shadow, centred at .45 H, and the emoji (CARD_EMOJI W) above it. None for blank or undrawable text (or text that
+    draws nothing); the emoji is left out when the emoji font is missing."""
+    W, H = int(W), int(H)
+    m = card_metrics(text, W, H)
+    if m is None:
+        return None
+    b, y0, _, px = m
+    mask = Image.new('L', (W, H))
+    d = ImageDraw.Draw(mask)
     placed = list(headings._placed(b, y0, lambda lw: W / 2 - lw / 2))
     for _, i, x, base in placed:
-        d = df['accent' if i in accents else 'white']
         for font, part, emo, adv in b.runs[i]:
             if not emo:
-                ds.text((x, base), part, font=font, fill=255, anchor='ls', stroke_width=stroke_w, stroke_fill=255)
                 d.text((x, base), part, font=font, fill=255, anchor='ls')
             x += adv
+    if mask.getbbox() is None and not any(emo for _, i, _, _ in placed for _, _, emo, _ in b.runs[i]):
+        return None
     img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    headings._paint(img, stroke, (0, 0, 0))
-    headings._paint(img, fill['white'], (255, 255, 255))
-    headings._paint(img, fill['accent'], _ACCENT_RGB)
+    off = max(2, _round(.005 * W))
+    headings._paint(img, mask.filter(ImageFilter.GaussianBlur(max(2, .007 * W))), (0, 0, 0), .65, (off, off))      # drop shadow
+    headings._paint(img, mask.filter(ImageFilter.GaussianBlur(CARD_GLOW * W)), CARD_COLOUR, .9)                     # glow
+    headings._paint(img, mask, CARD_COLOUR)
     for _, i, x, base in placed:
         headings._emoji(img, b.runs[i], (x, base), 0)
     if img.getchannel('A').getbbox() is None:
         return None
-    glyph = _glyph(emoji, _round(CARD_EMOJI * W)) if emoji else None
+    glyph = _glyph(emoji, px) if emoji else None
     if glyph is not None:
         top = max(0, y0 - CARD_GAP * W - glyph.height)
         frames._composite(img, glyph.convert('RGBA'), _round(W / 2 - glyph.width / 2), _round(top))
     return img
+
+
+def burst_frames(emoji, size, fps):
+    """The burst behind the ending line: the emoji drawn big and blurred, scale BURST_FROM -> BURST_TO x `size` (ease-out) and
+    opacity BURST_ALPHA -> 0 over BURST s, as RGBA frames of side ceil(BURST_FROM * size) centred on the card emoji's centre.
+    None when the emoji font is missing."""
+    size = int(size)
+    side = math.ceil(BURST_FROM * size)
+    sprite = _glyph(emoji, side)
+    if sprite is None:
+        return None
+    sprite = sprite.filter(ImageFilter.GaussianBlur(max(2, .06 * size)))
+    out = []
+    for i in range(_count(BURST, fps)):
+        u = min(1.0, i / fps / BURST)
+        ease = 1 - (1 - u) ** 3
+        s = (BURST_FROM + (BURST_TO - BURST_FROM) * ease) / BURST_FROM
+        a = BURST_ALPHA * (1 - u) ** 1.5
+        im = Image.new('RGBA', (side, side), (0, 0, 0, 0))
+        w, h = _round(sprite.width * s), _round(sprite.height * s)
+        if w >= 1 and h >= 1 and a > 0:
+            part = _fade(sprite.resize((w, h), Image.LANCZOS), a).convert('RGBA')
+            frames._composite(im, part, _round((side - w) / 2), _round((side - h) / 2))
+        out.append(im)
+    return out
 
 
 
@@ -374,6 +415,16 @@ def render_speed(W, H, fps, variant, data):
     """The cached speed-line clip (.mov, qtrle with alpha)."""
     name = _key('speed', int(W), int(H), int(variant), fps=fps) + '.mov'
     return _hit(data, name) or _store(data, name, _clip(speed_frames(W, H, fps, variant), fps))
+
+
+def render_burst(emoji, size, fps, data):
+    """The cached burst clip behind the ending line (.mov, qtrle with alpha), or None when the emoji font is missing."""
+    name = _key('burst', emoji, int(size), fps=fps) + '.mov'
+    path = _hit(data, name)
+    if path:
+        return path
+    drawn = burst_frames(emoji, size, fps)
+    return None if drawn is None else _store(data, name, _clip(drawn, fps))
 
 
 def render_card(text, emoji, W, H, data):
@@ -528,6 +579,16 @@ def _merged(ranges):
     return out
 
 
+SPLIT = .009          # shake: the red / blue channels pulled this share of the width apart (chromatic aberration) ...
+SHAKE_BLUR = 1.6      # ... and a light blur, like the reference Shorts' hits
+
+
+def shake_look(W):
+    """The filters a shake's frames get after the motion blur: an RGB split and a light Gaussian blur."""
+    a = max(2, _round(SPLIT * W))
+    return f'rgbashift=rh=-{a}:bh={a}:edge=smear,gblur=sigma={SHAKE_BLUR}'
+
+
 def _move_graph(src, dst, cues, *, W, H, fps, focus):
     """[src] -> [dst]: the punch zooms and shakes (zoompan) and the motion blur in the shakes (tmix=frames=3), each only on the
     frames that need them. The stream (CFR from 0 s, so frame k is at k / fps) is cut at the cues' frame edges (segment, by
@@ -549,7 +610,7 @@ def _move_graph(src, dst, cues, *, W, H, fps, focus):
             here = [c for a, b, c in ranges if a < p1 and b > p0]
             chain += (f",zoompan=z='{zoom_expr(here)}':x='{x_expr(here, focus)}':y='{y_expr(here, focus)}'"
                       f':d=1:s={W}x{H}:fps={fps}')
-        chain += ',setpts=PTS-STARTPTS' + (',tmix=frames=3' if inside(shakes) else '')
+        chain += ',setpts=PTS-STARTPTS' + (',tmix=frames=3,' + shake_look(W) if inside(shakes) else '')
         parts.append(chain + f'[hvc{i}]')
     parts.append(''.join(f'[hvc{i}]' for i in range(len(pieces))) + f'concat=n={len(pieces)}:v=1:a=0{dst}')
     return ';'.join(parts)
@@ -610,8 +671,10 @@ def video_graph(g, cues, *, W, H, fps, focus, caption_y, src_height, data, add_i
 
 
 def end_graph(g, text, emoji, W, H, fps, dur, data, add_input):
-    """Chain the ending card onto the last [base] of g (a clip of dur s): the last frame frozen for END_CARD s (tpad), its
-    luma x .55 and chroma x .5 (lutyuv), and the card layer faded in over it. g unchanged when the line cannot be drawn."""
+    """Chain the ending card onto the last [base] of g (a clip of dur s): the last frame frozen for END_CARD s (tpad); that
+    frozen part (cut off at dur by segment) zooms 1 -> 1 + CARD_ZOOM about the centre (zoompan), is blurred and dimmed (luma x
+    .55, chroma x .5); the big blurred emoji bursts behind the line (render_burst, centred on the card emoji) and the card layer
+    fades in over it. g unchanged when the line cannot be drawn."""
     card = render_card(text, emoji, W, H, data)
     if card is None:
         return g
@@ -619,12 +682,25 @@ def end_graph(g, text, emoji, W, H, fps, dur, data, add_input):
     # The card image is read for the card's 1.2 s only and moved to the clip's end (setpts), like the emoji layers: looping
     # the PNG from 0 s decodes and fades a full-frame image on every frame of the clip (~4 s on a 60 s 1080p export).
     i = add_input(['-loop', '1', '-framerate', str(fps), '-t', f'{hype.END_CARD:.3f}', '-i', str(card)])
+    n = _count(hype.END_CARD, fps)
     on = f"enable='gte(t,{dur:.3f})'"
-    return (head + '[hyend]' + tail +
-            f';[hyend]format=yuv420p,tpad=stop_mode=clone:stop_duration={hype.END_CARD:.3f},'
-            f"lutyuv=y='val*{_n(CARD_DIM)}':u='128+(val-128)*{_n(CARD_SAT)}':v='128+(val-128)*{_n(CARD_SAT)}':{on}[hyendd]"
-            f';[{i}:v]format=rgba,setpts=PTS-STARTPTS+{dur:.3f}/TB,fade=t=in:st={dur:.3f}:d=0.15:alpha=1[hycard]'
-            f';[hyendd][hycard]overlay=0:0:{on}:eof_action=pass[base]')
+    blur = _n(round(CARD_BLUR * W / 1080, 2))
+    out = (head + '[hyend]' + tail +
+           f';[hyend]format=yuv420p,tpad=stop_mode=clone:stop_duration={hype.END_CARD:.3f},segment=timestamps={dur:.3f}[hyea][hyeb]'
+           f";[hyeb]setpts=PTS-STARTPTS,zoompan=z='1+{_n(CARD_ZOOM)}*on/{n}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={W}x{H}:fps={fps},"
+           f"gblur=sigma={blur},lutyuv=y='val*{_n(CARD_DIM)}':u='128+(val-128)*{_n(CARD_SAT)}':v='128+(val-128)*{_n(CARD_SAT)}'[hyeb2]"
+           ';[hyea][hyeb2]concat=n=2:v=1:a=0[hyendd]')
+    label = '[hyendd]'
+    m = card_metrics(text, W, H)
+    burst = render_burst(emoji, m[3], fps, data) if (emoji and m) else None
+    if burst is not None:
+        side = math.ceil(BURST_FROM * m[3])
+        j = add_input(['-i', str(burst)])
+        out += (f';[{j}:v]format=rgba,setpts=PTS-STARTPTS+{dur:.3f}/TB[hyburst]'
+                f";{label}[hyburst]overlay={_round(W / 2 - side / 2)}:{_round(m[2] - side / 2)}:eof_action=pass:{on}[hyendb]")
+        label = '[hyendb]'
+    return out + (f';[{i}:v]format=rgba,setpts=PTS-STARTPTS+{dur:.3f}/TB,fade=t=in:st={dur:.3f}:d=0.15:alpha=1[hycard]'
+                  f';{label}[hycard]overlay=0:0:{on}:eof_action=pass[base]')
 
 
 def _stamp(t):

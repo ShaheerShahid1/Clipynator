@@ -12,14 +12,14 @@
   const ACCENTS = ['#39FF14', '#FFE600', '#39FF14', '#FF4FD8', '#39FF14', '#FF3B3B'];          // captions.HYPE_ACCENTS
   const DUR = { zoom: .87, shake: .4, flash: .15, speed: .35, emoji: .9, whoosh: .4 };
   const END_CARD = 1.2, MAX_CUES = 60, MIN_GAP = 1.2;                       // hype.MIN_GAP
-  const BASICS = ['whoosh', 'boom', 'impact', 'riser', 'ding', 'pop', 'sting'];   // hype_sounds.BASICS: generated into data/sounds/basic
-  const SOUND_TAGS = { zoom: ['boom', 'impact'], shake: ['impact', 'boom'], flash: ['whoosh'], speed: ['whoosh', 'impact'], whoosh: ['whoosh'],
-    end: ['sting', 'ding'] };
+  const BASICS = ['whoosh', 'swish', 'boom', 'bass', 'impact', 'zoomin', 'camera', 'glitch', 'riser', 'ding', 'pop', 'sting'];   // hype_sounds.BASICS: generated into data/sounds/basic
+  const SOUND_TAGS = { zoom: ['zoomin', 'boom'], shake: ['bass', 'impact', 'boom'], flash: ['camera', 'flash'], speed: ['swish', 'whoosh'],
+    whoosh: ['whoosh', 'swish'], end: ['sting', 'ding'] };
   const EMOJI_TAGS = { '😂': ['laugh', 'pop'], '💀': ['laugh', 'shock', 'pop'], '😭': ['laugh', 'wholesome', 'ding'], '❤️': ['wholesome', 'ding'],
     '🔥': ['hype', 'boom'], '🥹': ['wholesome', 'ding'] };
   // hype_fx constants (the fix-round values: emoji pad, card emoji above the line, red speed lines with a white core)
   const FX = { ZOOM: .18, SHAKE_ZOOM: 1.06, SHAKE_AMP: .025, FLASH_ALPHA: .45, CARD_DIM: .55, CARD_SAT: .5, ACCENT: '#FFE600', EMOJI_PAD: .125,
-    CARD_EMOJI: .16, CARD_GAP: .02, SPEED_RED: '#FF2B2B', SPEED_CORE: .45, SPEED_CORE_ALPHA: .85, STREAKS: 28 };
+    CARD_EMOJI: .11, CARD_GAP: .02, CARD_COLOUR: '#39FF14', CARD_GLOW: .022, SPEED_RED: '#FF2B2B', SPEED_CORE: .45, SPEED_CORE_ALPHA: .85, STREAKS: 28 };
   // the caption keys Hype saves (hype_caps) before it switches the captions to its preset: hype.CAPTION_KEYS without caption_y
   const CAP_KEYS = ['caption_style', 'caption_font', 'caption_size', 'caption_color', 'caption_active', 'caption_outline', 'caption_max_words',
     'caption_lines', 'caption_case', 'caption_width', 'caption_outline_w', 'caption_shadow', 'caption_shadow_d', 'caption_bg', 'caption_bg_c',
@@ -687,12 +687,12 @@
     return best < 0 ? [] : [best];
   }
   function drawCard(ctx, st) {
-    const W = 1080, H = 1920, words = pySplit(endText(st).toUpperCase()), acc = accents(words);
+    const W = 1080, H = 1920, words = pySplit(endText(st).toUpperCase());
     ctx.save();
     ctx.globalCompositeOperation = 'saturation'; ctx.fillStyle = 'rgba(128,128,128,' + FX.CARD_SAT + ')'; ctx.fillRect(0, 0, W, H);
     ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = 'rgba(0,0,0,' + (1 - FX.CARD_DIM).toFixed(3) + ')'; ctx.fillRect(0, 0, W, H);
     ctx.restore();
-    let size = .085 * W, lines = [];
+    let size = .066 * W, lines = [];
     const width = .84 * W, space = s => { ctx.font = s.toFixed(2) + 'px ' + TEXT_FONT; return ctx.measureText(' ').width; };
     for (let k = 0; k < 40; k++) {
       const sp = space(size), wid = words.map(w => ctx.measureText(w).width);
@@ -702,17 +702,19 @@
       if (lines.length <= 2 && Math.max(0, ...lines.map(l => l[1])) <= width) break;
       size *= .92;
     }
-    const sp = space(size), lh = 1.08 * size, y0 = .45 * H - lines.length * lh / 2, stroke = Math.max(2, halfUp(.006 * W));
+    const sp = space(size), lh = 1.08 * size, y0 = .45 * H - lines.length * lh / 2, stroke = Math.max(2, halfUp(.005 * W));
     ctx.save();
-    ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.lineJoin = 'round'; ctx.lineWidth = 2 * stroke; ctx.strokeStyle = '#000000';
-    lines.forEach(([idx, lw], j) => {
-      let x = W / 2 - lw / 2; const y = y0 + lh * (j + .5);
-      for (const i of idx) {
-        const ww = ctx.measureText(words[i]).width;
-        ctx.strokeText(words[i], x, y); ctx.fillStyle = acc.includes(i) ? FX.ACCENT : '#FFFFFF'; ctx.fillText(words[i], x, y);
-        x += ww + sp;
-      }
-    });
+    // hype_fx.card_image: green (CARD_COLOUR) with a green glow over a soft dark drop shadow, no outline
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    const passes = [['rgba(0,0,0,.65)', .007 * W, stroke, stroke], [FX.CARD_COLOUR, FX.CARD_GLOW * W, 0, 0], [FX.CARD_COLOUR, 0, 0, 0]];
+    for (const [colour, blur, dx, dy] of passes) {
+      ctx.fillStyle = colour; ctx.shadowColor = blur ? colour : 'transparent'; ctx.shadowBlur = blur; ctx.shadowOffsetX = dx; ctx.shadowOffsetY = dy;
+      lines.forEach(([idx, lw], j) => {
+        let x = W / 2 - lw / 2; const y = y0 + lh * (j + .5);
+        for (const i of idx) { ctx.fillText(words[i], x, y); x += ctx.measureText(words[i]).width + sp; }
+      });
+    }
+    ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
     const e = st.hype_end.emoji;
     if (EMOJI.includes(e)) {
       const px = FX.CARD_EMOJI * W;

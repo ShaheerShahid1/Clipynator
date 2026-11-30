@@ -254,8 +254,8 @@ def settings(body):
 SPACING = {'light': 6.0, 'medium': 3.5, 'max': 2.5}
 MIN_GAP = 1.2
 LEAD = .6
-SOUND_TAGS = {'zoom': ('boom', 'impact'), 'shake': ('impact', 'boom'), 'flash': ('whoosh',), 'speed': ('whoosh', 'impact'),
-              'whoosh': ('whoosh',), 'end': ('sting', 'ding')}
+SOUND_TAGS = {'zoom': ('zoomin', 'boom'), 'shake': ('bass', 'impact', 'boom'), 'flash': ('camera', 'flash'), 'speed': ('swish', 'whoosh'),
+              'whoosh': ('whoosh', 'swish'), 'end': ('sting', 'ding')}
 EMOJI_TAGS = {'😂': ('laugh', 'pop'), '💀': ('laugh', 'shock', 'pop'), '😭': ('laugh', 'wholesome', 'ding'), '❤️': ('wholesome', 'ding'),
               '🔥': ('hype', 'boom'), '🥹': ('wholesome', 'ding')}
 END_LINES = {
@@ -492,20 +492,42 @@ def place(words, loud, duration, level='medium', *, cuts=(), chat=(), emoji_map=
         accept([(.3, round(i / 10, 2), 'whoosh', {}) for i in rises])
 
     accepted.sort(key=lambda c: c[0])
+    accepted = vary(accepted)
     used = {c['sound'] for c in keep if isinstance(c.get('sound'), str) and not c['sound'].startswith('basic/')}
-    out, flashes = [], 0
+    out, flashes, prev = [], 0, None
     for k, (at, kind, extra) in enumerate(accepted):
         cue_ = {'kind': kind, 'at': at, 'dur': DUR[kind], 'sound': None}
         if kind == 'flash':
             cue_['color'] = FLASH_COLOURS[flashes % len(FLASH_COLOURS)]
             flashes += 1
         cue_.update(extra)
-        sound = hype_sounds.pick(lib or [], SOUND_TAGS.get(kind) or EMOJI_TAGS.get(cue_.get('emoji'), ()), famous, f'{seed}:{k}', used)
+        sound = hype_sounds.pick(lib or [], SOUND_TAGS.get(kind) or EMOJI_TAGS.get(cue_.get('emoji'), ()), famous, f'{seed}:{k}', used,
+                                 avoid=prev)
+        prev = sound
         if sound and not sound.startswith('basic/'):       # a meme file is not used twice while others are free
             used.add(sound)
         cue_['sound'] = sound
         cue_['auto'] = True
         out.append(cue_)
+    return out
+
+
+RUN = ('zoom', 'speed', 'zoom', 'shake')         # back-to-back peak zooms take these kinds in turn
+
+
+def vary(accepted):
+    """[(at, kind, extra)] in time order with runs of zooms broken up: the n-th zoom in a row (no other cue between) becomes
+    RUN[n % 4] - zoom, speed lines, zoom, shake - so a loud stretch is not one zoom after another. A zoom's focus is dropped when it
+    turns into another kind."""
+    out, run = [], 0
+    for at, kind, extra in accepted:
+        if kind != 'zoom':
+            run = 0
+            out.append((at, kind, extra))
+            continue
+        new = RUN[run % len(RUN)]
+        run += 1
+        out.append((at, new, extra if new == 'zoom' else {}))
     return out
 
 

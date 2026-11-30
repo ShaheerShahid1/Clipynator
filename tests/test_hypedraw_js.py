@@ -185,7 +185,7 @@ class HypeDrawJs(unittest.TestCase):
         self.assertEqual([c['kind'] for c in added], ['zoom', 'shake', 'flash'])
         self.assertEqual(added[2]['at'], 4.0)
         self.assertFalse(added[2]['auto'])
-        self.assertEqual(added[2]['sound'], 'basic/whoosh.wav')
+        self.assertEqual(added[2]['sound'], 'basic/camera.wav')
         self.assertEqual(added[2]['color'], hype.FLASH_COLOURS[0])
         self.assertEqual(swapped[0]['sound'], 'basic/whoosh.wav')
         self.assertFalse(swapped[0]['auto'])

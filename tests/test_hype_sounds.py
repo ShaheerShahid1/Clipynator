@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import hype_sounds
@@ -261,6 +262,39 @@ class Pick(unittest.TestCase):
         (hype_sounds.sounds_dir(d) / 'basic' / 'ok.wav').write_text('x')
         self.assertIsNotNone(hype_sounds.path_of(d, 'basic/ok.wav'))
         self.assertIsNone(hype_sounds.path_of(d, 'basic/missing.wav'))
+
+
+class Variants(unittest.TestCase):
+    LIB = [{'file': 'basic/zoomin.wav', 'tags': ['zoomin', 'whoosh'], 'famous': False},
+           {'file': 'basic/boom.wav', 'tags': ['boom'], 'famous': False},
+           {'file': 'basic/bass.wav', 'tags': ['bass', 'boom', 'impact'], 'famous': False}]
+
+    def test_a_lone_candidate_is_pooled_with_the_next_tag(self):
+        got = {hype_sounds.pick(self.LIB, ('zoomin', 'boom'), False, s) for s in 'abcdefghij'}
+        self.assertEqual(got, {'basic/zoomin.wav', 'basic/boom.wav', 'basic/bass.wav'})
+
+    def test_avoid_the_previous_sound(self):
+        for s in 'abcdefghij':
+            self.assertNotEqual(hype_sounds.pick(self.LIB, ('zoomin', 'boom'), False, s, avoid='basic/zoomin.wav'), 'basic/zoomin.wav')
+        only = [{'file': 'basic/pop.wav', 'tags': ['pop'], 'famous': False}]
+        self.assertEqual(hype_sounds.pick(only, ('pop',), False, 'a', avoid='basic/pop.wav'), 'basic/pop.wav')   # nothing else
+
+
+class BasicsVersion(Temp):
+    def test_old_basics_are_made_again(self):
+        folder = hype_sounds.sounds_dir(self.d) / 'basic'
+        folder.mkdir(parents=True)
+        (folder / '.version').write_text('1', encoding='utf-8')
+        made = []
+        with mock.patch.object(hype_sounds, '_make_basic', lambda name, target: made.append(name) or target.write_bytes(b'x' * 2000) or True),                 mock.patch.object(hype_sounds, 'usable', lambda p: True):
+            hype_sounds.ensure_basics(self.d)
+            self.assertEqual(sorted(made), sorted(hype_sounds.BASICS))
+            self.assertEqual((folder / '.version').read_text(encoding='utf-8'), str(hype_sounds.BASICS_VERSION))
+            made.clear()
+            hype_sounds.ensure_basics(self.d)
+            self.assertEqual(made, [])                       # current: nothing made again
+        rows = json.loads((folder / 'sounds.json').read_text(encoding='utf-8'))
+        self.assertEqual(next(r for r in rows if r['name'] == 'bass')['tags'], ['bass', 'boom', 'impact'])
 
 
 if __name__ == '__main__':

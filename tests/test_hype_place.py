@@ -169,8 +169,8 @@ class Place(unittest.TestCase):
         plain = hype.place(words, loud, 60, 'max', lib=lib, famous=False, seed='a')
         self.assertTrue(all(c['sound'] and c['sound'].startswith('basic/') for c in plain))
         tagged = {c['kind']: c['sound'] for c in exact(lib=basics_lib())}
-        self.assertEqual(tagged, {'shake': 'basic/impact.wav', 'zoom': 'basic/boom.wav', 'emoji': 'basic/pop.wav',
-                                  'speed': 'basic/whoosh.wav', 'flash': 'basic/whoosh.wav'})
+        self.assertEqual(tagged, {'shake': 'basic/impact.wav', 'zoom': 'basic/zoomin.wav', 'emoji': 'basic/pop.wav',
+                                  'speed': 'basic/swish.wav', 'flash': 'basic/camera.wav'})
         seen_famous = False
         for s in ('a', 'b', 'c', 'd', 'e', 'f'):
             one = exact(lib=lib, famous=True, seed=s)
@@ -397,6 +397,27 @@ class Music(unittest.TestCase):
         with patch.object(hype_sounds, 'music_for', lambda data, choice, seed, mood=None: seen.append((choice, seed, mood))):
             hype.music_for_clip(Path('.'), {'hype_music': 'auto'}, [word('haha', 1, 2)], 's')
         self.assertEqual(seen, [('auto', 's', 'funny')])
+
+
+class Variety(unittest.TestCase):
+    def test_runs_of_zooms_take_turns(self):
+        got = hype.vary([(1, 'zoom', {'focus': 'face'}), (3, 'zoom', {'focus': 'face'}), (5, 'zoom', {'focus': 'middle'}),
+                         (7, 'zoom', {'focus': 'face'}), (9, 'emoji', {'emoji': '😂'}), (11, 'zoom', {'focus': 'face'}),
+                         (13, 'zoom', {'focus': 'face'})])
+        self.assertEqual([k for _, k, _ in got], ['zoom', 'speed', 'zoom', 'shake', 'emoji', 'zoom', 'speed'])
+        self.assertEqual(got[1][2], {})                     # speed lines have no focus
+        self.assertEqual(got[2][2], {'focus': 'middle'})
+
+    def test_place_breaks_up_zooms_and_never_repeats_a_sound(self):
+        loud = np.full(300, -30.)
+        for i in (20, 45, 70, 95, 120, 145, 170, 195, 220, 245):
+            loud[i] = -8.
+        out = hype.place([], loud, 30, 'max', lib=basics_lib(), seed='v')
+        kinds = [c['kind'] for c in out]
+        self.assertIn('speed', kinds)
+        self.assertFalse(any(a == b == 'zoom' for a, b in zip(kinds, kinds[1:])), kinds)
+        sounds = [c['sound'] for c in out]
+        self.assertTrue(all(a != b for a, b in zip(sounds, sounds[1:])), sounds)
 
 
 if __name__ == '__main__':

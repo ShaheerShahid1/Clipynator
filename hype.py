@@ -193,7 +193,10 @@ def _stage(value):
         at = _number(item.get('at'), 0, MAX_AT, message)
         dur = item.get('dur')
         dur = STAGE_DEFAULT if dur is None else _number(dur, *STAGE_DUR, message)
-        out.append({'at': at, 'dur': dur, 'text': styling.text_field(item['text'].replace('*', ''), 30, 'stage direction')})
+        entry = {'at': at, 'dur': dur, 'text': styling.text_field(item['text'].replace('*', ''), 30, 'stage direction')}
+        if item.get('up') is True:
+            entry['up'] = True          # a story clip's time-jump card: drawn one line above the captions, which keep running
+        out.append(entry)
     return out
 
 

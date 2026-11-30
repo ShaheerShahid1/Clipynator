@@ -574,7 +574,8 @@ def stage_events(stages,style,width,height,position,scale):
         if not text or not math.isfinite(at) or not math.isfinite(dur) or at<0 or dur<=0:continue
         line='*'+text.upper()+'*'
         fit=caption_look.fit_scale(line,font,size,width-100*width/1080,floor=25)
-        head=f'{BS}an5{BS}pos({width//2},{position})'+(f'{BS}fscx{fit}{BS}fscy{fit}' if fit<100 else '')+f'{BS}fs{size}'
+        y=position-round(size*1.02) if (isinstance(s,dict) and s.get('up') is True) else position      # 'up': one line above the captions
+        head=f'{BS}an5{BS}pos({width//2},{y})'+(f'{BS}fscx{fit}{BS}fscy{fit}' if fit<100 else '')+f'{BS}fs{size}'
         a,b=stamp(at,True),stamp(at+dur,True)
         if style!='hype':
             out.append(f'Dialogue: 2,{a},{b},Main,,0,0,0,,{{{head}{BS}bord{round(5*mult*scale)}{BS}3c&H00000000&{BS}shad0{BS}c&H00FFFFFF&}}{line}')

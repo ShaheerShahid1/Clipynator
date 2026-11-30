@@ -197,7 +197,7 @@
   }
   const cleanPoint = q => ({ at: round3(clamp(Number(q.at) || 0, 0, 600)), vol: round3(clamp(isFinite(Number(q.vol)) ? Number(q.vol) : 1, 0, VOL_MAX)) });
   const cleanEnd = e => ({ text: textField(e.text, 30), emoji: EMOJI.includes(e.emoji) ? e.emoji : '' });
-  const cleanStage = x => ({ at: round3(clamp(Number(x.at) || 0, 0, 600)), dur: round3(clamp(Number(x.dur) || 2, .5, 4)), text: textField(String(x.text || '').replace(/\*/g, ''), 30) });
+  const cleanStage = x => Object.assign({ at: round3(clamp(Number(x.at) || 0, 0, 600)), dur: round3(clamp(Number(x.dur) || 2, .5, 4)), text: textField(String(x.text || '').replace(/\*/g, ''), 30) }, x.up === true ? { up: true } : {});
 
   // what Export sends: {} for a clip that never had Hype and was not switched on; {hype:false} when switched off; else the
   // settings and (for this clip only) the captions to give back, its cues placed for this length, the ending line and the
@@ -875,8 +875,9 @@
         let px = 64; ctx.font = px + 'px ' + TEXT_FONT;
         const w = ctx.measureText(text).width; if (w > 960) { px = px * 960 / w; ctx.font = px.toFixed(2) + 'px ' + TEXT_FONT; }
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
-        ctx.lineWidth = px * .18; ctx.strokeStyle = '#000000'; ctx.strokeText(text, 540, capY);
-        ctx.fillStyle = '#FFFFFF'; ctx.fillText(text, 540, capY);
+        const sy = g.up === true ? capY - 104 : capY;                    // captions.stage_events: 'up' = one line above the captions
+        ctx.lineWidth = px * .18; ctx.strokeStyle = '#000000'; ctx.strokeText(text, 540, sy);
+        ctx.fillStyle = '#39F3FF'; ctx.fillText(text, 540, sy);
       }
     }
     if (cardOn(st) && (replay !== null || (!playing && vt >= L - .05))) { drawCard(ctx, st); cardShown = true; }

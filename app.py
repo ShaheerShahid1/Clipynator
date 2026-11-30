@@ -421,6 +421,8 @@ def start_make(b, previous=None):
   max_len=max(10,min(180,raw_max));min_len=max(5,min(max_len,raw_min))
  except (TypeError,ValueError,OverflowError):raise HTTPException(400,'Choose a valid clip count and length range.')
  if raw_min>raw_max:raise HTTPException(400,'Minimum clip length is longer than the maximum. Make the minimum smaller or the maximum bigger.')
+ try:stories_n=max(0,min(3,int(b.get('stories') or 0)))      # story clips: moments from across the stream cut into one clip
+ except (TypeError,ValueError,OverflowError):raise HTTPException(400,'Choose 0 to 3 story clips.')
  moments=b.get('moments')
  if moments is not None:
   if not isinstance(moments,list) or not 1<=len(moments)<=40 or not all(isinstance(m,dict) for m in moments):raise HTTPException(400,'Moments must be a list of 1 to 40 items with start and end.')
@@ -447,6 +449,7 @@ def start_make(b, previous=None):
  if not moments:
   from intent import requested_count
   count=requested_count(focus_brief,count)
+ else:stories_n=0      # exact moments were asked for: only those
  acc='best' if b.get('accurate')=='best' else 'fast'     # the turbo/"accurate" local model was removed: its captions were worse than YouTube's. Only Best Hindi (large-v3) uses a local model on purpose.
  layout=b.get('layout','blur');style=b.get('caption_style',captions.DEFAULT_STYLE);language=b.get('language') or None
  if not languages.valid(language):raise HTTPException(400,'Choose Auto, Hinglish or a language from the list.')
@@ -470,6 +473,7 @@ def start_make(b, previous=None):
     except NameError:up=''
     return games.detect(b.get('game_name') if isinstance(b.get('game_name'),str) else '',title,up,'' if url else getattr(src0,'name','')) if flags['game_aware'] else (None,[])
    fast=False;title='';yt_words=None;video_lang='';heat=None;chat_sig=None;chat_ready=lambda:None
+   info={}      # a saved or uploaded video has no link info (find() below still reads it)
    cached=previous and previous.get('plan')
    completed=previous.get('completed',{}) if cached else {}
    if cached:
@@ -611,7 +615,7 @@ def start_make(b, previous=None):
     game_name,game_tags=detect_game();chat_sig=chat_ready()
     try:found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,scan_report,language,DATA,min_len,False,yt_words,False,W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info),hype=b.get('hype') is True)
     finally:beat['live']=False
-    found=choose(found,lambda c:lowres_section(url,c))
+    pool_all=list(found);found=choose(found,lambda c:lowres_section(url,c))
     if not found:
      checkpoint_path.unlink(missing_ok=True)
      save(job,{'status':'done','stage':'No moments matched the transcript filters. Broaden the focus or required phrases.','progress':1,'clips':[],'elapsed_seconds':round(time.monotonic()-began,2)});return
@@ -623,7 +627,7 @@ def start_make(b, previous=None):
     meta=probe(p);duration=meta['duration'];save(job,{'source_id':sid,'meta':meta,'stage':'Finding moments','phase':'analyze','progress':.1})
     game_name,game_tags=detect_game();chat_sig=chat_ready()
     found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,lambda f,m:save(job,{'stage':m,'progress':.1+.5*f}),language,DATA,min_len,True,yt_words,mode=='deep',W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info),hype=b.get('hype') is True)
-    found=choose(found,lambda c:(p,c['start']))
+    pool_all=list(found);found=choose(found,lambda c:(p,c['start']))
     if not found:
      checkpoint_path.unlink(missing_ok=True)
      save(job,{'status':'done','stage':'No moments matched the transcript filters. Broaden the focus or required phrases.','progress':1,'clips':[],'elapsed_seconds':round(time.monotonic()-began,2)});return
@@ -638,6 +642,36 @@ def start_make(b, previous=None):
       save(job,{'stage':'Reviewing finalists for complete moments'})
       smart.review_finalists(found,reviewer)
    if game_name:save(job,{'game':game_name})
+   if not cached and stories_n:      # story clips: several moments cut into one clip that makes sense (story.py), after the normal clips
+    try:
+     import story,smart,llm
+     save(job,{'stage':'Planning story clips from the whole stream'})
+     story_words_=yt_words or story.words_from_candidates(pool_all)
+     picked=story.plan(smart._model(True),story_words_,pool_all,stories_n,title=title,game=game_name or '',
+                       complete=lambda model,prompt:llm.complete(model,smart._payload(model,prompt,900,.5)))
+     top_score=max([int(c.get('score') or 0) for c in found] or [80])
+     for one in picked:
+      item=story.entry(one,story_words_,b.get('hype') is True,score=min(99,max(60,top_score)))
+      item['hashtags']=list(game_tags)[:8]
+      found.append(item)
+     save(job,{'stories':len(picked),'candidates':len(found),**({} if picked else {'story_note':'No story clip this time: the stream did not have enough connected talk.'})})
+    except Exception as error:save(job,{'story_note':'Story clips were skipped: '+str(error)[-160:]})
+   def story_media(c):
+    """The joined source of a story clip: (derived id, origin id, pieces inside the origin). Long videos fetch just the pieces."""
+    import story
+    pieces=c['story']['pieces'];temps=[]
+    try:
+     if fast:
+      from concurrent.futures import ThreadPoolExecutor as _SP
+      with _SP(max_workers=3) as ex:names=list(ex.map(lambda pc:section(0,pc),pieces))
+      temps=[DATA/(n+'.mp4') for n in names]
+      covers=[(f,section_start(p,f,max(0,pc['start']-PAD)),_dur(f)) for f,pc in zip(temps,pieces)]
+     else:covers=[(p,0.0,_dur(p))]*len(pieces)
+     first=covers[0][0];size=probe(first);fps_,audio_=styling.source_info(first)
+     fps_=float(fps_) if fps_ and 10<=float(fps_)<=60 else 30.0
+     return story.assemble(DATA,pieces,covers,(size['w']//2*2,size['h']//2*2),fps_,bool(audio_))
+    finally:
+     for f in temps:f.unlink(missing_ok=True)
    dropped_frozen=[]
    used_titles_=set()
    done=[];cam_use,game_use,cam_checked,layout_use=cam,game,not b.get('cam_auto',True),layout       # facecam search is on unless switched off
@@ -666,7 +700,7 @@ def start_make(b, previous=None):
       except Exception:
        if attempt==2:raise
        time.sleep(3*(attempt+1))
-    pool=ThreadPoolExecutor(max_workers=3);sections=[pool.submit(section,i,c) if not finished(i) else None for i,c in enumerate(found)]
+    pool=ThreadPoolExecutor(max_workers=3);sections=[pool.submit(section,i,c) if not finished(i) and not c.get('story') else None for i,c in enumerate(found)]
    for i,c in enumerate(found):
     if finished(i):
      done.append(completed[str(i)]);save(job,{'clips':list(done)})
@@ -680,10 +714,18 @@ def start_make(b, previous=None):
        save(job,{'stage':f'Writing opening heading {i+1}/{len(found)}'})
        h=smart._heading_full(model,c['transcript'],b.get('hype') is True);c['hook']=h['hook'];c.update({k:h[k] for k in ('hype_ai','hype_end') if k in h})
      except Exception:pass
-    if sections:
+    story_cut=None
+    if c.get('story'):
+     save(job,{'stage':f'Cutting story clip {i+1}/{len(found)} together','phase':'prepare'})
+     try:story_cut=story_media(c)
+     except Exception as error:
+      save(job,{'story_note':'A story clip could not be cut together: '+str(error)[-160:],'stage':f'Skipped story clip {i+1}'})
+      continue
+     sid2=story_cut[0];real=0;start=0.0;end=_dur(DATA/(sid2+'.mp4'));words=c.get('words')
+    elif sections:
      sid2=sections[i].result();real=section_start(p,DATA/(sid2+'.mp4'),max(0,c['start']-PAD));start=max(0,c['start']-real);end=min(_dur(DATA/(sid2+'.mp4')),start+c['end']-c['start']);words=c.get('words')
     else:sid2=sid;real=0;start=c['start'];end=c['end'];words=c.get('words')
-    if not moments and words:
+    if not moments and words and not story_cut:
      from scene_edges import align
      from reedit import trim_words
      aligned_start,aligned_end=align(DATA/(sid2+'.mp4'),start,end,words,min_len)
@@ -702,20 +744,20 @@ def start_make(b, previous=None):
      cam_checked=True
      try:
       fc=facecam_detect.detect(DATA/(sid2+'.mp4'))
-      info={k:fc.get(k) for k in ('found','confidence','method','cam','reason')}
+      cam_info={k:fc.get(k) for k in ('found','confidence','method','cam','reason')}
       if face_model and flags['facecam_check'] and fc.get('found'):
        try:
         save(job,{'stage':'Checking the facecam in one frame locally'})
         check=vision.inspect_facecam(DATA/(sid2+'.mp4'),start+(end-start)*.45,fc['cam'],face_model)
-        info['vision']=check['facecam']
+        cam_info['vision']=check['facecam']
         if check['facecam']=='no' and (fc.get('confidence') or 0)<.7:
-         fc['found']=info['found']=False
-         info['reason']='The local check did not confirm a facecam.'
-       except Exception:info['vision']='unavailable'
+         fc['found']=cam_info['found']=False
+         cam_info['reason']='The local check did not confirm a facecam.'
+       except Exception:cam_info['vision']='unavailable'
       if fc.get('found'):cam_use,game_use=fc['cam'],fc['game']
       elif layouts.needs_cam(layout) and layouts.is_default_cam(cam_use):
-       layout_use='blur';info['layout_fallback']='blur'          # no webcam found and no boxes drawn: do not show an empty or wrong box
-      save(job,{'facecam':info})
+       layout_use='blur';cam_info['layout_fallback']='blur'          # no webcam found and no boxes drawn: do not show an empty or wrong box
+      save(job,{'facecam':cam_info})
      except Exception as e:save(job,{'facecam':{'found':False,'reason':'detection failed: '+str(e)[:80]}})
     if cam_checked and 'framing' not in checkpoint:
      checkpoint['framing']=[cam_use,game_use,layout_use]
@@ -744,7 +786,10 @@ def start_make(b, previous=None):
     if url and not cached and info.get('uploader_id'):      # the channel's @handle: links the clip to a saved creator (Creators page)
      body['channel_handle']=str(info.get('uploader_id'))[:60];body['channel_page']=str(info.get('uploader_url') or '')[:200];body['channel_checked']=time.time()
     if flags.get('streamer_only'):body['streamer_only']=True       # saved with the clip, so editor re-renders keep it
-    full_words=yt_words or checkpoint.get('source_info',{}).get('words') or []
+    if story_cut:      # the pieces, so the Editor opens the clip as its pieces; time-jump cards with Hype on
+     body.update({'origin_id':story_cut[1],'segments':story_cut[2],'story':c['story']['kind']})
+     if b.get('hype') is True and c['story'].get('cards'):body['hype_stage']=c['story']['cards']
+    full_words=[] if story_cut else (yt_words or checkpoint.get('source_info',{}).get('words') or [])
     context_words=[]
     for w in full_words:
      a=float(w['start'])-real;z=float(w['end'])-real
@@ -792,7 +837,7 @@ def start_make(b, previous=None):
     import automation      # 5H: words-to-avoid check and webhook
     flags_=automation.check_clip([c.get('title'),c.get('hook'),c.get('description'),' '.join(str(w.get('text','')) for w in (body.get('words') or []))])
     done.append({'flags':flags_,'caption_fixes':c.get('caption_fixes',0),'hashtags':c.get('hashtags') or [],'description':c.get('description',''),'punch_words':c.get('highlight_words') or [],'parts':c.get('parts') or {},'viral':min(99,c['score']),'axes':axes(c.get('features') or {}),'file':ej,'start':c['start'],'end':c['end'],'title':c.get('title') or 'Clip %d'%(i+1),'hook':c.get('hook',''),'score':c['score'],'reason':c.get('reason',''),'review_reason':c.get('review_reason',''),
-                 'error':r.get('error'),'srt':r.get('srt'),'visual_review':c.get('visual_review')})
+                 'error':r.get('error'),'srt':r.get('srt'),'visual_review':c.get('visual_review'),**({'story':c['story']['kind']} if c.get('story') else {})})
     if r.get('status')=='done':
      completed[str(i)]=done[-1]
      persist()

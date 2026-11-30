@@ -295,5 +295,46 @@ class RealExport(Base):
         self.assertFalse(math.isnan(on_lufs))
 
 
+class SoundControlsGraph(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, True)
+        hype_sounds.ensure_basics(self.d)
+
+    def graph(self, cues, **kw):
+        n = [0]
+
+        def add(args):
+            n[0] += 1
+            return n[0]
+        return hype_sounds.audio_graph(cues, 10.0, '[0:a]', True, self.d, add, **kw)
+
+    def test_cue_cut_and_volume(self):
+        g = self.graph([{'kind': 'zoom', 'at': 2.0, 'sound': 'basic/boom.wav', 'cut': .3, 'vol': 1.5}])
+        self.assertIn('atrim=0:0.300,afade=t=out:st=0.150:d=0.15,volume=1.2,adelay=2000:all=1', g)     # .8 x 1.5, cut to .3 s
+        g = self.graph([{'kind': 'zoom', 'at': 2.0, 'sound': 'basic/boom.wav', 'cut': .1}])
+        self.assertIn('atrim=0:0.100,afade=t=out:st=0.050:d=0.05,volume=0.8', g)                      # the fade fits inside
+        g = self.graph([{'kind': 'zoom', 'at': 2.0, 'sound': 'basic/boom.wav', 'vol': 0}])
+        self.assertIn('volume=0,adelay=2000', g)                                                        # muted
+
+    def test_music_volume_curve(self):
+        music = self.d / 'm.wav'
+        shutil.copy(hype_sounds.path_of(self.d, 'basic/boom.wav'), music)
+        g = self.graph([], music=music, music_vol=1.5)
+        self.assertIn(',volume=0.15,afade', g)
+        g = self.graph([], music=music, music_pts=[{'at': 2.0, 'vol': 1.0}, {'at': 4.0, 'vol': 0.0}])
+        self.assertIn("volume='0.1000*(if(lt(t,2.000),1.000,if(lt(t,4.000),1.000+(0.000-1.000)*(t-2.000)/2.000,0.000)))':eval=frame", g)
+        self.assertLess(g.index("eval=frame"), g.index('sidechaincompress'))                       # shaped before the ducking
+
+    def test_expression_matches_the_points(self):
+        pts = [{'at': 1.0, 'vol': .5}, {'at': 3.0, 'vol': 1.5}, {'at': 5.0, 'vol': 0}]
+        expr = hype_sounds.music_volume_expr(pts, 1.0)
+        f = lambda t: eval(re.sub(r'if\(', '_if(', expr.replace('lt(', '_lt(')), {'__builtins__': {}},   # noqa: S307 - test only
+                           {'_if': lambda c, a, b: a if c else b, '_lt': lambda a, b: a < b, 't': t})
+        for t, want in ((0, .5), (1, .5), (2, 1.0), (3, 1.5), (4, .75), (5, 0), (9, 0)):
+            self.assertAlmostEqual(f(t), want, places=6)
+        self.assertEqual(hype_sounds.music_volume_expr([], .1), '0.1000')
+
+
 if __name__ == '__main__':
     unittest.main()

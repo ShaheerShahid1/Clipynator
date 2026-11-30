@@ -12,7 +12,7 @@ import excite
 import styling
 
 STYLE_KEYS = ('hype', 'hype_level', 'hype_famous', 'hype_music', 'hype_caps')        # saved in creator styles too
-CLIP_KEYS = ('hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_ai')         # one clip's edit only
+CLIP_KEYS = ('hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_ai', 'hype_music_vol', 'hype_music_pts')     # one clip's edit only
 KEYS = STYLE_KEYS + CLIP_KEYS
 LEVELS = ('light', 'medium', 'max')
 KINDS = ('zoom', 'shake', 'flash', 'speed', 'emoji', 'whoosh')
@@ -22,6 +22,10 @@ FOCUS = ('face', 'middle')
 DUR = {'zoom': .87, 'shake': .4, 'flash': .15, 'speed': .35, 'emoji': .9, 'whoosh': .4}
 END_CARD = 1.2
 MAX_CUES = 60
+VOL_MAX = 2.0           # a cue sound's / the music's volume: 0 (muted) .. 2 (twice as loud)
+CUT_MIN, CUT_MAX = .05, 2.5     # a cue sound cut to this many seconds (hype_sounds.SOUND_MAX)
+MAX_POINTS = 20         # music volume points
+MUSIC_ERROR = 'Check the music volume points.'
 MUSIC_EXT = ('.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac')
 SOUND_EXT = ('.wav', '.mp3', '.ogg', '.m4a', '.flac')
 _CAPTION_BASE = ('caption_style', 'caption_font', 'caption_size', 'caption_color', 'caption_active', 'caption_outline',
@@ -91,6 +95,13 @@ def cue(value):
         if focus not in FOCUS:
             raise ValueError(CUE_ERROR)
         out['focus'] = focus
+    vol, cut = value.get('vol'), value.get('cut')
+    if vol is not None:
+        vol = round(_number(vol, 0, VOL_MAX, CUE_ERROR), 3)
+        if vol != 1:
+            out['vol'] = vol            # kept only when it is not the default, so untouched cues look as before
+    if cut is not None:
+        out['cut'] = round(_number(cut, CUT_MIN, CUT_MAX, CUE_ERROR), 3)
     out['auto'] = _flag(value.get('auto'), False, CUE_ERROR)
     return out
 
@@ -186,6 +197,42 @@ def _stage(value):
     return out
 
 
+def _music_vol(value):
+    if value is None:
+        return None
+    return round(_number(value, 0, VOL_MAX, 'The music volume must be between 0 and 200 %.'), 3)
+
+
+def _music_pts(value):
+    """Music volume points [{at, vol}] sorted by time (the bed's volume runs in straight lines between them)."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) > MAX_POINTS:
+        raise ValueError(MUSIC_ERROR)
+    out = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError(MUSIC_ERROR)
+        out.append({'at': round(_number(item.get('at'), 0, MAX_AT, MUSIC_ERROR), 3),
+                    'vol': round(_number(item.get('vol'), 0, VOL_MAX, MUSIC_ERROR), 3)})
+    return sorted(out, key=lambda q: q['at'])
+
+
+def trim_points(points, shift, length):
+    """Music volume points moved with a trim (like trim_cues): shifted by -shift, the ones now before 0 or past `length` dropped."""
+    if not isinstance(points, list):
+        return points
+    out = []
+    for q in points:
+        if not isinstance(q, dict) or not isinstance(q.get('at'), (int, float)) or isinstance(q.get('at'), bool):
+            out.append(q)
+            continue
+        at = round(float(q['at']) - float(shift), 3)
+        if 0 <= at <= float(length):
+            out.append({**q, 'at': at})
+    return out
+
+
 def _span(value):
     if value is None:
         return None
@@ -241,10 +288,13 @@ def settings(body):
     stage = _stage(body.get('hype_stage'))
     span = _span(body.get('hype_span'))
     ai = sanitize_ai(body.get('hype_ai'))
+    music_vol = _music_vol(body.get('hype_music_vol'))
+    music_pts = _music_pts(body.get('hype_music_pts'))
     if on is not True:
         return None
     return {'hype': True, 'hype_level': level, 'hype_famous': famous, 'hype_music': music, 'hype_caps': caps, 'hype_cues': cues,
-            'hype_end': end, 'hype_stage': stage, 'hype_span': span, 'hype_ai': ai}
+            'hype_end': end, 'hype_stage': stage, 'hype_span': span, 'hype_ai': ai, 'hype_music_vol': music_vol,
+            'hype_music_pts': music_pts}
 
 
 # ---------------------------------------------------------------------------------------------------------------------------

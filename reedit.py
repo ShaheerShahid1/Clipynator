@@ -229,6 +229,7 @@ def attach(app,data,state,probe,export,save):
                 if trim_end>have+.05:raise HTTPException(400,f'The saved video is only {have:.1f}s long here, so the end cannot be later than that.')
                 settings['words']=trim_words(settings['words'],trim_start-float(settings['start']),trim_end-trim_start)
                 if 'hype_cues' in settings:settings['hype_cues']=hype.trim_cues(settings['hype_cues'],trim_start-float(settings['start']),trim_end-trim_start)
+                if 'hype_music_pts' in settings:settings['hype_music_pts']=hype.trim_points(settings['hype_music_pts'],trim_start-float(settings['start']),trim_end-trim_start)
                 settings['start']=trim_start;settings['end']=trim_end
             # Validate all inputs synchronously before scheduling any work.
             try:caption_look.validate(settings)

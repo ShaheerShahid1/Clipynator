@@ -168,6 +168,41 @@ class HypeDrawJs(unittest.TestCase):
         self.assertEqual(moved['hype_span'], 10)
         hype.settings(moved)
 
+    def test_sound_and_music_controls(self):
+        lib = {'sounds': [{'file': 'basic/boom.wav', 'name': 'boom', 'seconds': 1.1, 'tags': ['boom'], 'famous': False}], 'music': []}
+        got = node(EVENT + 'const s={caption_style:"hype",captions:true};CUR=s;D.load(s,{hype:true,hype_cues:' + json.dumps(CUES) + ',hype_span:10},{});'
+                   'D.setLibrary(' + json.dumps(lib) + ');const r=[];'
+                   'D.event(ev({dataset:{hysel:"0"}},"click"),s,commit,()=>{});r.push(D.pane(s,{}));'
+                   'D.event(ev({dataset:{hysvol:"0"},type:"range",value:"150"},"change"),s,commit,()=>{});'
+                   'D.event(ev({dataset:{hyscut:"0"},type:"range",value:"0.4"},"change"),s,commit,()=>{});r.push(D.changes(s).hype_cues[0]);'
+                   'D.event(ev({dataset:{hyscut:"0"},type:"range",value:"1.1"},"change"),s,commit,()=>{});r.push(D.changes(s).hype_cues[0]);'
+                   'D.event(ev({dataset:{hysoundreset:"0"}},"click"),s,commit,()=>{});r.push(D.changes(s).hype_cues[0]);'
+                   'D.event(ev({dataset:{hy:"mvol"},type:"range",value:"60"},"change"),s,commit,()=>{});'
+                   'D.event(ev({dataset:{hy:"mpadd"}},"click"),s,commit,()=>{});'
+                   'D.event(ev({dataset:{hympvol:"0"},type:"range",value:"20"},"change"),s,commit,()=>{});'
+                   'r.push(D.changes(s));r.push(D.pane(s,{}));r.push(D.scopeProblem(s,"video"));'
+                   'r.push([D.musicLevel({hype_music_pts:[{at:2,vol:1},{at:4,vol:0}]},3),D.musicLevel({hype_music_pts:[{at:2,vol:1},{at:4,vol:0}]},9),D.musicLevel({},3)]);'
+                   'D.event(ev({dataset:{hympdel:"0"}},"click"),s,commit,()=>{});r.push(D.changes(s));'
+                   'console.log(JSON.stringify(r));')
+        pane1, cut, full, reset, after, pane2, scope, levels, deleted = got
+        self.assertIn('data-hysvol="0"', pane1)                       # the selected cue shows its sound controls
+        self.assertIn('max="1.10"', pane1)                            # the length slider runs to the sound's own length
+        self.assertEqual((cut['vol'], cut['cut'], cut['auto']), (1.5, .4, False))
+        self.assertNotIn('cut', full)                                 # the whole sound again: no cut stored
+        self.assertNotIn('vol', reset)
+        self.assertNotIn('cut', reset)
+        self.assertEqual(after['hype_music_vol'], .6)
+        self.assertEqual(after['hype_music_pts'], [{'at': 0, 'vol': .2}])
+        self.assertIn('data-hympvol="0"', pane2)
+        self.assertIn('Music volume', pane2)
+        self.assertIn('music', scope)                                 # a music edit belongs to this clip
+        self.assertEqual(levels, [.5, 0, 1])
+        self.assertEqual(deleted['hype_music_pts'], [])               # the last point removed: [] is sent, so saved ones go too
+        hs = hype.settings(after)
+        self.assertEqual(hs['hype_music_pts'], [{'at': 0, 'vol': .2}])
+        self.assertEqual(hs['hype_music_vol'], .6)
+        self.assertEqual(hype.settings({**after, 'hype_cues': [cut]})['hype_cues'][0]['cut'], .4)
+
     def test_cue_edits(self):
         lib = {'sounds': [{'file': 'basic/boom.wav', 'name': 'boom', 'tags': ['boom'], 'famous': False},
                           {'file': 'basic/whoosh.wav', 'name': 'whoosh', 'tags': ['whoosh'], 'famous': False},

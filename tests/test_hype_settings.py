@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 class Keys(unittest.TestCase):
     def test_keys(self):
         self.assertEqual(hype.STYLE_KEYS, ('hype', 'hype_level', 'hype_famous', 'hype_music', 'hype_caps'))
-        self.assertEqual(hype.CLIP_KEYS, ('hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_ai'))
+        self.assertEqual(hype.CLIP_KEYS, ('hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_ai', 'hype_music_vol', 'hype_music_pts'))
         self.assertEqual(hype.KEYS, hype.STYLE_KEYS + hype.CLIP_KEYS)
         self.assertEqual(hype.LEVELS, ('light', 'medium', 'max'))
         self.assertEqual(hype.KINDS, ('zoom', 'shake', 'flash', 'speed', 'emoji', 'whoosh'))
@@ -50,6 +50,34 @@ class Keys(unittest.TestCase):
         self.assertIn("settings.pop('hype_span',None)", (ROOT / 'reedit.py').read_text(encoding='utf-8'))
 
 
+class SoundControls(unittest.TestCase):
+    def test_cue_volume_and_cut(self):
+        base = {'kind': 'zoom', 'at': 1.0}
+        self.assertNotIn('vol', hype.cue(base))
+        self.assertNotIn('vol', hype.cue({**base, 'vol': 1}))                    # the default is not stored
+        self.assertEqual(hype.cue({**base, 'vol': 1.5})['vol'], 1.5)
+        self.assertEqual(hype.cue({**base, 'vol': 0})['vol'], 0)
+        self.assertEqual(hype.cue({**base, 'cut': .4})['cut'], .4)
+        for bad in ({'vol': 2.1}, {'vol': -0.1}, {'vol': 'x'}, {'cut': .01}, {'cut': 3}, {'cut': True}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'Check the Hype effects'):
+                hype.cue({**base, **bad})
+
+    def test_music_volume_and_points(self):
+        got = hype.settings({'hype': True, 'hype_music_vol': 1.4, 'hype_music_pts': [{'at': 5, 'vol': .2}, {'at': 1, 'vol': 1.5}]})
+        self.assertEqual(got['hype_music_vol'], 1.4)
+        self.assertEqual(got['hype_music_pts'], [{'at': 1, 'vol': 1.5}, {'at': 5, 'vol': .2}])          # sorted by time
+        for bad in ({'hype_music_vol': 3}, {'hype_music_pts': 'x'}, {'hype_music_pts': [{'at': 1}]},
+                    {'hype_music_pts': [{'at': -1, 'vol': 1}]}, {'hype_music_pts': [{'at': 1, 'vol': 1}] * 21}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                hype.settings({'hype': True, **bad})
+
+    def test_trim_moves_the_points(self):
+        pts = [{'at': 1.0, 'vol': .5}, {'at': 4.0, 'vol': 1.2}, {'at': 9.0, 'vol': 0}]
+        self.assertEqual(hype.trim_points(pts, 2.0, 6.0), [{'at': 2.0, 'vol': 1.2}])
+        self.assertEqual(hype.trim_points(pts, -1.0, 20.0), [{'at': 2.0, 'vol': .5}, {'at': 5.0, 'vol': 1.2}, {'at': 10.0, 'vol': 0}])
+        self.assertIsNone(hype.trim_points(None, 1, 1))
+
+
 class Settings(unittest.TestCase):
     def test_off_is_none(self):
         for body in ({}, {'hype': False}, {'hype': False, 'hype_level': 'max'}):
@@ -59,7 +87,8 @@ class Settings(unittest.TestCase):
     def test_on_defaults(self):
         self.assertEqual(hype.settings({'hype': True}), {
             'hype': True, 'hype_level': 'medium', 'hype_famous': False, 'hype_music': 'auto', 'hype_caps': None, 'hype_cues': None,
-            'hype_end': None, 'hype_stage': None, 'hype_span': None, 'hype_ai': {'emoji': {}, 'stage': [], 'chat': []}})
+            'hype_end': None, 'hype_stage': None, 'hype_span': None, 'hype_ai': {'emoji': {}, 'stage': [], 'chat': []},
+            'hype_music_vol': None, 'hype_music_pts': None})
 
     def test_on_values_kept(self):
         got = hype.settings({'hype': True, 'hype_level': 'max', 'hype_famous': True, 'hype_music': 'Night Drive.mp3',

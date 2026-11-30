@@ -4,14 +4,15 @@
 // captions.py (tested from node against Python). editor.js calls in through one-line hooks and exposes window.EditorApi.
 (function () {
   const STYLE_KEYS = ['hype', 'hype_level', 'hype_famous', 'hype_music', 'hype_caps'];
-  const CLIP_KEYS = ['hype_cues', 'hype_end', 'hype_stage', 'hype_span'];
+  const CLIP_KEYS = ['hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_music_vol', 'hype_music_pts'];
   const LEVELS = ['light', 'medium', 'max'];
   const KINDS = ['zoom', 'shake', 'flash', 'speed', 'emoji', 'whoosh'];
   const EMOJI = ['😂', '💀', '😭', '❤️', '🔥', '🥹'];
   const FLASH_COLOURS = ['#FFFFFF', '#FFE600', '#FF3B3B'];
   const ACCENTS = ['#39FF14', '#FFE600', '#39FF14', '#FF4FD8', '#39FF14', '#FF3B3B'];          // captions.HYPE_ACCENTS
   const DUR = { zoom: .87, shake: .4, flash: .15, speed: .35, emoji: .9, whoosh: .4 };
-  const END_CARD = 1.2, MAX_CUES = 60, MIN_GAP = 1.2;                       // hype.MIN_GAP
+  const END_CARD = 1.2, MAX_CUES = 60, MIN_GAP = 1.2;
+  const VOL_MAX = 2, CUT_MIN = .05, CUT_MAX = 2.5, MAX_POINTS = 20;          // hype.VOL_MAX, CUT_MIN / CUT_MAX, MAX_POINTS                       // hype.MIN_GAP
   const BASICS = ['whoosh', 'swish', 'boom', 'bass', 'impact', 'zoomin', 'camera', 'glitch', 'riser', 'ding', 'pop', 'sting'];   // hype_sounds.BASICS: generated into data/sounds/basic
   const SOUND_TAGS = { zoom: ['zoomin', 'boom'], shake: ['bass', 'impact', 'boom'], flash: ['camera', 'flash'], speed: ['swish', 'whoosh'],
     whoosh: ['whoosh', 'swish'], end: ['sting', 'ding'] };
@@ -133,7 +134,7 @@
   let loadedOn = false, selected = -1, placing = false, placeErr = '', placeSeq = 0, replay = null, curVt = 0, cardShown = false;
   let lastCommit = null, lastRepaint = null, lib = null, libLoading = false, libRetry = 0;
   // what the owner changed by hand in this clip's Hype edit (cues, ending line) since it was opened, and what it was opened with
-  let edited = { cues: false, end: false, stage: false }, loadedCues = 'null', loadedEnd = 'null';
+  let edited = { cues: false, end: false, stage: false, music: false }, loadedCues = 'null', loadedEnd = 'null';
   // the clip's pieces as opened: once they change (a cut or trim), Export drops the stage directions and the span, as the
   // server does, so both are placed again for the new cut (the preview stops drawing the old ones)
   let loadedPieces = 'null';
@@ -160,9 +161,11 @@
     st.hype_end = isObj(s.hype_end) ? { text: String(s.hype_end.text || ''), emoji: EMOJI.includes(s.hype_end.emoji) ? s.hype_end.emoji : '' } : null;
     st.hype_stage = stage;
     st.hype_span = s.hype_span != null && isFinite(Number(s.hype_span)) ? Number(s.hype_span) : null;
+    st.hype_music_vol = s.hype_music_vol != null && isFinite(Number(s.hype_music_vol)) ? clamp(Number(s.hype_music_vol), 0, VOL_MAX) : null;
+    st.hype_music_pts = Array.isArray(s.hype_music_pts) ? s.hype_music_pts.filter(isObj).map(cleanPoint).sort(byAt) : null;
     loadedOn = st.hype;
     selected = -1; placing = false; placeErr = ''; placeSeq++; replay = null; cardShown = false;
-    edited = { cues: false, end: false, stage: false }; loadedCues = cuesSig(st.hype_cues); loadedEnd = JSON.stringify(st.hype_end);
+    edited = { cues: false, end: false, stage: false, music: false }; loadedCues = cuesSig(st.hype_cues); loadedEnd = JSON.stringify(st.hype_end);
     loadedPieces = piecesSig(st); capsWaiting = capsMissing = false; capsSeq++;
     stopSounds(); snd.last = null; snd.playing = false;
   }
@@ -172,9 +175,9 @@
   function scopeProblem(st, scope) {
     if (!st || st.hype !== true || !scope || scope === 'one') return '';
     const cues = cueList(st), changedCues = cuesSig(st.hype_cues) !== loadedCues;
-    const byHand = edited.cues || edited.end || edited.stage || (changedCues && cues.some(c => c.auto !== true)) ||
+    const byHand = edited.cues || edited.end || edited.stage || edited.music || (changedCues && cues.some(c => c.auto !== true)) ||
       (loadedEnd !== 'null' && JSON.stringify(st.hype_end) !== loadedEnd);
-    return byHand ? 'Your Hype effect, ending and stage edits belong to this clip. Pick "Only this clip" to export them.' : '';
+    return byHand ? 'Your Hype effect, sound, music, ending and stage edits belong to this clip. Pick "Only this clip" to export them.' : '';
   }
 
   function cleanCue(c) {
@@ -184,8 +187,12 @@
     if (kind === 'emoji') out.emoji = EMOJI.includes(c.emoji) ? c.emoji : EMOJI[0];
     else if (kind === 'flash') out.color = /^#[0-9a-f]{6}$/i.test(String(c.color || '')) ? String(c.color).toUpperCase() : FLASH_COLOURS[0];
     else if (kind === 'zoom') out.focus = c.focus === 'face' ? 'face' : 'middle';
+    const v = Number(c.vol), cut = Number(c.cut);
+    if (c.vol != null && isFinite(v) && round3(clamp(v, 0, VOL_MAX)) !== 1) out.vol = round3(clamp(v, 0, VOL_MAX));     // hype.cue: only when not 100 %
+    if (c.cut != null && isFinite(cut)) out.cut = round3(clamp(cut, CUT_MIN, CUT_MAX));
     return out;
   }
+  const cleanPoint = q => ({ at: round3(clamp(Number(q.at) || 0, 0, 600)), vol: round3(clamp(isFinite(Number(q.vol)) ? Number(q.vol) : 1, 0, VOL_MAX)) });
   const cleanEnd = e => ({ text: textField(e.text, 30), emoji: EMOJI.includes(e.emoji) ? e.emoji : '' });
   const cleanStage = x => ({ at: round3(clamp(Number(x.at) || 0, 0, 600)), dur: round3(clamp(Number(x.dur) || 2, .5, 4)), text: textField(String(x.text || '').replace(/\*/g, ''), 30) });
 
@@ -206,6 +213,8 @@
     }
     if (isObj(st.hype_end)) out.hype_end = cleanEnd(st.hype_end);
     if (!cut && Array.isArray(st.hype_stage)) out.hype_stage = st.hype_stage.filter(x => x.at < L).slice(0, 3).map(cleanStage);
+    if (st.hype_music_vol != null) out.hype_music_vol = round3(clamp(Number(st.hype_music_vol), 0, VOL_MAX));
+    if (Array.isArray(st.hype_music_pts)) out.hype_music_pts = st.hype_music_pts.slice(0, MAX_POINTS).map(cleanPoint);
     return out;
   }
   // a creator style gets only the style keys
@@ -240,13 +249,16 @@
     const hit = ((lib && lib.sounds) || []).find(e => e.file === file);
     return cap1(String(hit ? hit.name : stem(file).replace(/^\d+-/, '').replace(/-/g, ' ')));
   }
-  function play(sound) {
+  function play(sound, cue) {
     if (!sound || typeof Audio !== 'function') return;
     const src = '/hype/sound/' + String(sound).split('/').map(encodeURIComponent).join('/');
     let a = snd.cache.get(src);
     if (!a) { a = new Audio(src); snd.cache.set(src, a); }
     try { a.currentTime = 0; } catch (e) { /* not loaded yet */ }
-    a.volume = .8;
+    const vol = cue && cue.vol != null && isFinite(Number(cue.vol)) ? Number(cue.vol) : 1;
+    a.volume = clamp(.8 * vol, 0, 1);                       // an <audio> cannot go past 100 %: the export can (up to 200 %)
+    clearTimeout(a._hyCut);
+    if (cue && cue.cut != null && typeof setTimeout === 'function') a._hyCut = setTimeout(() => { try { a.pause(); } catch (e) { /* gone */ } }, Number(cue.cut) * 1000);
     try { const p = a.play(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (e) { /* blocked */ }
   }
   // while playing: every cue whose time was crossed since the last frame; a seek (back, or ahead by more than 1 s:
@@ -265,7 +277,7 @@
     const prev = snd.playing && snd.last !== null ? snd.last : vt - 1e-3;
     snd.playing = true; snd.last = vt;
     if (vt < prev || vt - prev > 1) return;
-    for (const c of cueList(st)) if (c.sound && c.at > prev && c.at <= vt) play(c.sound);
+    for (const c of cueList(st)) if (c.sound && c.at > prev && c.at <= vt) play(c.sound, c);
   }
 
   // ---------- placing (POST /hype/place); the owner's cues (auto false) are kept
@@ -382,6 +394,21 @@
   }
   // a stage direction: its text, its time (± 0.25 s, never past the clip's end) or gone; fn changes a copy, null deletes it
   const stageList = st => (st && Array.isArray(st.hype_stage) ? st.hype_stage : []);
+  // the music volume points: fn gets a copy of the list and returns the new one (sorted, at most MAX_POINTS)
+  function editPoints(st, commit, fn) {
+    edited.music = true;
+    commit(() => { const next = fn((st.hype_music_pts || []).map(q => Object.assign({}, q))).map(cleanPoint).sort(byAt).slice(0, MAX_POINTS); st.hype_music_pts = next; });
+  }
+  // the music's level (x the bed volume) at time t: hype_sounds.music_volume_expr, straight lines between the points
+  function musicLevel(st, t) {
+    const pts = Array.isArray(st.hype_music_pts) ? st.hype_music_pts : [];
+    if (!pts.length) return 1;
+    if (t <= pts[0].at) return pts[0].vol;
+    for (let k = 1; k < pts.length; k++) if (t < pts[k].at) { const a = pts[k - 1], b = pts[k]; return round3(a.vol + (b.vol - a.vol) * (t - a.at) / Math.max(1e-3, b.at - a.at)); }
+    return pts[pts.length - 1].vol;
+  }
+  const soundSeconds = file => { const e = ((lib && lib.sounds) || []).find(x => x.file === file); return e && Number(e.seconds) > 0 ? Math.min(CUT_MAX, Number(e.seconds)) : CUT_MAX; };
+  const pct = v => Math.round(v * 100) + ' %';
   function editStage(st, i, commit, fn) {
     const list = stageList(st);
     if (!list[i]) return;
@@ -424,7 +451,7 @@
         editCue(st, i, commit, c => { c.at = round3(clamp(c.at + d * .1, 0, Math.max(0, round3(L - cueDur(c)) - .01))); });
       } else if ((b = t.closest('[data-hysel]'))) {
         const i = Number(b.dataset.hysel), c = cueList(st)[i];
-        if (c) { selected = i; const a = api(); if (a && typeof a.seek === 'function') a.seek(c.at); redrawPane(st); play(c.sound); }
+        if (c) { selected = i; const a = api(); if (a && typeof a.seek === 'function') a.seek(c.at); redrawPane(st); play(c.sound, c); }
       } else if ((b = t.closest('[data-hystnudge]'))) {
         const [i, d] = String(b.dataset.hystnudge).split(':').map(Number), L = len();
         editStage(st, i, commit, g => Object.assign(g, { at: round3(clamp(Number(g.at) + d * .25, 0, Math.max(0, round3(L - (Number(g.dur) || 2))))) }));
@@ -432,9 +459,19 @@
       else if ((b = t.closest('[data-hystsel]'))) {
         const g = stageList(st)[Number(b.dataset.hystsel)], a = api();
         if (g && a && typeof a.seek === 'function') a.seek(Number(g.at));
-      } else if ((b = t.closest('[data-hy]'))) {
+      } else if ((b = t.closest('[data-hympdel]'))) editPoints(st, commit, pts => pts.filter((_, k) => k !== Number(b.dataset.hympdel)));
+      else if ((b = t.closest('[data-hympsel]'))) {
+        const q = (st.hype_music_pts || [])[Number(b.dataset.hympsel)], a = api();
+        if (q && a && typeof a.seek === 'function') a.seek(q.at);
+      } else if ((b = t.closest('[data-hysoundreset]'))) editCue(st, Number(b.dataset.hysoundreset), commit, c => { delete c.vol; delete c.cut; });
+      else if ((b = t.closest('[data-hy]'))) {
         const k = b.dataset.hy;
-        if (k === 'replace') replace(st);
+        if (k === 'mpadd') {
+          const L = len(), at = round3(clamp(curVt, 0, L)), pts = (st.hype_music_pts || []).slice();
+          if (pts.length >= MAX_POINTS) { placeErr = 'At most ' + MAX_POINTS + ' music volume points.'; redrawPane(st); }
+          else editPoints(st, commit, list => list.filter(q => Math.abs(q.at - at) > .05).concat([{ at, vol: musicLevel(st, at) }]));
+        } else if (k === 'mvreset') { edited.music = true; commit(() => { st.hype_music_vol = 1; st.hype_music_pts = []; }); }      // sent, so saved ones go too
+        else if (k === 'replace') replace(st);
         else if (k === 'preview-end') { startReplay(); play(defaultSound(st, 'end')); }
       }
       return true;
@@ -444,6 +481,17 @@
       const v = t.value || null;
       editCue(st, Number(b.dataset.hysound), commit, c => { c.sound = v; });
       play(v);
+    } else if ((b = t.closest('[data-hysvol]'))) {
+      const v = clamp(Number(t.value) / 100, 0, VOL_MAX);
+      editCue(st, Number(b.dataset.hysvol), commit, c => { if (round3(v) === 1) delete c.vol; else c.vol = round3(v); });
+      const c = cueList(st)[selected]; if (c) play(c.sound, c);
+    } else if ((b = t.closest('[data-hyscut]'))) {
+      const i = Number(b.dataset.hyscut), c0 = cueList(st)[i], full = c0 ? soundSeconds(c0.sound) : CUT_MAX, v = round3(clamp(Number(t.value), CUT_MIN, CUT_MAX));
+      editCue(st, i, commit, c => { if (v >= full - .01) delete c.cut; else c.cut = v; });
+      const c = cueList(st)[selected]; if (c) play(c.sound, c);
+    } else if ((b = t.closest('[data-hympvol]'))) {
+      const i = Number(b.dataset.hympvol), v = round3(clamp(Number(t.value) / 100, 0, VOL_MAX));
+      editPoints(st, commit, pts => pts.map((q, k) => (k === i ? { at: q.at, vol: v } : q)));
     } else if ((b = t.closest('[data-hyemo]'))) {
       const v = t.value;
       if (EMOJI.includes(v)) editCue(st, Number(b.dataset.hyemo), commit, c => { c.emoji = v; });
@@ -455,6 +503,7 @@
       if (k === 'on') { if (t.checked && st.hype !== true) switchOn(st, commit); else if (!t.checked && st.hype === true) switchOff(st, commit); }
       else if (k === 'famous') { const v = !!t.checked; if (v !== (st.hype_famous === true)) { commit(() => { st.hype_famous = v; }); replace(st); } }
       else if (k === 'music') { const v = String(t.value || 'auto'); if (v !== music(st)) commit(() => { st.hype_music = v; }); }
+      else if (k === 'mvol') { const v = round3(clamp(Number(t.value) / 100, 0, VOL_MAX)); edited.music = true; commit(() => { st.hype_music_vol = v; }); }
       else if (k === 'endtext') {
         const v = textField(t.value, 30), end = isObj(st.hype_end) ? st.hype_end : { text: '', emoji: '' };
         if (v !== end.text) { edited.end = true; commit(() => { st.hype_end = { text: v, emoji: end.emoji || '' }; }); if (cardOn(st)) startReplay(); }
@@ -534,6 +583,9 @@
       '.hy-tl{display:block;width:100%;height:48px;border-radius:8px;background:#0b0c0e;cursor:pointer;touch-action:none}' +
       '.hy-cues{display:flex;flex-direction:column;gap:4px;max-height:280px;overflow:auto}' +
       '.hy-cue{display:flex;align-items:center;gap:4px;border:1px solid #26292f;border-radius:10px;padding:3px 4px;background:#111317}' +
+      '.hy-snd{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 8px;margin:2px 0 4px;border-left:2px solid #ff6a3d;font-size:12px}' +
+      '.hy-snd label{display:flex;align-items:center;gap:6px}.hy-snd input[type=range],.hy-mpts input[type=range]{accent-color:#ff6a3d;width:110px}' +
+      '.hy-snd b,.hy-pct{font-variant-numeric:tabular-nums;min-width:44px;font-size:12px}' +
       '.hy-cue .hy-t{flex:1 1 auto;min-width:0;background:none;border:0;color:inherit;text-align:left;cursor:pointer;font-size:12px;padding:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '.hy-cue .mini-btn{padding:2px 8px;min-width:0}.hy-cue .ed-sel{width:auto;max-width:120px;font-size:12px;padding:3px 4px}.hy-cue .hy-emsel{max-width:56px}' +
       '.hy-cue .hy-stext{flex:1 1 auto;min-width:0;width:auto;font-size:12px;padding:3px 6px;text-transform:uppercase}.hy-cue .hy-at{font-variant-numeric:tabular-nums}' +
@@ -576,7 +628,30 @@
       (c.kind === 'emoji' ? '<select class="ed-sel hy-emsel" data-hyemo="' + i + '" aria-label="Emoji">' + EMOJI.map(m => '<option' + (m === c.emoji ? ' selected' : '') + '>' + m + '</option>').join('') + '</select>' : '') +
       '<button type="button" class="mini-btn" data-hynudge="' + i + ':-1" title="0.1 s earlier" aria-label="0.1 s earlier">−</button>' +
       '<button type="button" class="mini-btn" data-hynudge="' + i + ':1" title="0.1 s later" aria-label="0.1 s later">+</button>' +
-      soundSelect(st, c, i) + '<button type="button" class="mini-btn" data-hydel="' + i + '" title="Remove this effect" aria-label="Remove">✕</button></div>';
+      soundSelect(st, c, i) + '<button type="button" class="mini-btn" data-hydel="' + i + '" title="Remove this effect" aria-label="Remove">✕</button></div>' +
+      (i === selected && c.sound ? soundControls(c, i) : '');
+  }
+  // the selected effect's sound: its volume (0-200 %) and how much of it plays (cut it shorter)
+  function soundControls(c, i) {
+    const vol = c.vol != null ? Number(c.vol) : 1, full = soundSeconds(c.sound), cut = c.cut != null ? Math.min(Number(c.cut), full) : full;
+    return '<div class="hy-snd">' +
+      '<label>Volume <input type="range" data-hysvol="' + i + '" min="0" max="200" step="5" value="' + Math.round(vol * 100) + '" aria-label="Sound volume"><b>' + pct(vol) + '</b></label>' +
+      '<label>Length <input type="range" data-hyscut="' + i + '" min="' + CUT_MIN + '" max="' + full.toFixed(2) + '" step="0.05" value="' + cut.toFixed(2) + '" aria-label="Sound length"><b>' + cut.toFixed(2) + ' s</b></label>' +
+      (c.vol != null || c.cut != null ? '<button type="button" class="mini-btn" data-hysoundreset="' + i + '">Reset sound</button>' : '') + '</div>';
+  }
+  // the music bed's volume and its volume points (louder here, quieter there; straight lines between them)
+  function musicControls(st) {
+    if (music(st) === 'none') return '';
+    const vol = st.hype_music_vol != null ? Number(st.hype_music_vol) : 1, pts = Array.isArray(st.hype_music_pts) ? st.hype_music_pts : [];
+    let h = '<div class="hy-snd"><label>Music volume <input type="range" data-hy="mvol" min="0" max="200" step="5" value="' + Math.round(vol * 100) + '" aria-label="Music volume"><b>' + pct(vol) + '</b></label></div>';
+    if (pts.length) h += '<div class="hy-cues hy-mpts">' + pts.map((q, k) => '<div class="hy-cue">' +
+      '<button type="button" class="mini-btn hy-at" data-hympsel="' + k + '" title="Jump here">' + fmt(q.at) + '</button>' +
+      '<input type="range" data-hympvol="' + k + '" min="0" max="200" step="5" value="' + Math.round(q.vol * 100) + '" aria-label="Music volume here"><b class="hy-pct">' + pct(q.vol) + '</b>' +
+      '<button type="button" class="mini-btn" data-hympdel="' + k + '" title="Remove this point" aria-label="Remove">✕</button></div>').join('') + '</div>';
+    h += '<div class="ed-row"><button type="button" class="mini-btn" data-hy="mpadd" title="Set the music\u2019s volume from this moment on">+ Volume point at playhead</button>' +
+      (vol !== 1 || pts.length ? '<button type="button" class="mini-btn" data-hy="mvreset">Reset music volume</button>' : '') + '</div>';
+    if (!pts.length) h += '<p class="hy-hint">Add points to make the music louder or quieter at chosen moments; it changes smoothly between them.</p>';
+    return h;
   }
   // the stage directions (*STARTS RECORDING*): text, time ± 0.25 s, delete. Shown only when the clip has some.
   function stagePane(st) {
@@ -607,7 +682,7 @@
     h += '<h4>Strength</h4><div class="ed-row">' + LEVELS.map(k => chip('data-hylevel', k, LEVEL_INFO[k][0], lv === k)).join('') + '</div>' +
       '<p class="hy-hint">' + LEVEL_INFO[lv][1] + '</p>' +
       '<label class="ed-chk"><input type="checkbox" data-hy="famous"' + (st.hype_famous === true ? ' checked' : '') + '> Allow famous meme sounds</label>' +
-      '<h4>Music</h4>' + musicSelect(st) +
+      '<h4>Music</h4>' + musicSelect(st) + musicControls(st) +
       '<h4>Ending</h4><div class="hy-end"><input type="text" class="ed-text" data-hy="endtext" maxlength="30" placeholder="No ending card" value="' + esc(end.text) +
       '" aria-label="Ending line"><div class="ed-row hy-emo">' + EMOJI.map(m => chip('data-hyemoji', m, m, end.emoji === m)).join('') +
       '<button type="button" class="mini-btn" data-hy="preview-end"' + (endText(st) ? '' : ' disabled') + '>Preview ending</button></div>' +
@@ -838,6 +913,6 @@
   }
   window.HypeFields = HypeFields;
   window.HypeDraw = { STYLE_KEYS, CLIP_KEYS, LEVELS, KINDS, EMOJI, DUR, END_CARD, ACCENTS, FLASH_COLOURS, MAX_CUES, MIN_GAP, BASICS, SOUND_TAGS, EMOJI_TAGS, FX, CAP_KEYS,
-    zoomValue, shakeOffset, popScale, emojiAlpha, emojiBox, emojiPad, hypeY, streaks, clampAt, load, changes, scopeProblem, styleChanges, defaultSound, pane, event, transform, paint,
+    zoomValue, shakeOffset, popScale, emojiAlpha, emojiBox, emojiPad, hypeY, streaks, clampAt, musicLevel, load, changes, scopeProblem, styleChanges, defaultSound, pane, event, transform, paint,
     hidesCaptions: () => cardShown, setLibrary: l => { lib = { sounds: (l && l.sounds) || [], music: (l && l.music) || [] }; } };
 })();

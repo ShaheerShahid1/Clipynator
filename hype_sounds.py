@@ -321,11 +321,28 @@ DUCK = 'sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350'
 _STEREO = 'aresample=48000,aformat=channel_layouts=stereo'
 
 
-def audio_graph(cues, duration, source, has_audio, data, add_input, *, music=None, out_duration=None, end_at=None, seed=''):
+def music_volume_expr(points, base=MUSIC_VOLUME):
+    """FFmpeg volume expression for the music bed: `base` times the owner's volume points [{at, vol}] joined by straight lines
+    (flat before the first and after the last point); just the number `base` without points."""
+    pts = sorted(((float(q['at']), float(q['vol'])) for q in points or () if isinstance(q, dict)), key=lambda q: q[0])
+    if not pts:
+        return f'{base:.4f}'
+    expr = f'{pts[-1][1]:.3f}'
+    for (t0, v0), (t1, v1) in reversed(list(zip(pts, pts[1:]))):
+        ramp = f'{v0:.3f}+({v1:.3f}-{v0:.3f})*(t-{t0:.3f})/{max(t1 - t0, 1e-3):.3f}'
+        expr = f'if(lt(t,{t1:.3f}),{ramp},{expr})'
+    expr = f'if(lt(t,{pts[0][0]:.3f}),{pts[0][1]:.3f},{expr})'
+    return f'{base:.4f}*({expr})'
+
+
+def audio_graph(cues, duration, source, has_audio, data, add_input, *, music=None, out_duration=None, end_at=None, seed='',
+                music_vol=None, music_pts=None):
     """filter_complex piece that mixes the cue sounds (and the music bed, ducked under the voice) over `source` into [hype_mix].
     Each cue sound is cut where the next sounded cue starts or the output ends (2.5 s at most) and faded out inside that, so
     nothing is chopped by -t; `end_at` adds the ending card's
-    sting. A cue whose sound is missing or does not play stays silent. '' when there is nothing to add."""
+    sting. A cue's own 'cut' (s) shortens its sound and 'vol' (0..2) scales it; `music_vol` scales the bed and `music_pts` (volume
+    points) shape it over time, before the ducking. A cue whose sound is missing or does not play stays silent. '' when there is
+    nothing to add."""
     lib = library(data) if data is not None else []
     seconds = {e['file']: e['seconds'] for e in lib}
     sounded = []                        # (at, file, path) in time order, only sounds that play
@@ -338,12 +355,12 @@ def audio_graph(cues, duration, source, has_audio, data, add_input, *, music=Non
             path = path_of(data, file) if data is not None else None
             paths[file] = path if path is not None and usable(path) else None
         if paths[file] is not None:
-            sounded.append((float(c['at']), file, paths[file]))
+            sounded.append((float(c['at']), file, paths[file], c.get('cut'), c.get('vol')))
     if end_at is not None:
         file = pick(lib, hype.SOUND_TAGS['end'], False, f'{seed}:end')
         path = path_of(data, file) if file else None
         if path is not None and usable(path):
-            sounded.append((float(end_at), file, path))
+            sounded.append((float(end_at), file, path, None, None))
     sounded.sort(key=lambda s: s[0])
     if music is not None and not usable(music):
         music = None
@@ -361,30 +378,36 @@ def audio_graph(cues, duration, source, has_audio, data, add_input, *, music=Non
     mix = ['[hyv]']
 
     order, uses = [], {}                # unique sounds in first-use order, and how many cues use each
-    for _, file, _ in sounded:
+    for _, file, *_ in sounded:
         if file not in uses:
             order.append(file)
             uses[file] = 0
         uses[file] += 1
     labels = {}
     for u, file in enumerate(order):
-        path = next(p for _, f, p in sounded if f == file)
+        path = next(p for _, f, p, *_ in sounded if f == file)
         i = add_input(['-i', str(path)])
         k = uses[file]
         outs = [f'[hys{u}_{j}]' for j in range(k)]
         parts.append(f'[{i}:a]{_STEREO}' + (f',asplit={k}' if k > 1 else '') + ''.join(outs))
         labels[file] = outs
-    for n, (at, file, _) in enumerate(sounded):
+    for n, (at, file, _, cut, vol) in enumerate(sounded):
         nxt = sounded[n + 1][0] if n + 1 < len(sounded) else math.inf
         length = min(SOUND_MAX, seconds.get(file) or SOUND_MAX, nxt - at, out - at)      # the last one fades before the end
+        if cut is not None:
+            length = min(length, float(cut))                                       # the owner cut this sound shorter
         length = max(.01, length)
-        parts.append(f'{labels[file].pop(0)}atrim=0:{length:.3f},afade=t=out:st={max(0.0, length - SOUND_FADE):.3f}:d={SOUND_FADE},'
-                     f'volume={SOUND_VOLUME},adelay={round(at * 1000)}:all=1[hyc{n}]')
+        fade = min(SOUND_FADE, length / 2)
+        level = SOUND_VOLUME * (1.0 if vol is None else float(vol))
+        parts.append(f'{labels[file].pop(0)}atrim=0:{length:.3f},afade=t=out:st={max(0.0, length - fade):.3f}:d={fade:g},'
+                     f'volume={level:g},adelay={round(at * 1000)}:all=1[hyc{n}]')
         mix.append(f'[hyc{n}]')
 
     if music is not None:
         i = add_input(['-stream_loop', '-1', '-i', str(music)])
-        parts.append(f'[{i}:a]{_STEREO},atrim=0:{out:.3f},asetpts=PTS-STARTPTS,volume={MUSIC_VOLUME:.2f},'
+        base = MUSIC_VOLUME * (1.0 if music_vol is None else float(music_vol))
+        level = f'volume={base:.2f}' if not music_pts else f"volume='{music_volume_expr(music_pts, base)}':eval=frame"
+        parts.append(f'[{i}:a]{_STEREO},atrim=0:{out:.3f},asetpts=PTS-STARTPTS,{level},'
                      f'afade=t=out:st={max(0.0, out - MUSIC_FADE):.3f}:d={MUSIC_FADE}[hymu]')
         parts.append(f'[hymu][hysc]{DUCK}[hymd]')
         mix.append('[hymd]')

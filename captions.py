@@ -2,7 +2,7 @@
 from pathlib import Path
 from translit import to_hinglish
 import caption_look
-import json,os,re,threading,subprocess
+import json,math,os,re,threading,subprocess
 MODELS={}
 ROMAN_PROMPT='Aaj hum GTA 6 ke baare mein baat karenge, yeh bahut mast hai. Kya haal hai bhai, chalo shuru karte hain. Matlab ekdum sahi hai, nahi yaar, bilkul.'
 DEVA_PROMPT='यह हिंदी और अंग्रेज़ी में गेमिंग वीडियो है। GTA, गेमप्ले, क्लिपिंग, वीडियो, टूल।'
@@ -168,7 +168,9 @@ STYLES.update({
  'outlined':('&H00FFFFFF&','&H00FFFFFF&',r'\bord8\3c&H00000000&\shad0',76,108),                     # white with a thick black outline
  'comic':('&H0000E5FF&','&H00FFFFFF&',r'\bord10\3c&H00000000&\shad6\4c&H00A54BFF&\i1',88,112),      # yellow comic with a pink shadow
  'softneon':('&H00FFFBE9&','&H00FFF339&',r'\bord2\3c&H00442A0A&\shad0',76,0),                      # light cyan glow
+ 'hype':('&H00FFFFFF&','&H00FF66B2&',r'\bord6\3c&H00000000&\shad0',84,0),                            # white line + coloured keyword line, glow
 })
+HYPE_ACCENTS=('#B266FF','#FFE600','#39FF14','#FF3B3B')     # the Hype keyword line, by group index: purple, yellow, green, red
 STYLE_FLAGS={
  'tiktok':{'mixed':True},
  'pill':{'mixed':True,'active_tags':r'\1c&H00000000&\3c&H0058FBD4&\bord16\shad0','rest_tags':r'\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0'},
@@ -176,6 +178,7 @@ STYLE_FLAGS={
  'cine':{'lower':True},
  'boxed':{'mixed':True,'style':'Boxed'},
  'outlined':{'mixed':True},
+ 'hype':{'hype':True},
 }
 DEFAULT_STYLE='karaoke'
 DEFAULT_WORDS=3   # words per caption line (was 4): bigger, faster lines read better on Shorts
@@ -184,7 +187,8 @@ STYLE_NAMES=tuple(STYLES)+('clean',)
 # Bundled Shorts fonts (fonts/, SIL OFL / Apache, licences in fonts/licenses). Every style used to fall back to Arial.
 STYLE_FONTS={'gta':'Bangers','bold':'Montserrat Black','hormozi':'Montserrat Black','mrbeast':'Luckiest Guy','karaoke':'Poppins Black',
  'tiktok':'Poppins ExtraBold','pill':'Poppins ExtraBold','oneword':'Anton','cine':'Poppins SemiBold','boxed':'Poppins ExtraBold',
- 'outlined':'Archivo Black','comic':'Bangers','clean':'Poppins SemiBold','softneon':'Poppins ExtraBold'}
+ 'outlined':'Archivo Black','comic':'Bangers','clean':'Poppins SemiBold','softneon':'Poppins ExtraBold',
+ 'hype':'Poppins Black'}
 # libass sizes a font by its ascent+descent, and these faces have tall metrics, so at the same size they render much smaller than
 # the Arial the style sizes were tuned on. Measured "WAIT GRASS" at size 100: scale = min(Arial cap height / font's, Arial width / font's),
 # i.e. as big as Arial but never wider, so the line-wrap estimate (tuned on Arial) still keeps lines on screen.
@@ -208,6 +212,33 @@ def fontsdir(data):
     return ':fontsdir=fonts'
 
 def safe(text):return str(text).replace('\\','/').replace('{','(').replace('}',')').replace('\n',' ')
+
+# ---- star-censoring (caption_star): a swear keeps its first letter and loses its first vowel, SH*T, F*CK
+_SWEAR_ROOTS=('fuck','shit','bitch','damn','ass','asshole','bastard','dick','crap','piss','cunt','motherfucker','bullshit','goddamn','dumbass','wtf',
+              'chutiya','bhenchod','madarchod','gandu','bsdk')      # not 'bc' / 'mc': MC (Minecraft, an MC) and BC are everyday words
+SWEARS=frozenset(root+end for root in _SWEAR_ROOTS+('motherfuck',) for end in ('','s','es','ed','er','ers','ing','in','y'))
+_STAR_FROM={'motherf':7}      # compound swears starred in their swear part: motherf*cking, not m*therfucking
+
+def _star_part(part):
+    """One hyphen-free piece of a word, starred in place when its letters/digits (apostrophes and other marks left out), or the
+    letters before its first mark ("shit" in "shit's"), are a swear."""
+    pos=[i for i,ch in enumerate(part) if ch.isalnum()]
+    if len(pos)<2:return part
+    lead=0
+    while lead<len(pos) and pos[lead]==pos[0]+lead:lead+=1      # the letters before the first mark inside the word
+    for n in (len(pos),lead):
+        core=''.join(part[i] for i in pos[:n]).lower()
+        if n<2 or core not in SWEARS:continue
+        start=next((v for k,v in _STAR_FROM.items() if core.startswith(k)),1)
+        at=next((x for x in range(start,n-1) if core[x] in 'aeiou'),start if start<n else 1)
+        return part[:pos[at]]+'*'+part[pos[at]+1:]
+    return part
+
+def star(text):
+    """`text` with each swear (SWEARS, matched on its lower-case letters/digits) starred at its first vowel after the first letter
+    (else its second letter), each hyphen part on its own; punctuation and letter case are kept: 'SHIT!' -> 'SH*T!',
+    "shit's" -> "sh*t's", 'holy-shit' -> 'holy-sh*t', 'ass' -> 'a*s'."""
+    return re.sub(r'\S+',lambda m:'-'.join(_star_part(p) for p in m.group(0).split('-')),str(text))
 
 PAUSE=0.6     # a silence this long always starts a new line: a word not yet spoken must not show next to one already said
 
@@ -305,6 +336,8 @@ def preview(words,style,anim='highlight',appearance=None,position=1450):
     except ValueError:nk={}
     two=2 if nk.get('caption_lines')==2 else 1
     if 'caption_reveal' in nk:anim='build_up' if nk['caption_reveal']=='spoken' else 'highlight'
+    star_on=(appearance or {}).get('caption_star') is True
+    if star_on:words=[{**w,'text':star(w['text'])} for w in words]
     groups=group_words(words,max_words=(flags.get('max_words') or custom.get('caption_max_words',DEFAULT_WORDS))*two,max_chars=int((1080-100)/(font_size*0.62))*two)
     index={id(w):i for i,w in enumerate(words)}
     boxed=flags.get('style')=='Boxed'
@@ -324,7 +357,10 @@ def preview(words,style,anim='highlight',appearance=None,position=1450):
     except (TypeError,ValueError):cw=None
     safe_width=round(cw/100*1080) if cw else 980
     soft_default=nk.get('caption_shadow') or 'style'
-    return {'font':font,'bold':font not in BUNDLED_FONTS,'size':round(css_size,1),
+    extras={}
+    if flags.get('hype'):extras['hype']={'accents':list(HYPE_ACCENTS),'glow':True}
+    if star_on:extras['starred']={str(i):w['text'] for i,w in enumerate(words) if '*' in w['text']}      # word index -> the starred text the export burns in
+    return {**extras,'font':font,'bold':font not in BUNDLED_FONTS,'size':round(css_size,1),
             'rest':_hex(rest)[0],'active':_hex(active)[0],
             'outline':0 if boxed else float(_last(extra,'bord',5)),'outline_color':outline[0],
             'shadow':0 if boxed else float(_last(extra,'shad',2)),'shadow_color':shadow[0],'shadow_opacity':shadow[1],
@@ -480,11 +516,75 @@ def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,re
         lines+=event(a,b,visible,n,range(n+1,len(group)) if keep_space else ())
     return lines
 
+# ---- Hype captions: line 1 white, line 2 (the keyword line) in a colour that changes every group, both with a soft glow in their
+# own colour, centred on the cam/game seam; each word pops in as it is said. Stage directions (*STARTS RECORDING*) in the gaps.
+def hype_y(layout,top,caption_y,W,H):
+    """The seam the Hype lines sit on when the caption height was left at its default (1450): the bottom of the facecam (stack),
+    the top of it (bottom), else the middle of the frame. None when the caption height was moved."""
+    if caption_y!=1450:return None
+    if layout=='stack':return int(top*H)//2*2
+    if layout=='bottom':return H-int(top*H)//2*2
+    return round(H/2)
+
+def _glow(colour,scale):
+    """Tags that turn a text event into its glow: a wide blurred outline in `colour`, no fill."""
+    return f'{BS}bord{round(16*scale)}{BS}blur{round(10*scale)}{BS}3c{colour}{BS}1a&HFF&{BS}3a&H60&'
+
+def stage_events(stages,style,width,height,position,scale):
+    """Dialogue lines for the stage directions [{at, dur, text}] (stored without asterisks): *TEXT* centred at `position`, white
+    with a dark outline on Layer 2; the hype style adds a white glow copy on Layer 1. Bad entries are skipped."""
+    font=STYLE_FONTS.get(style,'Arial');mult=FONT_SCALE.get(font,1)
+    size=round(66*mult*scale)
+    out=[]
+    for s in stages or ():
+        try:at=float(s['at']);dur=float(s['dur']);text=' '.join(safe(s.get('text') or '').split())
+        except (TypeError,KeyError,ValueError,AttributeError,OverflowError):continue
+        if not text or not math.isfinite(at) or not math.isfinite(dur) or at<0 or dur<=0:continue
+        line='*'+text.upper()+'*'
+        fit=caption_look.fit_scale(line,font,size,width-100*width/1080,floor=25)
+        head=f'{BS}an5{BS}pos({width//2},{position})'+(f'{BS}fscx{fit}{BS}fscy{fit}' if fit<100 else '')+f'{BS}fs{size}'
+        a,b=stamp(at,True),stamp(at+dur,True)
+        if style=='hype':out.append(f'Dialogue: 1,{a},{b},Main,,0,0,0,,{{{head}{BS}shad0{_glow("&H00FFFFFF&",scale)}}}{line}')
+        out.append(f'Dialogue: 2,{a},{b},Main,,0,0,0,,{{{head}{BS}bord{round(5*mult*scale)}{BS}3c&H00000000&{BS}shad0{BS}c&H00FFFFFF&}}{line}')
+    return out
+
+def _hype(group,gi,begin,end,cased,brk,size,fit,width,position,extra,rest,scale):
+    """Dialogue lines of one Hype caption group (`gi` = its index). Two lines when `brk` splits it (line 1 in `rest`, white, line 2
+    in HYPE_ACCENTS[gi % 4]), else one line in the accent. Each line: a Layer 0 glow in its colour and a Layer 1 text event. One event
+    per spoken word: that word pops 40 % -> 100 %, the words not said yet are there but invisible (the lines never shift)."""
+    from brands import ass_color
+    accent=ass_color(HYPE_ACCENTS[gi%len(HYPE_ACCENTS)])
+    rows=[(list(range(brk)),rest),(list(range(brk,len(group))),accent)] if brk else [(list(range(len(group))),accent)]
+    em=size*fit/100
+    sc=lambda v:str(round(v*fit/100))
+    out=[]
+    for n,word in enumerate(group):
+        a=max(begin,word['start']);b=group[n+1]['start'] if n+1<len(group) else end
+        if n+1<len(group):b=min(b,max(word['end'],a)+0.8)      # quiet part: the line goes away instead of hanging on screen
+        if b<=a:continue
+        for j,(row,colour) in enumerate(rows):
+            if row[0]>n:continue        # nothing of this line said yet
+            y=round(position+(j-(len(rows)-1)/2)*em)
+            chunks=[]
+            for i,k in enumerate(row):
+                tags=BS+'c'+colour
+                if k==n:tags+=BS+'fscx'+sc(40)+BS+'fscy'+sc(40)+BS+'t(0,180,'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+')'
+                else:tags+=BS+'fscx'+sc(100)+BS+'fscy'+sc(100)
+                if k>n:tags+=BS+'alpha&HFF&'
+                chunks.append(('' if i==0 else ' ')+'{'+tags+'}'+cased[k])
+            head=f'{BS}pos({width//2},{y}){BS}fs{size}{extra}'
+            sa,sb=stamp(a,True),stamp(b,True)
+            out.append(f'Dialogue: 0,{sa},{sb},Main,,0,0,0,,{{{head}{_glow(colour,scale)}}}'+''.join(chunks))
+            out.append(f'Dialogue: 1,{sa},{sb},Main,,0,0,0,,{{{head}}}'+''.join(chunks))
+    return out
+
 def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,height=1920,anim='highlight',appearance=None):
     from brands import appearance as validate_appearance,ass_color
     custom=validate_appearance(appearance or {})
     try:nk=caption_look.validate(appearance or {})      # new look keys present in this appearance (none = the old code path)
     except ValueError:nk={}
+    starred=(appearance or {}).get('caption_star') is True
+    if starred:words=[{**w,'text':star(w['text'])} for w in words]
     scale=min(width/1080,height/1920)
     # Font fallback resolves Hindi through installed Windows Nirmala UI.
     ass=['[Script Info]','ScriptType: v4.00+',f'PlayResX: {width}',f'PlayResY: {height}','WrapStyle: 2',
@@ -537,6 +637,9 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
         sc=lambda v:str(round(v*fit/100))
         place=lambda f:(BS+'fscx'+str(f)+BS+'fscy'+str(f) if f<100 else '')+BS+'pos('+str(width//2)+','+str(position)+')'+BS+'fs'+str(size)+extra
         pos=place(fit)
+        if flags.get('hype'):
+            ass.extend(_hype(group,i,begin,end,cw_,brk,size,fit,width,position,extra,rest,scale))
+            continue
         if fancy:
             ass.extend(_fancy(group=group,begin=begin,end=end,cased=[cs(safe(w['text'])) for w in group],brk=brk,nk=nk,font=font,size=size,fit=fit,sc=sc,
                               width=width,position=position,extra=extra,rest=rest,active=active,at=at,rt=rt,pop=pop,anim=anim,ev_style=ev_style,
@@ -564,6 +667,10 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
             lead=(BS+'fscx'+sc(82)+BS+'fscy'+sc(82)+BS+'t(0,140,'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+')'+BS+'fad(80,0)') if (anim=='pop_in_line' and n==0) else ''
             text='{'+pos+lead+'}'+' '.join(chunks)
             ass.append(f'Dialogue: 1,{stamp(a,True)},{stamp(b,True)},{ev_style},,0,0,0,,{text}')
+    look=appearance or {}
+    if look.get('hype') is True and look.get('hype_stage') and isinstance(look['hype_stage'],list):      # Hype stage directions
+        stages=[{**s,'text':star(str(s.get('text') or ''))} if (starred and isinstance(s,dict)) else s for s in look['hype_stage']]
+        ass.extend(stage_events(stages,style,width,height,position,scale))
     if hook.strip():
         import hooks,headings
         lines=hook_lines(hook,width=max(12,int(width/(82*scale*.6))))

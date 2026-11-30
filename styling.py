@@ -132,6 +132,12 @@ class Plan:
         self.frame = getattr(self, 'frame', None)
         self.heading = getattr(self, 'heading', None)
         self.hook_text = getattr(self, 'hook_text', '')
+        self.hype = getattr(self, 'hype', None)                 # hype.settings(body), or None when Hype is off
+        self.hype_parts = getattr(self, 'hype_parts', None)     # hype.resolve(...): the clip's cues, ending and stage directions
+        self.hype_words = getattr(self, 'hype_words', None)     # the words resolve saw (the music bed's mood)
+        self.hype_seed = getattr(self, 'hype_seed', '')
+        self.src_height = getattr(self, 'src_height', 1080)
+        self.caption_y = getattr(self, 'caption_y', 1450)
 
     # ---- ffmpeg inputs
     def add_input(self, args):
@@ -143,7 +149,7 @@ class Plan:
     @property
     def active(self):
         return any((self.template != 'none', self.bg_mode, self.padding > 0, self.watermark, self.music, self.credit, self.outro_text,
-                    self.frame and self.template == 'none', self.heading and self.hook_on and self.template == 'none'))
+                    self.frame and self.template == 'none', self.heading and self.hook_on and self.template == 'none', self.hype))
 
     # ---- video graph
     def graph(self, base_graph, src, width, height, duration):
@@ -162,6 +168,8 @@ class Plan:
                 g = g.replace('[base]', '[lay]') + ';' + self._card_graph(width, height, fps, duration)
             if self.heading:
                 g = self._heading_graph(g, width, height)   # after the card: the heading sits on the whole frame
+        if self.hype_parts:
+            g = self._hype_graph(g, width, height, duration)    # zooms the heading and frame too, never the watermark
         if self.watermark:
             idx = self.add_input(['-loop', '1', '-framerate', f'{fps:.3f}', '-i', str(self.watermark)])
             w = max(16, int(width * self.watermark_size / 100) // 2 * 2)
@@ -173,6 +181,45 @@ class Plan:
             g += (f';[{idx}:v]scale={w}:-2,format=rgba,colorchannelmixer=aa={self.watermark_opacity:.2f}[wm]'
                   f';[base][wm]overlay={xs[side]}:{y}:shortest=1[base2];[base2]null[base]')
         return g
+
+    def _hype_fps(self):
+        return self.out_fps or round(self.fps)
+
+    def _hype_focus(self, W, H):
+        """Where a face zoom keeps still (output px), or None: the cam's centre as the frame shows it. With a social-card
+        template, the centre of its clip box; with a background card (padding), the cam centre scaled into the card."""
+        if self.template != 'none':
+            x, y, w, h = self.tg['clip']
+            return x + w / 2, y + h / 2
+        import frames
+        cam = next((layer for layer in layouts.geometry(self.layout, self.top, W, H, card=frames.card(self.frame, self.layout))['layers']
+                    if layer['source'] == 'cam'), None)       # the geometry _frame_graph draws the frame on
+        if cam is None:
+            return None
+        fx, fy = cam['x'] + cam['w'] / 2, cam['y'] + cam['h'] / 2
+        if self.bg_mode or self.padding > 0:                 # _card_graph: the layout scaled (decrease) into iw x ih, centred
+            pad = int(W * self.padding / 100) // 2 * 2
+            iw = max(64, W - 2 * pad) // 2 * 2
+            ih = max(64, int(round(H * iw / W))) // 2 * 2
+            k = min(iw / W, ih / H)
+            fx, fy = (W - W * k) / 2 + fx * k, (H - H * k) / 2 + fy * k
+        return fx, fy
+
+    def _hype_graph(self, g, W, H, duration):
+        """The Hype video effects (hype_fx.video_graph) on the last [base]; the zooms keep the cam centre still and the emoji
+        pops step aside from the captions (a template's caption line when there is one)."""
+        import hype_fx
+        caption_y = self.template_caption_y if self.template != 'none' else self.caption_y
+        return hype_fx.video_graph(g, self.hype_parts['hype_cues'], W=W, H=H, fps=self._hype_fps(), focus=self._hype_focus(W, H),
+                                   caption_y=caption_y, src_height=self.src_height, data=self.data, add_input=self.add_input,
+                                   cpu=bool(getattr(self, 'cpu_encode', False)))
+
+    def hype_end_graph(self, g, W, H, duration):
+        """The ending card (hype_fx.end_graph) on the last [base]; g unchanged when its line cannot be drawn."""
+        import hype_fx
+        end = (self.hype_parts or {}).get('hype_end') or {}
+        return hype_fx.end_graph(g, str(end.get('text') or ''), end.get('emoji') or '', W, H, self._hype_fps(), duration, self.data,
+                                 self.add_input)
 
     def _frame_graph(self, g, W, H):
         """Overlay the cached facecam frame clip on the last [base]; also feeds the [fmask] the layout graph's rounded cam uses."""
@@ -392,6 +439,17 @@ class Plan:
             return bed + f';{source}aresample=48000[voice];[voice][bed]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[aout]', '[aout]'
         return bed + ';[bed]anull[aout]', '[aout]'
 
+    def hype_audio(self, duration, source, out_duration=None, end_at=None):
+        """Hype cue sounds and the ducked music bed mixed over `source` into [hype_mix]; '' when Hype has nothing to add.
+        An uploaded styling music track wins over the Hype bed (self.audio mixes it afterwards)."""
+        if not self.hype_parts:
+            return ''
+        import hype
+        import hype_sounds
+        music = None if self.music else hype.music_for_clip(self.data, self.hype, self.hype_words or [], self.hype_seed)
+        return hype_sounds.audio_graph(self.hype_parts['hype_cues'], duration, source, getattr(self, 'has_audio', True), self.data,
+                                       self.add_input, music=music, out_duration=out_duration, end_at=end_at, seed=self.hype_seed)
+
 
 def plan(body, data):
     """Validate the style fields of an export request. Returns a Plan, or None when the request uses none of them."""
@@ -417,12 +475,14 @@ def plan(body, data):
     )
     import frames                       # here, not at the top: frames imports styling
     import headings                     # (headings imports styling too)
+    import hype                         # (and so does hype)
     spec['frame'] = frames.settings(body)
     spec['heading'] = headings.settings(body)
+    spec['hype'] = hype.settings(body)
     if spec['heading']:
         import hooks
         spec.update(hook_seconds=hooks.settings(body)[0], hook_on=hooks.enabled(body))
-    if spec['frame'] or spec['heading']:
+    if spec['frame'] or spec['heading'] or spec['hype']:
         try:
             top = float(body.get('top', .32))
         except (TypeError, ValueError):

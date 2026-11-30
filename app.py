@@ -87,7 +87,7 @@ def cover_image(id:str):
  return FileResponse(path,media_type='image/jpeg')
 @app.get('/assets/{name}')
 def assets(name:str):
- if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio-page.js','studio-page.css','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','framedraw.js','headdraw.js','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','creator-content.js','theme.css','upload.js','library-filters.js','tasks.js','creator-style.js','people.js','feedback.js','library-stats.js','feedback.css','publish-card.js'):raise HTTPException(404)
+ if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio-page.js','studio-page.css','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','framedraw.js','headdraw.js','hypedraw.js','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','creator-content.js','theme.css','upload.js','library-filters.js','tasks.js','creator-style.js','people.js','feedback.js','library-stats.js','feedback.css','publish-card.js'):raise HTTPException(404)
  return FileResponse(ROOT/name,headers={'Cache-Control':'public, max-age=604800'})      # every page link carries ?v=, so a change gets a new URL
 @app.post('/captions/preview')
 def caption_preview(b:dict):
@@ -98,7 +98,8 @@ def caption_preview(b:dict):
   words=subtitles.validate_words(b.get('words') or [],float(b.get('duration') or 3600))
   top=float(b.get('top',.32));y=int(b.get('caption_y',1450))
   layout=b.get('layout','stack') if b.get('layout','stack') in {x[0] for x in CATALOG} else 'stack'
-  y=round(text_positions(layout,top if .2<=top<=.5 else .32,y if 400<=y<=1750 else 1450)['caption_y'])
+  raw_y=y;y=round(text_positions(layout,top if .2<=top<=.5 else .32,y if 400<=y<=1750 else 1450)['caption_y'])
+  if style=='hype':y=captions.hype_y(layout,top if .2<=top<=.5 else .32,raw_y,1080,1920) or y      # as start_export places them
   caption_look.validate(b)      # a bad look value is a 400 here, not silently ignored
   return captions.preview(words,style,b.get('caption_anim') or 'highlight',b,y)
  except (ValueError,KeyError,TypeError,OverflowError) as e:raise HTTPException(400,str(e)[:200])
@@ -219,8 +220,13 @@ def start_export(b,job=None):
       a=float(word['start']);z=float(word['end']);text=str(word['text'])[:100]
       if math.isfinite(a) and math.isfinite(z) and 0<=a<z<=end-start+.1:words.append({'start':a,'end':z,'text':text})
     else:words=transcribe(src,start,end,DATA,lambda msg:state[job].update(message=msg),b.get('language') or None)['words']
+   if plan and plan.hype:     # Hype edit: the clip's cues, ending line and stage directions (placed again unless made for this length)
+    import hype
+    plan.hype_words=words or hype.words_from(b,end-start);plan.hype_seed=hype.seed(b)
+    plan.hype_parts=hype.resolve(plan.hype,plan.hype_words,hype.read_loudness(src,start,end-start),end-start,cuts=hype.piece_cuts(b),cam=bool(camera_layer),seed=plan.hype_seed,data=DATA)
    dur=end-start;g2=graph
    placement=text_positions(layout,top,position,width,height);hook_y=placement['hook_y'];caption_pos=placement['caption_y'];hook_text=str(b.get('hook',''))
+   if style=='hype':caption_pos=captions.hype_y(layout,top,position,width,height) or caption_pos      # Hype lines sit on the cam/game seam
    fixes=glossary.entries()         # your words list (names, English words said in a Hindi accent): before and after Hinglish
    words=glossary.fix_words(words,fixes);hook_text=glossary.fix_text(hook_text,fixes)
    if b.get('language')!='hi':      # Hindi is always written in Roman letters (Hinglish) unless हिंदी was picked on purpose
@@ -231,7 +237,9 @@ def start_export(b,job=None):
    masked,spans=clip_effects.masked_words(words,censor_terms,dur) if censor_mode!='off' else (words,[])
    visual=clip_effects.video_filter(censor_mode,spans,camera_layer)
    if visual:g2=g2.replace('[base]','[effect_input]')+';'+visual
-   if plan:plan.data=DATA;plan.job=job;plan.hook_text=hook_text;g2=plan.graph(g2,src,width,height,dur)
+   if plan and plan.hype:plan.cpu_encode=encoders.h264(cq=20,x264_preset='fast',nv_preset='p5')[0][1]=='libx264'   # ruling R9: lighter Enhance when the CPU encodes
+   if plan:plan.data=DATA;plan.job=job;plan.hook_text=hook_text;plan.src_height=m['h'];plan.caption_y=caption_pos;g2=plan.graph(g2,src,width,height,dur)
+   card=bool(plan and plan.hype_parts and hype.card_on(plan.hype_parts,b));out_dur=dur+hype.END_CARD if card else dur   # Hype ending card: 1.2 s after the clip
    if plan and plan.template!='none':caption_pos=plan.template_caption_y;hook_text=''
    if b.get('loop_end') is True and dur>1:
     original,end_tag=g2.rsplit('[base]',1)
@@ -250,11 +258,15 @@ def start_export(b,job=None):
     import lipsync
     state[job].update(message='Checking who is talking (lip check)')
     visible_words,lip=lipsync.streamer_only(visible_words,src,start,end,rects[0],DATA)
-   ass,srt=write_captions(visible_words,style,DATA,job,hook_text,caption_pos,hook_y,width,height,b.get('caption_anim') or 'highlight',b)
+   ass,srt=write_captions(visible_words,style,DATA,job,hook_text,caption_pos,hook_y,width,height,b.get('caption_anim') or 'highlight',
+                          {**b,'hype_stage':plan.hype_parts['hype_stage']} if plan and plan.hype_parts and visible_words else b)
    if visible_words:
     (DATA/(job+'.vtt')).write_text(subtitles.write_track(subtitles.parse_track((DATA/srt).read_text(encoding='utf-8'),allow_overlap=True),'vtt',allow_overlap=True),encoding='utf-8')
    if plan:styling.append_ass(DATA/ass,plan,dur)
    if fps and g2.count('[0:v]')==1:g2=g2.replace('[0:v]',f'[0:v]fps={fps},',1)   # drop frames before scaling/blur, not after: a 60 fps source at 30 fps halves the filter work
+   if card:     # the ending card goes under the captions' [base]ass; a line that cannot be drawn makes no card
+    g3=plan.hype_end_graph(g2,width,height,dur);card=g3!=g2;g2=g3;out_dur=dur+hype.END_CARD if card else dur
+    if card:import hype_fx;hype_fx.clamp_ass(DATA/ass,dur)    # nothing the captions pass draws runs on over the dimmed card
    fc=g2+f';[base]ass=filename={ass}{captions.fontsdir(DATA)}[v]'
    audio_source='[0:a]'
    has_audio=(plan.has_audio if plan else styling.source_info(src)[1]) if spans or effect_cues else False
@@ -265,37 +277,44 @@ def start_export(b,job=None):
    if cue_audio:
     fc+=';'+cue_audio
     audio_source='[editor_mix]'
+   ha=plan.hype_audio(dur,audio_source,out_dur,dur if card else None) if plan else ''      # Hype cue sounds, the ducked music bed, the card's sting
+   if ha:fc+=';'+ha;audio_source='[hype_mix]'
    af,amap=plan.audio(dur,audio_source) if plan else (None,None)
    if af:fc+=';'+af
    if not amap and audio_source!='[0:a]':amap=audio_source
    vmap='[v]';fade_af=None
    if hooks.fade_on(b) and dur>1.2:
-    fc+=f';[v]fade=t=in:st=0:d=0.25,fade=t=out:st={max(0,dur-0.3):.2f}:d=0.3[vfade]';vmap='[vfade]'
-    if not af:fade_af=f'afade=t=in:st=0:d=0.25,afade=t=out:st={max(0,dur-0.3):.2f}:d=0.3'
+    fc+=f';[v]fade=t=in:st=0:d=0.25,fade=t=out:st={max(0,out_dur-0.3):.2f}:d=0.3[vfade]';vmap='[vfade]'
+    if not af:fade_af=f'afade=t=in:st=0:d=0.25,afade=t=out:st={max(0,out_dur-0.3):.2f}:d=0.3'
    voice_af=None
    try:
     vol=float(b.get('voice_volume',1))
     if vol!=1 and 0<=vol<=2:voice_af='volume=%.2f'%vol
    except (TypeError,ValueError):pass
-   audio_filters=','.join(x for x in (voice_af,mastering.chain(),fade_af) if x)   # master before the fade so the fade stays a fade
+   audio_filters=','.join(x for x in (voice_af,mastering.chain(loud=bool(plan and plan.hype)),fade_af) if x)   # master before the fade so the fade stays a fade
    if audio_filters and amap:
     fc+=f';{amap}{audio_filters}[audio_finish]';amap='[audio_finish]';audio_filters=''
    state[job].update(message='Rendering vertical clip with '+style+' captions' if visible_words else 'Rendering vertical clip')
-   base=['ffmpeg','-y','-v','error','-ss',str(start),'-t',str(end-start),'-i',str(src),*(plan.inputs if plan else []),'-filter_complex',fc,'-map',vmap,'-map',amap or '0:a?',*(['-af',audio_filters] if audio_filters else []),'-t',str(dur),'-c:a','aac','-b:a','160k','-movflags','+faststart']
+   base=['ffmpeg','-y','-v','error','-ss',str(start),'-t',str(end-start),'-i',str(src),*(plan.inputs if plan else []),'-filter_complex',fc,'-map',vmap,'-map',amap or '0:a?',*(['-af',audio_filters] if audio_filters else []),'-t',str(out_dur),'-c:a','aac','-b:a','160k','-movflags','+faststart']
    if fps:base+=['-r',str(fps),'-fps_mode','cfr']
+   script=None
+   if len(subprocess.list2cmdline(base))>CMD_LIMIT:     # Windows stops a command line at 32,767 characters: a long (Hype) graph goes in a file
+    script=DATA/(job+'.fc.txt');script.write_text(fc,encoding='utf-8');i=base.index('-filter_complex');base[i:i+2]=['-filter_complex_script',str(script)]
    for encoder in encoders.h264(cq=20,x264_preset='fast',nv_preset='p5'):
     # NVIDIA: also decode the source on the GPU (4K VP9/AV1 on the CPU is what pinned it at 100%); retry on the CPU if that fails.
     for hw in ((['-hwaccel','auto'],[]) if encoder[1]!='libx264' and encoder[1]!='h264_videotoolbox' else ([],)):
      r=subprocess.run(base[:4]+hw+base[4:]+encoder+['-pix_fmt','yuv420p',str(out)],capture_output=True,text=True,cwd=str(DATA))
      if r.returncode==0:break
     if r.returncode==0:break
+   if script:script.unlink(missing_ok=True)
    if r.returncode:raise RuntimeError(r.stderr[-900:])
    finished={'status':'done','file':job,'meta':probe(out),'encoder':encoder[1],'caption_words':len(visible_words),'srt':f'/text/{job}/srt' if visible_words else None,'lip_check':lip or None}
-   (DATA/(job+'.json')).write_text(json.dumps({'source':id,'settings':{**b,**saved_text,'words':words},'result':finished},indent=2),encoding='utf-8')
+   (DATA/(job+'.json')).write_text(json.dumps({'source':id,'settings':{**b,**saved_text,**(plan.hype_parts if plan and plan.hype_parts else {}),'words':words},'result':finished},indent=2),encoding='utf-8')
    state[job]=finished
   except Exception as e:
    import friendly;plain,original=friendly.explain(str(e)[-900:]);state[job]={'status':'error','error':plain,'error_detail':original}
  threading.Thread(target=work,daemon=True).start();return {'job':job}
+CMD_LIMIT=30000      # characters: longer export commands pass the filter graph with -filter_complex_script
 try:LIVE_AUTO_HOURS=max(.25,float(os.environ.get('NEONCLIPPING_LIVE_AUTO_HOURS','3')))   # unattended creator-watch sessions stop after this many hours
 except ValueError:LIVE_AUTO_HOURS=3.0
 PAD=15.0        # keep editable context around audio-first highlights; export still trims the selected range
@@ -590,7 +609,7 @@ def start_make(b, previous=None):
       if beat['live'] and time.monotonic()-beat['seen']>=4:save(job,{'stage':f'Finding moments in audio · working {int(time.monotonic()-t0)}s (long videos take a few minutes)'})
     threading.Thread(target=heartbeat,daemon=True).start()
     game_name,game_tags=detect_game();chat_sig=chat_ready()
-    try:found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,scan_report,language,DATA,min_len,False,yt_words,False,W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info))
+    try:found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,scan_report,language,DATA,min_len,False,yt_words,False,W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info),hype=b.get('hype') is True)
     finally:beat['live']=False
     found=choose(found,lambda c:lowres_section(url,c))
     if not found:
@@ -603,7 +622,7 @@ def start_make(b, previous=None):
     else:sid,p=src0.stem,src0
     meta=probe(p);duration=meta['duration'];save(job,{'source_id':sid,'meta':meta,'stage':'Finding moments','phase':'analyze','progress':.1})
     game_name,game_tags=detect_game();chat_sig=chat_ready()
-    found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,lambda f,m:save(job,{'stage':m,'progress':.1+.5*f}),language,DATA,min_len,True,yt_words,mode=='deep',W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info))
+    found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,lambda f,m:save(job,{'stage':m,'progress':.1+.5*f}),language,DATA,min_len,True,yt_words,mode=='deep',W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info),hype=b.get('hype') is True)
     found=choose(found,lambda c:(p,c['start']))
     if not found:
      checkpoint_path.unlink(missing_ok=True)
@@ -659,7 +678,7 @@ def start_make(b, previous=None):
       model=smart._model(b.get('mode') in ('balanced','deep'))
       if model:
        save(job,{'stage':f'Writing opening heading {i+1}/{len(found)}'})
-       c['hook']=smart._heading(model,c['transcript'])
+       h=smart._heading_full(model,c['transcript'],b.get('hype') is True);c['hook']=h['hook'];c.update({k:h[k] for k in ('hype_ai','hype_end') if k in h})
      except Exception:pass
     if sections:
      sid2=sections[i].result();real=section_start(p,DATA/(sid2+'.mp4'),max(0,c['start']-PAD));start=max(0,c['start']-real);end=min(_dur(DATA/(sid2+'.mp4')),start+c['end']-c['start']);words=c.get('words')
@@ -734,6 +753,7 @@ def start_make(b, previous=None):
      if lang=='hinglish':text=ascii_fold(to_hinglish(text)).strip()
      if text:context_words.append({'start':max(0,a),'end':z,'text':text})
     if context_words:body['context_words']=context_words
+    if b.get('hype') is True:body.update({k:c[k] for k in ('hype_ai','hype_end') if c.get(k)})
     for k in styling.KEYS+brands.KEYS+hooks.KEYS+caption_look.KEYS:
      if b.get(k) not in (None,''):body[k]=b[k]
     body.update(caption_look.new_clip_defaults({k:body[k] for k in caption_look.KEYS if k in body}))
@@ -831,6 +851,7 @@ def live_render(sess,start,dur,why,chat_feature):
  W=learn.load_weights(DATA);viral=min(99,round(100*learn.score(feats,W)))
  body={'id':name,'start':0,'end':real,'layout':o.get('layout','blur'),'captions':want_caps,'caption_style':o.get('caption_style',captions.DEFAULT_STYLE),'language':None,'hook':hook,
        'aspect':o.get('aspect','vertical'),'resolution':o.get('resolution',1080),'fps':o.get('fps',0),'title':title,'post_caption':title,'cam':o['cam'],'game':o['game'],'top':o.get('top',.32),'words':words,'features':feats,'weights_used':W,'creator':o.get('creator')}
+ if o.get('hype') is True and chat_feature is not None:body['hype_ai']={'chat':[round(max(0.0,min(real-1.0,sess.before-3.0)),2)]}
  for k in styling.KEYS+brands.KEYS+hooks.KEYS+caption_look.KEYS:
   if o.get(k) not in (None,''):body[k]=o[k]
  body.update(caption_look.new_clip_defaults({k:body[k] for k in caption_look.KEYS if k in body},creator=bool(o.get('creator'))))
@@ -1114,6 +1135,8 @@ attach_reedit(app,DATA,state,probe,export,app.neon['save'])
 import bundles
 import editor_export;editor_export.attach(app,DATA,probe)
 bundles.attach(app,DATA)
+import hype_sounds;hype_sounds.attach(app,DATA)
+import hype;hype.attach(app,DATA)
 
 import jobs
 import social, social_accounts

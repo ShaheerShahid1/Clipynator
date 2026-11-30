@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 KEYS=('caption_lines','caption_case','caption_width','caption_outline_w','caption_shadow','caption_shadow_d',
-      'caption_bg','caption_bg_c','caption_bg_a','caption_hl','caption_in','caption_reveal')
+      'caption_bg','caption_bg_c','caption_bg_a','caption_hl','caption_in','caption_reveal','caption_star')
 _CHOICES={'caption_case':('upper','normal','lower'),'caption_shadow':('off','soft','hard'),'caption_bg':('none','line','word'),
           'caption_hl':('color','pill','under','scale'),'caption_in':('pop','bounce','fade','slide','none'),'caption_reveal':('line','spoken')}
 _RANGES={'caption_lines':(1,2),'caption_width':(60,92),'caption_outline_w':(0,10),'caption_shadow_d':(0,10),'caption_bg_a':(20,100)}
@@ -29,6 +29,8 @@ def validate(body):
         if value in (None,''):continue
         if key in _CHOICES:
             if value not in _CHOICES[key]:raise ValueError(f"{key.replace('caption_','Caption ').replace('_',' ')} must be one of: {', '.join(_CHOICES[key])}.")
+        elif key=='caption_star':
+            if not isinstance(value,bool):raise ValueError('Star-censoring must be on or off.')
         elif key=='caption_bg_c':
             if not isinstance(value,str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',value):raise ValueError('Choose a six-digit background colour.')
             value=value.upper()
@@ -56,6 +58,8 @@ PRESETS={
  'clean':_preset('clean','normal',2,'soft','none','under','fade',5,active='#FFFFFF'),
  'softneon':_preset('softneon','upper',2,'soft','none','color','fade',3,color='#E9FBFF',active='#39F3FF',outline='#0A2A44'),
  'comic':_preset('comic','upper',6,'hard','none','scale','bounce',3,color='#FFE600',active='#FFFFFF'),
+ # Hype: white line + a keyword line in a colour that changes every group (captions.HYPE_ACCENTS), glow, swears starred
+ 'hype':{**_preset('hype','upper',3,'off','none','color','pop',3,color='#FFFFFF',active='#B266FF',outline='#000000'),'caption_lines':2,'caption_star':True},
 }
 
 # ---- measuring. Only the bundled fonts/*.ttf and the system Arial are measurable; any other font name measures as Arial.

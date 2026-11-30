@@ -5,7 +5,7 @@
   const $ = id => document.getElementById(id);
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const get = async path => { const r = await fetch(path); if (!r.ok) throw new Error('x'); return r.json(); };
-  const STYLES = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['oneword', 'One word'], ['cine', 'Cinematic'], ['boxed', 'Boxed'], ['outlined', 'Outlined'], ['comic', 'Comic'], ['gta', 'GTA Neon'], ['bold', 'Impact'], ['hormozi', 'Hormozi'], ['mrbeast', 'MrBeast'], ['clean', 'Clean'], ['softneon', 'Soft neon']];
+  const STYLES = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['oneword', 'One word'], ['cine', 'Cinematic'], ['boxed', 'Boxed'], ['outlined', 'Outlined'], ['comic', 'Comic'], ['gta', 'GTA Neon'], ['bold', 'Impact'], ['hormozi', 'Hormozi'], ['mrbeast', 'MrBeast'], ['clean', 'Clean'], ['softneon', 'Soft neon'], ['hype', 'Hype']];
   const LAYOUTS = [['stack', 'Face + game'], ['bottom', 'Game + face'], ['blur', 'Blurred'], ['fill', 'Fill'], ['game', 'Game only'], ['pip_tl', 'Cam ↖'], ['pip_tr', 'Cam ↗'], ['pip_bl', 'Cam ↙'], ['pip_br', 'Cam ↘'], ['circle', 'Circle'], ['side', 'Side by side']];
   const HEADINGS = [['impact', 'Impact'], ['neon', 'Neon'], ['banner', 'Banner'], ['box', 'Box']];
   const POS = [['Top', 520], ['Middle', 950], ['Bottom', 1450]];
@@ -57,7 +57,8 @@
     } else {
       pane.innerHTML = '<h4>Shape</h4><div class="rb-row">' + ASPECT.map(([n, v]) => chip('data-asp="' + v + '"', n, cur('aspect') === v)).join('') + '</div>' +
         '<h4>Download quality</h4><div class="rb-row">' + QUAL.map(([n, v]) => chip('data-q="' + v + '"', n, cur('srcq') === v)).join('') + '</div>' +
-        '<h4>Clips</h4><div class="rb-row">' + [3, 5, 8, 12].map(n => chip('data-n="' + n + '"', n, Number(cur('count')) === n)).join('') + '</div>';
+        '<h4>Clips</h4><div class="rb-row">' + [3, 5, 8, 12].map(n => chip('data-n="' + n + '"', n, Number(cur('count')) === n)).join('') + '</div>' +
+        (window.HypeFields ? HypeFields.rbPane() : '');
     }
   }
 
@@ -129,6 +130,7 @@
       if (L && (b = t.closest('[data-rbcl]'))) { const i = b.dataset.rbcl.indexOf(':'); L.choose(b.dataset.rbcl.slice(0, i), b.dataset.rbcl.slice(i + 1)); return; }
       if (window.FrameFields && FrameFields.rbEvent && FrameFields.rbEvent(t)) { drawPane(); return; }
       if (window.HeadFields && HeadFields.rbEvent && HeadFields.rbEvent(t)) { drawPane(); return; }
+      if (window.HypeFields && HypeFields.rbEvent(t)) { drawPane(); return; }
       if ((b = t.closest('[data-style]'))) { press('.caption-choice[data-style="' + b.dataset.style + '"]'); }
       else if ((b = t.closest('[data-layout]'))) { press('.choice[data-layout="' + b.dataset.layout + '"]'); }
       else if ((b = t.closest('[data-pos]'))) setField('caption-y', b.dataset.pos);

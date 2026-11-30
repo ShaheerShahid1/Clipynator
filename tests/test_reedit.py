@@ -107,6 +107,75 @@ class SavedClipEdits(unittest.TestCase):
         self.assertEqual(caught.exception.status_code,409)
         self.assertEqual(self.submitted,[])
 
+    def hype_record(self,name,**extra):
+        rec=json.loads((self.data/(name+'.json')).read_text());rec['settings'].update(extra)
+        (self.data/(name+'.json')).write_text(json.dumps(rec))
+
+    CUES=[{'kind':'zoom','at':.5,'dur':.87,'sound':None,'focus':'middle','auto':False},     # before the new start: dropped
+          {'kind':'shake','at':2.0,'dur':.4,'sound':None,'auto':False},                     # 2.0 -> 1.0
+          {'kind':'flash','at':3.0,'dur':.15,'sound':None,'color':'#FFFFFF','auto':True},    # automatic: placed again later
+          {'kind':'whoosh','at':4.0,'dur':.4,'sound':None,'auto':False},                    # 4.0 -> 3.0
+          {'kind':'zoom','at':4.6,'dur':.87,'sound':None,'focus':'middle','auto':False}]    # 3.6: at/after the new 3.5 s end
+
+    def test_trim_moves_owner_cues_and_drops_the_stage(self):
+        self.hype_record('a',hype=True,hype_cues=self.CUES,hype_span=5.0,hype_stage=[{'at':4.0,'dur':1.0,'text':'GOES QUIET'}],
+                         hype_ai={'emoji':{},'stage':['GOES QUIET'],'chat':[]})
+        result=self.endpoints['/clips/reedit']({'file':'a','changes':{},'trim':{'start':1,'end':4.5}})
+        self.wait(result['job'])
+        got=self.submitted[0]
+        self.assertNotIn('hype_span',got)
+        self.assertNotIn('hype_stage',got)          # resolve places it again from hype_ai.stage, away from the speech
+        self.assertEqual(got['hype_ai']['stage'],['GOES QUIET'])
+        self.assertEqual([(c['kind'],c['at'],c['auto']) for c in got['hype_cues']],[('shake',1.0,False),('flash',3.0,True),('whoosh',3.0,False)])
+        self.assertEqual(got['words'],[])           # the only word (0-1 s) is cut off, as before
+        import hype
+        hype.settings(got)          # still valid Hype settings
+
+    def test_trim_earlier_start_moves_cues_later(self):
+        self.hype_record('b',hype=True,hype_cues=[{'kind':'shake','at':1.0,'dur':.4,'sound':None,'auto':False}],hype_span=5.0)
+        result=self.endpoints['/clips/reedit']({'file':'b','changes':{},'trim':{'start':8,'end':15}})     # b starts at 10
+        self.wait(result['job'])
+        self.assertEqual([c['at'] for c in self.submitted[0]['hype_cues']],[3.0])
+
+    def test_pieces_drop_the_stage_too(self):
+        import sys
+        from unittest import mock
+        fake=type(sys)('segments');fake.validate=lambda pieces,duration:[(1.0,3.0),(5.0,7.0)];fake.build=lambda data,origin,pieces:'asource'
+        self.hype_record('a',hype=True,hype_cues=self.CUES,hype_span=5.0,hype_stage=[{'at':4.0,'dur':1.0,'text':'GOES QUIET'}])
+        with mock.patch.dict(sys.modules,{'segments':fake}):
+            result=self.endpoints['/clips/reedit']({'file':'a','changes':{},'segments':[{'start':1,'end':3},{'start':5,'end':7}]})
+        self.wait(result['job'])
+        got=self.submitted[0]
+        self.assertNotIn('hype_span',got)
+        self.assertNotIn('hype_stage',got)
+        self.assertEqual(len(got['hype_cues']),len(self.CUES))
+
+    def test_hype_off_clip_untouched_by_the_stage_pop(self):
+        result=self.endpoints['/clips/reedit']({'file':'a','changes':{},'trim':{'start':1,'end':4.5}})
+        self.wait(result['job'])
+        self.assertFalse(any(k.startswith('hype') for k in self.submitted[0]))
+
+    def multi_hype(self,sent):
+        self.hype_record('b',hype=True,hype_caps={'caption_style':'clean','captions':True},caption_style='hype')
+        result=self.endpoints['/clips/reedit']({'file':'a','scope':'video','changes':{'hype':True,'caption_style':'hype',**sent}})
+        self.wait(result['job'])
+        return {s['title']:s for s in self.submitted}
+
+    def test_multi_clip_hype_keeps_each_clips_own_captions(self):
+        by=self.multi_hype({})          # the Editor leaves hype_caps out for "This video" / "This creator"
+        self.assertEqual(by['b']['hype_caps'],{'caption_style':'clean','captions':True})
+        self.assertEqual(by['a']['hype_caps'],{'caption_style':'gta','captions':True})     # switched on now: its own from before
+
+    def test_multi_clip_hype_caps_sent_belong_to_the_anchor_only(self):
+        by=self.multi_hype({'hype_caps':{'caption_style':'karaoke'}})          # an older page still sends them
+        self.assertEqual(by['b']['hype_caps'],{'caption_style':'clean','captions':True})
+        self.assertEqual(by['a']['hype_caps'],{'caption_style':'karaoke'})
+
+    def test_no_hype_caps_without_hype(self):
+        result=self.endpoints['/clips/reedit']({'file':'a','scope':'video','changes':{'caption_style':'clean'}})
+        self.wait(result['job'])
+        self.assertFalse(any('hype_caps' in s for s in self.submitted))
+
     def test_all_layouts_have_bounded_geometry_and_safe_text(self):
         self.assertEqual(len(CATALOG),11)
         for name,_,_ in CATALOG:

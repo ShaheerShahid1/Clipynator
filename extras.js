@@ -6,13 +6,13 @@
     'watermark_image', 'watermark_pos', 'watermark_size', 'watermark_opacity', 'credit', 'outro_text', 'outro_seconds',
     'music', 'music_volume', 'music_peak', 'music_riser', 'caption_anim',
     'caption_font','caption_size','caption_color','caption_active','caption_outline','caption_max_words','hook_duration','hook_background','hook_enabled','fade_inout','hook_style','cam_contrast','cam_brightness','cam_saturation','cam_clarity',
-    'caption_lines','caption_case','caption_width','caption_outline_w','caption_shadow','caption_shadow_d','caption_bg','caption_bg_c','caption_bg_a','caption_hl','caption_in','caption_reveal'];
-  const CAPTION_LOOK_KEYS = STYLE_KEYS.slice(-12);
+    'caption_lines','caption_case','caption_width','caption_outline_w','caption_shadow','caption_shadow_d','caption_bg','caption_bg_c','caption_bg_a','caption_hl','caption_in','caption_reveal','caption_star'];
+  const CAPTION_LOOK_KEYS = STYLE_KEYS.slice(-13);
   const LOOK_NUM = new Set(['caption_lines', 'caption_width', 'caption_outline_w', 'caption_shadow_d', 'caption_bg_a']);
   // The caption look keys a re-edit of the opened saved clip sends: the ones that clip already has plus the ones changed here since
   // it was loaded. Anything else stays off the re-edit, so an old clip keeps its style's look (and its shadow).
   const lookLoaded = new Set(), lookTouched = new Set();
-  const lookValue = key => { const el = $('cl-' + key); if (!el || el.value === '') return ''; return LOOK_NUM.has(key) ? Number(el.value) : el.value; };
+  const lookValue = key => { const el = $('cl-' + key); if (!el || el.value === '') return ''; if (key === 'caption_star') return String(el.value) === 'true'; return LOOK_NUM.has(key) ? Number(el.value) : el.value; };
   const BRAND_KEYS=['caption_font','caption_size','caption_color','caption_active','caption_outline','caption_max_words'];
   const assets = { bg_image: '', watermark_image: '', music: '' };
 
@@ -35,6 +35,7 @@
     const v = raw(), o = {};
     if (window.FrameFields) Object.assign(o, window.FrameFields());
     if (window.HeadFields) Object.assign(o, window.HeadFields());
+    if (window.HypeFields) Object.assign(o, window.HypeFields());
     if (v.template !== 'none') { o.template = v.template; o.tpl_name = v.tpl_name; o.tpl_handle = v.tpl_handle; }
     if (v.bg_mode) { o.bg_mode = v.bg_mode; o.bg_color = v.bg_color; o.bg_color2 = v.bg_color2; o.bg_dim = v.bg_dim; if (v.bg_mode === 'image' && v.bg_image) o.bg_image = v.bg_image; }
     if (v.padding > 0) { o.padding = v.padding; o.radius = v.radius; } else if (v.radius > 0 && v.bg_mode) { o.radius = v.radius; }
@@ -58,6 +59,7 @@
       s[k] = on[k] === undefined ? (k === 'template' ? 'none' : k === 'caption_anim' ? 'highlight' : '') : on[k];
     }
     if (window.HeadFields) Object.assign(s, window.HeadFields());
+    if (window.HypeFields) Object.assign(s, window.HypeFields());
     return s;
   }
   function setRange(id, outId, value, scale) { if ($(id)) $(id).value = value; if ($(outId)) $(outId).textContent = Math.round(Number($(id).value) * (scale || 1)); }
@@ -69,6 +71,7 @@
     fillStyleFields(s);
     if (window.FrameFields) window.FrameFields.load(s);
     if (window.HeadFields) window.HeadFields.load(s);
+    if (window.HypeFields) window.HypeFields.load(s);
   }
   function fillStyleFields(s) {
     for (const key of CAPTION_LOOK_KEYS) { const el = $('cl-' + key); if (el) el.value = s[key] === undefined || s[key] === null ? '' : s[key]; }
@@ -125,8 +128,8 @@
   // ---- caption look ("Caption look" in the captions panel, step 04, and the right bar's Caption tab): the Editor's presets and groups, for new clips.
   // The cl-<key> hidden inputs hold the values ('' = not set: the caption style's own look); the brand-* inputs (same panel) hold the
   // colours and words per line, and `style` (app.js) the base caption style, so a preset fills in all three.
-  const PRESET_NAMES = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['bold', 'Bold pop'], ['boxed', 'Boxed line'], ['clean', 'Clean'], ['softneon', 'Soft neon'], ['comic', 'Comic']];
-  const PRESET_FONT = { karaoke: 'Poppins Black', tiktok: 'Poppins ExtraBold', pill: 'Poppins ExtraBold', hormozi: 'Montserrat Black', boxed: 'Poppins ExtraBold', clean: 'Poppins SemiBold', softneon: 'Poppins ExtraBold', comic: 'Bangers' };
+  const PRESET_NAMES = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['bold', 'Bold pop'], ['boxed', 'Boxed line'], ['clean', 'Clean'], ['softneon', 'Soft neon'], ['comic', 'Comic'], ['hype', 'Hype']];
+  const PRESET_FONT = { karaoke: 'Poppins Black', tiktok: 'Poppins ExtraBold', pill: 'Poppins ExtraBold', hormozi: 'Montserrat Black', boxed: 'Poppins ExtraBold', clean: 'Poppins SemiBold', softneon: 'Poppins ExtraBold', comic: 'Bangers', hype: 'Poppins Black' };
   const SWATCHES = ['#FFFFFF', '#FFE14A', '#FF3D6E', '#4FF0FF', '#3DDC84', '#FF8A00', '#A66BFF', '#000000'];
   const STYLE_OPT = ['', 'Style', 'The caption style\'s own look'];
   const LOOK_CHOICES = {
@@ -140,7 +143,7 @@
   // [min, max, shown while not set, unit, name]; the "shown" values are the Editor's fallbacks
   const LOOK_SLIDERS = { caption_width: [60, 92, 91, '%', 'Max width'], caption_outline_w: [0, 10, 5, '', 'Outline width'], caption_shadow_d: [0, 10, 4, '', 'Shadow distance'], caption_bg_a: [20, 100, 75, '%', 'Background opacity'] };
   const LOOK_LABEL = { caption_lines: 'Lines', caption_case: 'Letters', caption_width: 'Max width', caption_outline_w: 'Outline', caption_shadow: 'Shadow', caption_shadow_d: 'Shadow distance',
-    caption_bg: 'Background', caption_bg_c: 'Background colour', caption_bg_a: 'Background opacity', caption_hl: 'Spoken word shows as', caption_in: 'Words appear', caption_reveal: 'Show words' };
+    caption_bg: 'Background', caption_bg_c: 'Background colour', caption_bg_a: 'Background opacity', caption_hl: 'Spoken word shows as', caption_in: 'Words appear', caption_reveal: 'Show words', caption_star: 'Star out swear words' };
   const COLOUR_LABEL = { 'brand-caption_color': 'Text colour', 'brand-caption_active': 'Spoken word colour', 'brand-caption_outline': 'Outline colour', 'cl-caption_bg_c': 'Background colour' };
   const lookListeners = [];
   const openLook = new Set(['presets']);
@@ -287,7 +290,29 @@
   }
   // a new video (app.js setSource) closes the saved clip being edited: the Shadow row drops its "Style" option again
   if (typeof setSource === 'function') { const prevSetSource = window.setSource; window.setSource = function () { const r = prevSetSource.apply(this, arguments); lookChanged(); return r; }; }
+  // the caption keys on the page now (Hype edit saves them before it switches the captions, and puts them back when it goes off)
+  function snapshotLook() {
+    const out = { caption_style: pageStyle() }, caps = $('captions');
+    if (caps) out.captions = !!caps.checked;
+    for (const key of BRAND_KEYS) { const v = brandValue(key); if (v !== '') out[key] = ['caption_size', 'caption_max_words'].includes(key) ? Number(v) : v; }
+    for (const key of CAPTION_LOOK_KEYS) { const v = lookValue(key); if (v !== '') out[key] = v; }
+    return out;
+  }
+  function restoreLook(c) {
+    if (!c || typeof c !== 'object') return false;
+    const choice = c.caption_style ? document.querySelector('.caption-choice[data-style="' + c.caption_style + '"]') : null;
+    applying = true;
+    try { if (choice) choice.click(); else if (c.caption_style) { try { style = c.caption_style; } catch (e) { /* no Create clips page */ } } } finally { applying = false; }
+    for (const key of BRAND_KEYS) { const el = $('brand-' + key); if (el) setBrand(el, key in c ? c[key] : ''); }
+    for (const key of CAPTION_LOOK_KEYS) setLook(key, key in c ? c[key] : '');
+    const caps = $('captions');
+    if (caps && typeof c.captions === 'boolean' && caps.checked !== c.captions) { caps.checked = c.captions; caps.dispatchEvent(new Event('change', { bubbles: true })); }
+    lookChanged();
+    lookNote('\u2713 Your captions are back.' + useNote());
+    return true;
+  }
   window.captionLook = {
+    snapshot: snapshotLook, restore: restoreLook,
     presetTiles, applyPreset, choose: chooseLook, shown, choices: choicesOf, label: choiceLabel, note: () => lastNote, matched: () => matchedPreset(),
     onChange: fn => { lookListeners.push(fn); }, retry: loadLookPresets,
     reveal() {

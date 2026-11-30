@@ -195,10 +195,12 @@ def attach(app,data,state,probe,export,save):
         for file in files:
             record=read_record(data,file);settings=dict(record['settings'])
             settings.update(changes)
-            if trim is not None or body.get('segments') is not None:settings.pop('hype_span',None)   # cut: auto Hype cues are placed again
+            if trim is not None or body.get('segments') is not None:   # cut: auto Hype cues and the stage directions are placed again
+                settings.pop('hype_span',None);settings.pop('hype_stage',None)
             # Each clip keeps its own transcript, title, hook and timing in a batch.
             if len(files)>1:
                 for key in ('title','hook','post_caption'):settings[key]=record['settings'].get(key,'')
+            if file!=anchor or 'hype_caps' not in changes:hype.keep_caps(settings,record['settings'])   # its own captions to restore
             settings['words']=saved_words(data,file,record)
             if file==anchor and 'words' in body:
                 if not isinstance(body['words'],list):raise HTTPException(400,'Invalid subtitle words.')
@@ -226,6 +228,7 @@ def attach(app,data,state,probe,export,save):
                 have=probe(data/(source+'.mp4'))['duration']
                 if trim_end>have+.05:raise HTTPException(400,f'The saved video is only {have:.1f}s long here, so the end cannot be later than that.')
                 settings['words']=trim_words(settings['words'],trim_start-float(settings['start']),trim_end-trim_start)
+                if 'hype_cues' in settings:settings['hype_cues']=hype.trim_cues(settings['hype_cues'],trim_start-float(settings['start']),trim_end-trim_start)
                 settings['start']=trim_start;settings['end']=trim_end
             # Validate all inputs synchronously before scheduling any work.
             try:caption_look.validate(settings)

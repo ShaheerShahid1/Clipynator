@@ -549,6 +549,53 @@ def fit(cues, duration):
     return out
 
 
+def trim_cues(cues, shift, length):
+    """The saved cues of a clip trimmed to start `shift` s later (negative = earlier) and last `length` s: the owner's cues
+    (auto false) move with the speech, and one that now falls before 0 or at/after `length` is dropped. Automatic cues stay as
+    they are (the trim drops hype_span, so resolve places them again); anything that is not a cue is left for settings() to
+    refuse."""
+    if not isinstance(cues, list):
+        return cues
+    out = []
+    for c in cues:
+        if not isinstance(c, dict) or c.get('auto') is True:
+            out.append(c)
+            continue
+        try:
+            at = round(float(c['at']) - float(shift), 3)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            out.append(c)
+            continue
+        if not math.isfinite(at) or 0 <= at < float(length):
+            out.append({**c, 'at': at} if math.isfinite(at) else c)
+    return out
+
+
+def own_caps(old):
+    """A clip's caption keys as hypedraw.js captionKeys saves them into hype_caps: CAPTION_KEYS without caption_y (set, not
+    blank) and whether captions are on."""
+    out = {}
+    for k in _CAPTION_BASE + tuple(caption_look.KEYS):          # CAPTION_KEYS
+        v = old.get(k)
+        if k != 'caption_y' and isinstance(v, (str, int, float, bool)) and v != '' and not (isinstance(v, float) and not math.isfinite(v)):
+            out[k] = v
+    if isinstance(old.get('captions'), bool):
+        out['captions'] = old['captions']
+    return out
+
+
+def keep_caps(settings, old):
+    """hype_caps for one clip of a re-edit (every clip but the anchor, and the anchor when none was sent): the captions Hype
+    edit gives back when it goes off are always the clip's own, never another clip's. A clip this Apply switches Hype on for
+    gets its own caption keys from before; otherwise the hype_caps it had saved stay."""
+    if settings.get('hype') is True and old.get('hype') is not True:
+        settings['hype_caps'] = own_caps(old)
+    elif isinstance(old.get('hype_caps'), dict):
+        settings['hype_caps'] = dict(old['hype_caps'])
+    else:
+        settings.pop('hype_caps', None)
+
+
 def resolve(hs, words, loud, duration, *, cuts=(), cam=False, seed='', data=None):
     """The clip's Hype parts {'hype_cues', 'hype_end', 'hype_stage', 'hype_span'} from validated settings `hs`. Cues placed for
     this very length are used as they are (an auto cue the owner deleted stays deleted); otherwise the manual cues stay and the

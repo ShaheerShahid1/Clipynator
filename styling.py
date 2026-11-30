@@ -185,13 +185,34 @@ class Plan:
     def _hype_fps(self):
         return self.out_fps or round(self.fps)
 
+    def _hype_focus(self, W, H):
+        """Where a face zoom keeps still (output px), or None: the cam's centre as the frame shows it. With a social-card
+        template, the centre of its clip box; with a background card (padding), the cam centre scaled into the card."""
+        if self.template != 'none':
+            x, y, w, h = self.tg['clip']
+            return x + w / 2, y + h / 2
+        import frames
+        cam = next((layer for layer in layouts.geometry(self.layout, self.top, W, H, card=frames.card(self.frame, self.layout))['layers']
+                    if layer['source'] == 'cam'), None)       # the geometry _frame_graph draws the frame on
+        if cam is None:
+            return None
+        fx, fy = cam['x'] + cam['w'] / 2, cam['y'] + cam['h'] / 2
+        if self.bg_mode or self.padding > 0:                 # _card_graph: the layout scaled (decrease) into iw x ih, centred
+            pad = int(W * self.padding / 100) // 2 * 2
+            iw = max(64, W - 2 * pad) // 2 * 2
+            ih = max(64, int(round(H * iw / W))) // 2 * 2
+            k = min(iw / W, ih / H)
+            fx, fy = (W - W * k) / 2 + fx * k, (H - H * k) / 2 + fy * k
+        return fx, fy
+
     def _hype_graph(self, g, W, H, duration):
-        """The Hype video effects (hype_fx.video_graph) on the last [base]; the zooms keep the cam centre still."""
+        """The Hype video effects (hype_fx.video_graph) on the last [base]; the zooms keep the cam centre still and the emoji
+        pops step aside from the captions (a template's caption line when there is one)."""
         import hype_fx
-        cam = next((layer for layer in layouts.geometry(self.layout, self.top, W, H)['layers'] if layer['source'] == 'cam'), None)
-        focus = (cam['x'] + cam['w'] / 2, cam['y'] + cam['h'] / 2) if cam else None
-        return hype_fx.video_graph(g, self.hype_parts['hype_cues'], W=W, H=H, fps=self._hype_fps(), focus=focus,
-                                   caption_y=self.caption_y, src_height=self.src_height, data=self.data, add_input=self.add_input)
+        caption_y = self.template_caption_y if self.template != 'none' else self.caption_y
+        return hype_fx.video_graph(g, self.hype_parts['hype_cues'], W=W, H=H, fps=self._hype_fps(), focus=self._hype_focus(W, H),
+                                   caption_y=caption_y, src_height=self.src_height, data=self.data, add_input=self.add_input,
+                                   cpu=bool(getattr(self, 'cpu_encode', False)))
 
     def hype_end_graph(self, g, W, H, duration):
         """The ending card (hype_fx.end_graph) on the last [base]; g unchanged when its line cannot be drawn."""

@@ -48,10 +48,11 @@ class _Now:
         return False
 
 
-def capture(body, data, job='g', real=False, info=(30.0, True), meta=None):
+def capture(body, data, job='g', real=False, info=(30.0, True), meta=None, encoder='libx264'):
     """{'cmd': the export's ffmpeg command (with -filter_complex; str(data) -> '<DATA>'), 'ass': data/<job>.ass text or None,
     'settings': the saved data/<job>.json settings} (plus 'out', the mp4 path, with real=True). `meta` is what app.probe reports
-    for the source (default 1920x1080, 10 s)."""
+    for the source (default 1920x1080, 10 s); `encoder` the one encoders.h264 offers. A graph passed as a file
+    (-filter_complex_script) is read into 'fc_script'."""
     import app
     import glossary
     import styling
@@ -60,11 +61,13 @@ def capture(body, data, job='g', real=False, info=(30.0, True), meta=None):
     source = data / (ID + '.mp4')
     if not source.exists():
         source.write_bytes(b'')
-    calls = []
+    calls, scripts = [], {}
     real_run = subprocess.run
 
     def record(cmd, *args, **kwargs):
         calls.append(list(cmd) if isinstance(cmd, (list, tuple)) else cmd)
+        if isinstance(cmd, (list, tuple)) and '-filter_complex_script' in cmd:
+            scripts[len(calls) - 1] = Path(cmd[list(cmd).index('-filter_complex_script') + 1]).read_text(encoding='utf-8')
         if real:
             return real_run(cmd, *args, **kwargs)
         return subprocess.CompletedProcess(cmd, 0, '', '')
@@ -73,7 +76,7 @@ def capture(body, data, job='g', real=False, info=(30.0, True), meta=None):
     patches = [mock.patch.object(app, 'DATA', data),
                mock.patch.object(app, 'probe', lambda p: dict(meta or {'w': 1920, 'h': 1080, 'duration': 10.0})),
                mock.patch.object(styling, 'source_info', lambda p: info),
-               mock.patch.object(app.encoders, 'h264', lambda **kw: [['-c:v', 'libx264']]),
+               mock.patch.object(app.encoders, 'h264', lambda **kw: [['-c:v', encoder]]),
                mock.patch.object(app, 'threading', now),
                mock.patch.object(glossary, '_PATH', None),      # the user's words list must not change the golden
                mock.patch('subprocess.run', record)]
@@ -87,14 +90,17 @@ def capture(body, data, job='g', real=False, info=(30.0, True), meta=None):
     result = app.state.get(job, {})
     if result.get('status') == 'error':
         raise RuntimeError(f"export failed: {result.get('error')} | {result.get('error_detail')}")
-    commands = [c for c in calls if isinstance(c, list) and '-filter_complex' in c]
+    commands = [(i, c) for i, c in enumerate(calls) if isinstance(c, list) and ('-filter_complex' in c or '-filter_complex_script' in c)]
     if not commands:
         raise RuntimeError('no ffmpeg export command was run')
     root = str(data)
-    cmd = [str(arg).replace(root + '\\', '<DATA>/').replace(root, '<DATA>') for arg in commands[-1]]   # same text on any OS
+    last, command = commands[-1]
+    cmd = [str(arg).replace(root + '\\', '<DATA>/').replace(root, '<DATA>') for arg in command]   # same text on any OS
     ass_path = data / (job + '.ass')
     saved = json.loads((data / (job + '.json')).read_text(encoding='utf-8'))
     out = {'cmd': cmd, 'ass': ass_path.read_text(encoding='utf-8') if ass_path.exists() else None, 'settings': saved['settings']}
+    if last in scripts:
+        out['fc_script'] = scripts[last]
     if real:
         out['out'] = str(data / (job + '.mp4'))
     return out

@@ -230,6 +230,7 @@ def start_export(b,job=None):
    masked,spans=clip_effects.masked_words(words,censor_terms,dur) if censor_mode!='off' else (words,[])
    visual=clip_effects.video_filter(censor_mode,spans,camera_layer)
    if visual:g2=g2.replace('[base]','[effect_input]')+';'+visual
+   if plan and plan.hype:plan.cpu_encode=encoders.h264(cq=20,x264_preset='fast',nv_preset='p5')[0][1]=='libx264'   # ruling R9: lighter Enhance when the CPU encodes
    if plan:plan.data=DATA;plan.job=job;plan.hook_text=hook_text;plan.src_height=m['h'];plan.caption_y=caption_pos;g2=plan.graph(g2,src,width,height,dur)
    card=bool(plan and plan.hype_parts and hype.card_on(plan.hype_parts,b));out_dur=dur+hype.END_CARD if card else dur   # Hype ending card: 1.2 s after the clip
    if plan and plan.template!='none':caption_pos=plan.template_caption_y;hook_text=''
@@ -257,6 +258,7 @@ def start_export(b,job=None):
    if fps and g2.count('[0:v]')==1:g2=g2.replace('[0:v]',f'[0:v]fps={fps},',1)   # drop frames before scaling/blur, not after: a 60 fps source at 30 fps halves the filter work
    if card:     # the ending card goes under the captions' [base]ass; a line that cannot be drawn makes no card
     g3=plan.hype_end_graph(g2,width,height,dur);card=g3!=g2;g2=g3;out_dur=dur+hype.END_CARD if card else dur
+    if card:import hype_fx;hype_fx.clamp_ass(DATA/ass,dur)    # nothing the captions pass draws runs on over the dimmed card
    fc=g2+f';[base]ass=filename={ass}{captions.fontsdir(DATA)}[v]'
    audio_source='[0:a]'
    has_audio=(plan.has_audio if plan else styling.source_info(src)[1]) if spans or effect_cues else False
@@ -287,12 +289,16 @@ def start_export(b,job=None):
    state[job].update(message='Rendering vertical clip with '+style+' captions' if visible_words else 'Rendering vertical clip')
    base=['ffmpeg','-y','-v','error','-ss',str(start),'-t',str(end-start),'-i',str(src),*(plan.inputs if plan else []),'-filter_complex',fc,'-map',vmap,'-map',amap or '0:a?',*(['-af',audio_filters] if audio_filters else []),'-t',str(out_dur),'-c:a','aac','-b:a','160k','-movflags','+faststart']
    if fps:base+=['-r',str(fps),'-fps_mode','cfr']
+   script=None
+   if len(subprocess.list2cmdline(base))>CMD_LIMIT:     # Windows stops a command line at 32,767 characters: a long (Hype) graph goes in a file
+    script=DATA/(job+'.fc.txt');script.write_text(fc,encoding='utf-8');i=base.index('-filter_complex');base[i:i+2]=['-filter_complex_script',str(script)]
    for encoder in encoders.h264(cq=20,x264_preset='fast',nv_preset='p5'):
     # NVIDIA: also decode the source on the GPU (4K VP9/AV1 on the CPU is what pinned it at 100%); retry on the CPU if that fails.
     for hw in ((['-hwaccel','auto'],[]) if encoder[1]!='libx264' and encoder[1]!='h264_videotoolbox' else ([],)):
      r=subprocess.run(base[:4]+hw+base[4:]+encoder+['-pix_fmt','yuv420p',str(out)],capture_output=True,text=True,cwd=str(DATA))
      if r.returncode==0:break
     if r.returncode==0:break
+   if script:script.unlink(missing_ok=True)
    if r.returncode:raise RuntimeError(r.stderr[-900:])
    finished={'status':'done','file':job,'meta':probe(out),'encoder':encoder[1],'caption_words':len(visible_words),'srt':f'/text/{job}/srt' if visible_words else None,'lip_check':lip or None}
    (DATA/(job+'.json')).write_text(json.dumps({'source':id,'settings':{**b,**saved_text,**(plan.hype_parts if plan and plan.hype_parts else {}),'words':words},'result':finished},indent=2),encoding='utf-8')
@@ -300,6 +306,7 @@ def start_export(b,job=None):
   except Exception as e:
    import friendly;plain,original=friendly.explain(str(e)[-900:]);state[job]={'status':'error','error':plain,'error_detail':original}
  threading.Thread(target=work,daemon=True).start();return {'job':job}
+CMD_LIMIT=30000      # characters: longer export commands pass the filter graph with -filter_complex_script
 try:LIVE_AUTO_HOURS=max(.25,float(os.environ.get('NEONCLIPPING_LIVE_AUTO_HOURS','3')))   # unattended creator-watch sessions stop after this many hours
 except ValueError:LIVE_AUTO_HOURS=3.0
 PAD=15.0        # keep editable context around audio-first highlights; export still trims the selected range

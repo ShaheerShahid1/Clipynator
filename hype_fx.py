@@ -21,7 +21,8 @@ import hype
 VERSION = 1                     # bump when a drawing changes: old cached layers are then never reused
 ZOOM = .18                      # punch zoom: 1 -> 1.18
 SHAKE_ZOOM = 1.06               # the zoom held while a shake runs (so its moves never show an edge)
-SHAKE_AMP = .025                # shake dx amplitude, times the output width (dy: .015)
+SHAKE_AMP = .025                # shake dx amplitude, times the output width ...
+SHAKE_AMP_Y = .015              # ... and dy's
 FLASH_ALPHA = .45
 CARD_DIM = .55                  # ending card: luma x .55, chroma x .5
 CARD_SAT = .5
@@ -76,7 +77,7 @@ def shake_offset(cues, t, W):
         if 0 <= u < _span(c) - 1e-9:
             fall = 1 - u / .4
             dx += SHAKE_AMP * W * math.sin(2 * math.pi * 14 * u) * fall
-            dy += .015 * W * math.sin(2 * math.pi * 11 * u) * fall
+            dy += SHAKE_AMP_Y * W * math.sin(2 * math.pi * 11 * u) * fall
     return dx, dy
 
 
@@ -387,13 +388,15 @@ def render_card(text, emoji, W, H, data):
 
 # ---------- the export graph (FFmpeg)
 ENHANCE = 'eq=saturation=1.15:contrast=1.06,unsharp=5:5:0.6:5:5:0.0'
+ENHANCE_CPU = 'eq=saturation=1.15:contrast=1.06,unsharp=3:3:0.5:3:3:0.0'     # ruling R9: the lighter sharpen when libx264 encodes
 DENOISE = 'hqdn3d=1.5:1.5:6:6'          # sources of 720p and less
 _EDGE = 1e-6        # gates open/close this early: FFmpeg's frame time (pts * 1/fps) can sit an ulp below Python's n / fps
 
 
-def enhance_filter(src_height):
-    """The Enhance look (a little saturation, contrast and sharpness), plus a light denoise for sources of 720p and less."""
-    return ENHANCE + (',' + DENOISE if src_height and int(src_height) <= 720 else '')
+def enhance_filter(src_height, cpu=False):
+    """The Enhance look (a little saturation, contrast and sharpness), plus a light denoise for sources of 720p and less.
+    `cpu`: the export encodes on the CPU (libx264), which shares the cores with the filters, so the sharpen is lighter."""
+    return (ENHANCE_CPU if cpu else ENHANCE) + (',' + DENOISE if src_height and int(src_height) <= 720 else '')
 
 
 def _n(v):
@@ -457,17 +460,17 @@ def _window_expr(cues, axis, focus, amp, freq):
     f = _focus_expr(cues, axis, focus)
     side = 'iw' if axis == 0 else 'ih'
     shake = _shake_sum(cues, amp, freq)
-    return f'clip({f}-{f}/zoom{"+" + shake if shake else ""},0,{side}-{side}/zoom)'
+    return f'clip({f}*(1-1/zoom){"+" + shake if shake else ""},0,{side}-{side}/zoom)'      # f - f / zoom, f written once
 
 
-def x_expr(cues, W, focus):
+def x_expr(cues, focus):
     """zoompan's x: the window's left edge fx - fx / zoom + dx, clamped into the frame (window's x)."""
     return _window_expr(cues, 0, focus, SHAKE_AMP, 14)
 
 
-def y_expr(cues, H, focus):
+def y_expr(cues, focus):
     """zoompan's y: the window's top edge fy - fy / zoom + dy, clamped into the frame (window's y)."""
-    return _window_expr(cues, 1, focus, .015, 11)
+    return _window_expr(cues, 1, focus, SHAKE_AMP_Y, 11)
 
 
 def focus_point(cues, t, W, H, focus):
@@ -492,30 +495,62 @@ def window(cues, t, W, H, focus):
     return x, y, z
 
 
-def _spans(cues, kind):
-    """The merged [start, end) spans of this kind's cues, in time order."""
+def gate_frame(t, fps):
+    """The first frame k (at k / fps) whose FFmpeg time k * (1/fps) passes a gate edge at t: k * (1/fps) >= t - _EDGE, with
+    the edge exactly as written into the expression. A cue covers frames [gate_frame(at), gate_frame(at + span))."""
+    edge, step = float(_n(t - _EDGE)), 1 / fps
+    k = max(0, math.ceil(edge * fps))
+    while k > 0 and (k - 1) * step >= edge:
+        k -= 1
+    while k * step < edge:
+        k += 1
+    return k
+
+
+def _frames(cues, fps):
+    """[(first, end, cue)]: each cue's frame range (end exclusive), empty ones left out."""
     out = []
-    for a, b in sorted((float(c['at']), float(c['at']) + _span(c)) for c in cues or () if c.get('kind') == kind):
-        if out and a <= out[-1][1] + 1e-9:
+    for c in cues:
+        a = float(c['at'])
+        k0, k1 = gate_frame(a, fps), gate_frame(a + _span(c), fps)
+        if k1 > k0:
+            out.append((k0, k1, c))
+    return out
+
+
+def _merged(ranges):
+    out = []
+    for a, b in sorted(ranges):
+        if out and a <= out[-1][1]:
             out[-1][1] = max(out[-1][1], b)
         else:
             out.append([a, b])
     return out
 
 
-def _blur_graph(src, dst, spans):
-    """[src] -> [dst] with tmix=frames=3 inside the shake spans only: the stream is cut at the span edges (trim), the spans
-    blurred and the pieces joined again (concat). Not tmix's own enable=, which hands frames out of order (while off it
-    passes the frame two behind), and not a blurred copy overlaid back, which costs ~3 s on a 60 s clip."""
-    cuts = [0.0]
-    for a, b in spans:
-        cuts += [a, b]
-    pieces = [(cuts[i], cuts[i + 1] if i + 1 < len(cuts) else None, i % 2 == 1) for i in range(len(cuts))]
-    pieces = [p for p in pieces if p[1] is None or p[1] - p[0] > 1e-6]
-    parts = [f'{src}split={len(pieces)}' + ''.join(f'[hvs{i}]' for i in range(len(pieces)))]     # hys / hyc: hype_sounds' labels
-    for i, (a, b, blur) in enumerate(pieces):
-        edges = ':'.join(x for x in (f'start={_n(a)}' if a > 0 else '', f'end={_n(b)}' if b is not None else '') if x)
-        parts.append(f'[hvs{i}]trim={edges},setpts=PTS-STARTPTS{",tmix=frames=3" if blur else ""}[hvc{i}]')
+def _move_graph(src, dst, cues, *, W, H, fps, focus):
+    """[src] -> [dst]: the punch zooms and shakes (zoompan) and the motion blur in the shakes (tmix=frames=3), each only on the
+    frames that need them. The stream (CFR from 0 s, so frame k is at k / fps) is cut at the cues' frame edges (segment, by
+    frame number: each frame goes to one piece, never shared as split's copies are), the pieces under a cue run zoompan with just the cues on that piece (its `it` is still the clip time), the
+    pieces under a shake also tmix, and the pieces are joined again (concat). Outside every cue the zoom is 1, which is an
+    exact copy, so leaving zoompan off there changes nothing; it saves its per-frame work. tmix's own enable= is not used: it
+    hands frames out of order (while off it passes the frame two behind)."""
+    ranges = _frames(_moves(cues), fps)
+    moves = _merged([(a, b) for a, b, _ in ranges])
+    shakes = _merged([(a, b) for a, b, c in ranges if c['kind'] == 'shake'])
+    edges = sorted({0, *(k for span in moves + shakes for k in span)})
+    pieces = [(edges[i], edges[i + 1] if i + 1 < len(edges) else None) for i in range(len(edges))]
+    cuts = '|'.join(str(k) for k in edges[1:])
+    parts = [f'{src}segment=frames={cuts}' + ''.join(f'[hvs{i}]' for i in range(len(pieces)))]    # hys / hyc: hype_sounds' labels
+    for i, (p0, p1) in enumerate(pieces):
+        inside = lambda spans: p1 is not None and any(a <= p0 and p1 <= b for a, b in spans)     # noqa: E731
+        chain = f'[hvs{i}]null'
+        if inside(moves):
+            here = [c for a, b, c in ranges if a < p1 and b > p0]
+            chain += (f",zoompan=z='{zoom_expr(here)}':x='{x_expr(here, focus)}':y='{y_expr(here, focus)}'"
+                      f':d=1:s={W}x{H}:fps={fps}')
+        chain += ',setpts=PTS-STARTPTS' + (',tmix=frames=3' if inside(shakes) else '')
+        parts.append(chain + f'[hvc{i}]')
     parts.append(''.join(f'[hvc{i}]' for i in range(len(pieces))) + f'concat=n={len(pieces)}:v=1:a=0{dst}')
     return ';'.join(parts)
 
@@ -524,33 +559,30 @@ def _colour(hex_):
     return '0x' + str(hex_).lstrip('#').upper()
 
 
-def video_graph(g, cues, *, W, H, fps, focus, caption_y, src_height, data, add_input):
-    """Chain the Hype video effects onto the last [base] of graph g (W x H), ending in [base] again: Enhance, the punch zooms
-    and shakes (zoompan), motion blur in the shakes, the colour flashes, then the emoji pops and speed lines (cached layers;
-    the n-th emoji / speed cue of the clip uses emoji_box n / variant n % 3). `focus` is the cam centre (output px) or None;
-    `add_input` adds an ffmpeg input and returns its number."""
+def video_graph(g, cues, *, W, H, fps, focus, caption_y, src_height, data, add_input, cpu=False):
+    """Chain the Hype video effects onto the last [base] of graph g (W x H), ending in [base] again: the frames made CFR from
+    0 s (fps, start_time 0: frame k at k / fps, the same clock as the cue times, the flashes, overlays and sounds), Enhance,
+    the punch zooms and shakes with motion blur (_move_graph), the colour flashes, then the emoji pops and speed lines
+    (cached layers; the n-th emoji / speed cue of the clip uses emoji_box n / variant n % 3). `focus` is the cam centre
+    (output px) or None; `caption_y` where the captions sit; `add_input` adds an ffmpeg input and returns its number; `cpu`:
+    libx264 encodes (lighter Enhance)."""
     cues = list(cues or ())
     head, tail = g.rsplit('[base]', 1)
     out = [head + '[hybase]' + tail]
-    chain = [enhance_filter(src_height)]
-    moves = _moves(cues)
-    if moves:
-        chain.append(f"fps={fps},zoompan=z='{zoom_expr(moves)}':x='{x_expr(moves, W, focus)}':y='{y_expr(moves, H, focus)}'"
-                     f':d=1:s={W}x{H}:fps={fps}')
+    chain = f'fps={fps}:start_time=0,{enhance_filter(src_height, cpu)}'
     flashes = []
     for colour in dict.fromkeys(c.get('color') or hype.FLASH_COLOURS[0] for c in cues if c.get('kind') == 'flash'):
         on = '+'.join(_gate('t', float(c['at']), float(c['at']) + min(float(c['dur']), hype.DUR['flash']))
                       for c in cues if c.get('kind') == 'flash' and (c.get('color') or hype.FLASH_COLOURS[0]) == colour)
         flashes.append(f"drawbox=x=0:y=0:w=iw:h=ih:color={_colour(colour)}@{_n(FLASH_ALPHA)}:t=fill:enable='{on}'")
-    shakes = _spans(cues, 'shake')
-    if shakes:
-        out += ['[hybase]' + ','.join(chain) + '[hymv]', _blur_graph('[hymv]', '[hyblur]', shakes)]
-        label = '[hyblur]'
+    if _frames(_moves(cues), fps):
+        out += ['[hybase]' + chain + '[hymv]', _move_graph('[hymv]', '[hymoved]', cues, W=W, H=H, fps=fps, focus=focus)]
+        label = '[hymoved]'
         if flashes:
             out.append(label + ','.join(flashes) + '[hyfx]')
             label = '[hyfx]'
     else:
-        out.append('[hybase]' + ','.join(chain + flashes) + '[hyfx]')
+        out.append('[hybase]' + ','.join([chain] + flashes) + '[hyfx]')
         label = '[hyfx]'
     counts, n = {'emoji': 0, 'speed': 0}, 0
     for c in sorted((c for c in cues if c.get('kind') in counts), key=lambda c: float(c['at'])):
@@ -593,3 +625,40 @@ def end_graph(g, text, emoji, W, H, fps, dur, data, add_input):
             f"lutyuv=y='val*{_n(CARD_DIM)}':u='128+(val-128)*{_n(CARD_SAT)}':v='128+(val-128)*{_n(CARD_SAT)}':{on}[hyendd]"
             f';[{i}:v]format=rgba,setpts=PTS-STARTPTS+{dur:.3f}/TB,fade=t=in:st={dur:.3f}:d=0.15:alpha=1[hycard]'
             f';[hyendd][hycard]overlay=0:0:{on}:eof_action=pass[base]')
+
+
+def _stamp(t):
+    cs = max(0, math.floor(t * 100 + 1e-6))
+    return f'{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}'
+
+
+def _seconds(stamp):
+    h, m, s = stamp.strip().split(':')
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def clamp_ass(path, end):
+    """End every ASS event of the file by `end` s (the clip's last frame), so nothing the captions pass draws (template
+    chrome, credit line, outro, old hook looks) stays bright or moving over the ending card; events that start at or after
+    `end` are dropped. The file's encoding and line endings are kept."""
+    path = Path(path)
+    raw = path.read_bytes()
+    bom = raw.startswith(b'\xef\xbb\xbf')
+    text = raw[3 if bom else 0:].decode('utf-8')
+    out = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith('Dialogue:'):
+            head, rest = line.split(':', 1)
+            fields = rest.split(',', 3)
+            try:
+                start, stop = _seconds(fields[1]), _seconds(fields[2])
+            except (ValueError, IndexError):
+                out.append(line)
+                continue
+            if start >= end - .005:
+                continue
+            if stop > end:
+                fields[2] = _stamp(end)
+                line = head + ':' + ','.join(fields)
+        out.append(line)
+    path.write_bytes((b'\xef\xbb\xbf' if bom else b'') + ''.join(out).encode('utf-8'))

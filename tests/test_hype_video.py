@@ -82,10 +82,12 @@ class Expressions(unittest.TestCase):
         self.assertEqual(hype_fx.enhance_filter(1080), 'eq=saturation=1.15:contrast=1.06,unsharp=5:5:0.6:5:5:0.0')
         self.assertEqual(hype_fx.enhance_filter(720), 'eq=saturation=1.15:contrast=1.06,unsharp=5:5:0.6:5:5:0.0,hqdn3d=1.5:1.5:6:6')
         self.assertEqual(hype_fx.enhance_filter(480), hype_fx.enhance_filter(720))
+        self.assertEqual(hype_fx.enhance_filter(1080, cpu=True), 'eq=saturation=1.15:contrast=1.06,unsharp=3:3:0.5:3:3:0.0')   # R9
+        self.assertEqual(hype_fx.enhance_filter(720, cpu=True), 'eq=saturation=1.15:contrast=1.06,unsharp=3:3:0.5:3:3:0.0,hqdn3d=1.5:1.5:6:6')
 
     def test_expressions_match_the_maths(self):
         W, H, focus = 1080, 1920, (540.0, 307.0)
-        z, x, y = hype_fx.zoom_expr(self.CUES), hype_fx.x_expr(self.CUES, W, focus), hype_fx.y_expr(self.CUES, H, focus)
+        z, x, y = hype_fx.zoom_expr(self.CUES), hype_fx.x_expr(self.CUES, focus), hype_fx.y_expr(self.CUES, focus)
         self.assertNotIn('between', z + x + y)
         for fps in (30, 60, 24):
             for n in range(0, 7 * fps):
@@ -142,6 +144,8 @@ class Base(unittest.TestCase):
 
     @staticmethod
     def fc(got):
+        if 'fc_script' in got:
+            return got['fc_script']
         return got['cmd'][got['cmd'].index('-filter_complex') + 1]
 
 
@@ -151,14 +155,21 @@ class Graph(Base):
         return {**PLAIN, 'hype': True, 'hype_cues': ALL_KINDS, 'hype_span': 6.0, 'hype_end': {'text': ''}, **extra}
 
     def test_graph_order(self):
-        fc = self.fc(self.capture(self.body()))
+        fc = self.fc(self.capture(self.body(), encoder='h264_nvenc'))
         end = fc.index('[base]ass=')
-        at = fc.index('eq=saturation=1.15:contrast=1.06,unsharp=5:5:0.6:5:5:0.0')
-        for part in ('zoompan', 'tmix=frames=3', 'drawbox', 'overlay'):
+        at = fc.index('[hybase]fps=30:start_time=0,eq=saturation=1.15:contrast=1.06,unsharp=5:5:0.6:5:5:0.0')
+        for part in ('segment=', 'zoompan', 'tmix=frames=3', 'concat=', 'drawbox', 'overlay'):
             at = fc.index(part, at)
             self.assertLess(at, end, part)
-        self.assertIn("fps=30,zoompan=z='", fc)
+        self.assertIn(",zoompan=z='", fc)
         self.assertIn(':d=1:s=1080x1920:fps=30', fc)
+        self.assertEqual(fc.count('zoompan'), 2)                       # the zoom at 1.0 and the shake at 2.2, nothing between
+        self.assertIn('segment=frames=30|57|66|78[', fc)               # zoom: frames 30..56 (1.0 s + .87 s at 30 fps), shake 66..77
+        self.assertIn('[hvs1]null,zoompan', fc)
+        self.assertIn('[hvs3]null,zoompan', fc)
+        self.assertIn('[hvs2]null,setpts=PTS-STARTPTS[hvc2]', fc)
+        self.assertIn('setpts=PTS-STARTPTS,tmix=frames=3[', fc)
+        self.assertEqual(fc.count('tmix'), 1)
         self.assertNotIn('between(', fc[fc.index('[hybase]'):])
         self.assertIn('drawbox=x=0:y=0:w=iw:h=ih:color=0xFFFFFF@0.45:t=fill', fc)
         self.assertIn('drawbox=x=0:y=0:w=iw:h=ih:color=0xFFE600@0.45:t=fill', fc)
@@ -172,8 +183,11 @@ class Graph(Base):
         self.assertIn('overlay=0:0:eof_action=pass', fc)
         self.assertNotIn('tpad', fc)                                   # no ending line: no card
         self.assertTrue(re.search(r'\[base\]ass=', fc))
-        fc = self.fc(self.capture(self.body(), job='lo', meta={'w': 1280, 'h': 720, 'duration': 10.0}))
+        fc = self.fc(self.capture(self.body(), job='lo', meta={'w': 1280, 'h': 720, 'duration': 10.0}, encoder='h264_nvenc'))
         self.assertIn('unsharp=5:5:0.6:5:5:0.0,hqdn3d=1.5:1.5:6:6', fc)
+        fc = self.fc(self.capture(self.body(), job='cpu'))             # ruling R9: libx264 gets the lighter sharpen
+        self.assertIn('[hybase]fps=30:start_time=0,eq=saturation=1.15:contrast=1.06,unsharp=3:3:0.5:3:3:0.0[', fc)
+        self.assertNotIn('unsharp=5:5', fc)
 
     def test_labels_unique(self):
         cues = ALL_KINDS + [{**cue('shake', 1.5), 'sound': 'basic/boom.wav'}, {**cue('zoom', 3.0), 'sound': 'basic/whoosh.wav'}]
@@ -346,7 +360,142 @@ class Real(Base):
                 if name == 'landscape60':
                     self.assertEqual((meta['w'], meta['h']), (1920, 1080))
                 self.assertIn('zoompan', self.fc(got))
-                self.assertIn('[hyl', self.fc(got) if EMOJI_FONT else '[hyl')
+                if EMOJI_FONT:
+                    self.assertIn('[hyl', self.fc(got))
+                else:                                                  # no emoji font: the emoji cue is skipped
+                    self.assertNotIn('[hyl', self.fc(got))
+
+    def test_start_not_frame_aligned(self):
+        """zoompan numbers its frames itself: the chain is made CFR from 0 s first, so a zoom changes neither the start nor
+        the frame count, and its frames sit where the flash / overlay / sound clock (t from 0) puts them."""
+        make_source(self.d / (ID + '.mp4'), 1080, 1920, 5)
+        body = dict(id=ID, start=1.345, end=3.845, layout='fill', cam=CAM, game=GAME, hype=True, hype_span=2.5,
+                    hype_end={'text': ''})
+        flash = self.capture({**body, 'hype_cues': [cue('flash', 1.0)]}, 'flash', real=True, fake_layers=False)
+        zoom = self.capture({**body, 'hype_cues': [cue('zoom', 1.0)]}, 'zoom', real=True, fake_layers=False)
+        both = self.capture({**body, 'hype_cues': [cue('zoom', 1.0), cue('flash', 1.0)]}, 'both', real=True, fake_layers=False)
+        starts = [self.video_start(g['out']) for g in (flash, zoom, both)]
+        self.assertEqual(starts[0], starts[1])
+        self.assertEqual(starts[0], starts[2])
+        self.assertEqual(probe(flash['out'])['frames'], probe(zoom['out'])['frames'])
+        self.assertEqual(probe(zoom['out'])['frames'], probe(both['out'])['frames'])
+        # zoom and flash start on the same frame: 1 frame before it neither, on it both (the flash brightens the zoomed frame)
+        before, on = luma(frame_at(zoom["out"], .95)), luma(frame_at(zoom["out"], 1.0))     # frames 29 and 30
+        self.assertLess(np.abs(before - luma(frame_at(flash["out"], .95))).mean(), 3)
+        self.assertGreater(luma(frame_at(both['out'], 1.0)).mean(), on.mean() + 30)
+        self.assertLess(luma(frame_at(both["out"], .95)).mean(), before.mean() + 3)
+
+    @staticmethod
+    def video_start(path):
+        out = json.loads(subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=start_time', '-of',
+                                         'json', str(path)], capture_output=True, text=True, check=True).stdout)
+        return out['streams'][0]['start_time']
+
+    def test_card_hides_ass(self):
+        """With the ending card on, nothing from the captions pass (template chrome, credit line) is drawn over it."""
+        make_source(self.d / (ID + '.mp4'), 1920, 1080, 3)
+        got = self.capture(self.body(3, template='x_dark', hook='GRANNY CHASES ME', credit='@streamer on twitch', hype_cues=[],
+                                     hype_span=3.0, hype_end={'text': 'GG NO RE', 'emoji': ''}), real=True, fake_layers=False)
+        live, card = luma(frame_at(got['out'], 2.7)), luma(frame_at(got['out'], 3.7))
+        self.assertGreater(int((live[:520] > 200).sum()), 800)                  # the credit line and the post's white text (1310) ...
+        self.assertEqual(int((card[:520] > 200).sum()), 0)                      # ... gone over the dimmed card
+        ass = (self.d / 'g.ass').read_text(encoding='utf-8')
+        ends = [hype_fx._seconds(line.split(',')[2]) for line in ass.splitlines() if line.startswith('Dialogue:')]
+        self.assertTrue(ends)
+        self.assertLessEqual(max(ends), 3.0)
+
+
+class ClampAss(unittest.TestCase):
+    def test_clamp(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        p = d / 'x.ass'
+        lines = ['[Script Info]', 'Title: x', '[Events]', 'Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text',
+                 'Dialogue: 0,0:00:00.50,0:00:01.00,Main,,0,0,0,,keep, with commas',
+                 'Dialogue: 3,0:00:00.00,9:59:59.00,Main,,0,0,0,,credit',
+                 'Dialogue: 4,0:00:05.50,0:00:07.00,Main,,0,0,0,,outro',
+                 'Dialogue: 4,0:00:06.00,0:00:07.00,Main,,0,0,0,,after']
+        p.write_bytes(b'\xef\xbb\xbf' + '\r\n'.join(lines).encode('utf-8') + b'\r\n')
+        hype_fx.clamp_ass(p, 6.0)
+        raw = p.read_bytes()
+        self.assertTrue(raw.startswith(b'\xef\xbb\xbf'))
+        out = raw[3:].decode('utf-8').split('\r\n')
+        self.assertIn('Dialogue: 0,0:00:00.50,0:00:01.00,Main,,0,0,0,,keep, with commas', out)
+        self.assertIn('Dialogue: 3,0:00:00.00,0:00:06.00,Main,,0,0,0,,credit', out)
+        self.assertIn('Dialogue: 4,0:00:05.50,0:00:06.00,Main,,0,0,0,,outro', out)
+        self.assertNotIn('after', ''.join(out))
+        self.assertEqual(out[:4], lines[:4])
+
+
+@unittest.skipUnless(FFMPEG, 'FFmpeg is needed for the generated basics')
+class LongCommand(Base):
+    def long_data(self):
+        self.d = self.d / ('long_data_folder_' * 9)[:150]                  # a deep DATA folder: every input path is long
+        self.d.mkdir(parents=True)
+        shutil.copytree(basics_dir() / 'sounds', self.d / 'sounds')
+
+    def sixty(self):
+        kinds = ('emoji', 'speed', 'zoom', 'shake', 'flash', 'emoji')
+        return [cue(kinds[i % 6], round(1.0 + i * 1.2, 2), **({'focus': 'face'} if kinds[i % 6] == 'zoom' else {}),
+                    sound='basic/boom.wav') for i in range(60)]
+
+    def test_sixty_cues(self):
+        import app
+        self.long_data()
+        body = dict(id=ID, start=0, end=75, layout='stack', cam=CAM, game=GAME, hype=True, hype_cues=self.sixty(), hype_span=75.0,
+                    hype_end={'text': 'GG NO RE', 'emoji': '🔥'})
+        meta = {'w': 1920, 'h': 1080, 'duration': 100.0}
+        got = self.capture(body, meta=meta)
+        cmd = [a.replace('<DATA>', str(self.d)) for a in got['cmd']]
+        length = len(subprocess.list2cmdline(cmd))
+        self.assertLess(length, 32767 - 200)
+        script = '-filter_complex_script' in got['cmd']
+        inline = length + (len(got['fc_script']) if script else 0)        # what the command would be with the graph inline
+        self.assertEqual(script, inline > app.CMD_LIMIT, inline)           # a file exactly when inline is over the limit
+        self.assertGreater(inline, 20000)                                  # (60 cues and long paths: a big command either way)
+        with mock.patch.object(app, 'CMD_LIMIT', 1000):                 # forced: the graph goes in a file, and the file is removed
+            got = self.capture(body, 'forced', meta=meta)
+        self.assertIn('-filter_complex_script', got['cmd'])
+        self.assertIn("zoompan=z='", got['fc_script'])
+        self.assertFalse((self.d / 'forced.fc.txt').exists())
+
+    def test_script_runs(self):
+        import app
+        make_source(self.d / (ID + '.mp4'), 1080, 1920, 2)
+        body = dict(id=ID, start=0, end=2, layout='fill', cam=CAM, game=GAME, hype=True, hype_cues=[cue('zoom', .5)], hype_span=2.0,
+                    hype_end={'text': 'GG NO RE', 'emoji': ''}, captions=True, words=[{'start': .1, 'end': .6, 'text': 'hello'}])
+        with mock.patch.object(app, 'CMD_LIMIT', 1000):
+            got = self.capture(body, real=True, fake_layers=False)
+        self.assertIn('-filter_complex_script', got['cmd'])
+        self.assertAlmostEqual(probe(got['out'])['duration'], 3.2, delta=.05)
+
+
+@unittest.skipUnless(FFMPEG, 'FFmpeg is needed for the generated basics')
+class Geometry(Base):
+    def test_template_caption_and_focus(self):
+        body = {**PLAIN, 'hype': True, 'template': 'x_dark', 'hook': 'GRANNY CHASES ME', 'hype_span': 6.0, 'hype_end': {'text': ''},
+                'hype_cues': [cue('emoji', 2.0, emoji='😂'), cue('zoom', 3.5, focus='face')]}
+        fc = self.fc(self.capture(body))
+        p = styling.plan(body, self.d)
+        p.s, p.width, p.height = 1.0, 1080, 1920
+        tg = p._template_geometry(1080, 1920)
+        x, y, size = hype_fx.emoji_box(tg['caption_y'], 1080, 1920, 0)
+        pad = hype_fx.emoji_pad(size)
+        self.assertIn(f'[hyl0]overlay={x - pad}:{y - pad}:', fc)
+        cx, cy, cw, ch = tg['clip']
+        self.assertIn(f'if(gte(it,3.499999)*lt(it,4.369999),{hype_fx._n(cy + ch / 2)},ih/2)', fc)    # the clip box's centre
+
+    def test_focus_in_a_padded_card(self):
+        body = {**PLAIN, 'hype': True, 'bg_mode': 'color', 'padding': 10, 'hype_span': 6.0, 'hype_end': {'text': ''},
+                'hype_cues': [cue('zoom', 3.5, focus='face')]}
+        fc = self.fc(self.capture(body))
+        pad = int(1080 * 10 / 100) // 2 * 2
+        iw = (1080 - 2 * pad) // 2 * 2
+        k = min(iw / 1080, max(64, int(round(1920 * iw / 1080))) // 2 * 2 / 1920)
+        cam_h = int(.32 * 1920) // 2 * 2                                      # stack: the cam is the top section
+        fy = (1920 - 1920 * k) / 2 + cam_h / 2 * k
+        self.assertIn(f',{hype_fx._n(fy)},ih/2)', fc)
+        self.assertIn(f',{hype_fx._n(540.0)},iw/2)', fc)
 
 
 if __name__ == '__main__':

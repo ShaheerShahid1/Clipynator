@@ -48,9 +48,10 @@ class _Now:
         return False
 
 
-def capture(body, data, job='g', real=False, info=(30.0, True)):
+def capture(body, data, job='g', real=False, info=(30.0, True), meta=None):
     """{'cmd': the export's ffmpeg command (with -filter_complex; str(data) -> '<DATA>'), 'ass': data/<job>.ass text or None,
-    'settings': the saved data/<job>.json settings} (plus 'out', the mp4 path, with real=True)."""
+    'settings': the saved data/<job>.json settings} (plus 'out', the mp4 path, with real=True). `meta` is what app.probe reports
+    for the source (default 1920x1080, 10 s)."""
     import app
     import glossary
     import styling
@@ -70,7 +71,7 @@ def capture(body, data, job='g', real=False, info=(30.0, True)):
 
     now = types.SimpleNamespace(**{**vars(threading), 'Thread': _Now})
     patches = [mock.patch.object(app, 'DATA', data),
-               mock.patch.object(app, 'probe', lambda p: {'w': 1920, 'h': 1080, 'duration': 10.0}),
+               mock.patch.object(app, 'probe', lambda p: dict(meta or {'w': 1920, 'h': 1080, 'duration': 10.0})),
                mock.patch.object(styling, 'source_info', lambda p: info),
                mock.patch.object(app.encoders, 'h264', lambda **kw: [['-c:v', 'libx264']]),
                mock.patch.object(app, 'threading', now),

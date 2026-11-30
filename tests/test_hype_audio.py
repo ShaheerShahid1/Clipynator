@@ -32,7 +32,7 @@ PLAIN = GOLDEN_BODIES['plain']
 TODAY = ('highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=10:release=150:makeup=1.5,'
          'loudnorm=I=-14.0:TP=-2.0:LRA=9.0,aresample=48000')
 LOUD = ('highpass=f=70,acompressor=threshold=-24dB:ratio=4:attack=5:release=120:makeup=2,'
-        'loudnorm=I=-9.0:TP=-1.0:LRA=7.0,aresample=48000')
+        'loudnorm=I=-9.0:TP=-1.5:LRA=7.0,aresample=48000')
 
 
 def cue(kind, at, sound, auto=True):
@@ -105,7 +105,7 @@ class PlanAndMaster(Base):
         self.assertEqual(p.hype_audio(6.0, '[0:a]'), '')        # nothing resolved yet
 
     def test_master_chain(self):
-        self.assertEqual((mastering.LOUD_LUFS, mastering.LOUD_PEAK, mastering.LOUD_LRA), (-9.0, -1.0, 7.0))
+        self.assertEqual((mastering.LOUD_LUFS, mastering.LOUD_PEAK, mastering.LOUD_LRA), (-9.0, -1.5, 7.0))
         with mock.patch.dict(os.environ, {'NEONCLIPPING_MASTER': '1'}):
             self.assertEqual(mastering.chain(), TODAY)
             self.assertEqual(mastering.chain(loud=False), TODAY)
@@ -255,9 +255,13 @@ class RealExport(Base):
         return float(np.sqrt(np.mean(x ** 2)))
 
     def lufs(self, path):
-        err = subprocess.run(['ffmpeg', '-v', 'info', '-nostats', '-i', str(path), '-af', 'ebur128', '-f', 'null', '-'],
+        return self.loudness(path)[0]
+
+    def loudness(self, path):
+        """(integrated LUFS, true peak dBTP) of the file's audio."""
+        err = subprocess.run(['ffmpeg', '-v', 'info', '-nostats', '-i', str(path), '-af', 'ebur128=peak=true', '-f', 'null', '-'],
                              capture_output=True, text=True).stderr
-        return float(re.findall(r'I:\s+(-?[\d.]+) LUFS', err)[-1])
+        return float(re.findall(r'I:\s+(-?[\d.]+) LUFS', err)[-1]), float(re.findall(r'Peak:\s+(-?[\d.]+|-inf) dBFS', err)[-1])
 
     def test_real_export_audio(self):
         subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=30:d=8', '-f', 'lavfi',
@@ -271,7 +275,8 @@ class RealExport(Base):
         self.assertIn('[hype_mix]', on['cmd'][on['cmd'].index('-filter_complex') + 1])
         quiet, hit = self.rms(on['out'], 1.0, 1.4), self.rms(on['out'], 2.0, 2.4)
         self.assertGreater(hit, 4 * quiet)
-        on_lufs, off_lufs = self.lufs(on['out']), self.lufs(off['out'])
+        (on_lufs, on_peak), off_lufs = self.loudness(on['out']), self.lufs(off['out'])
+        self.assertLessEqual(on_peak, -.5)                          # Ruling R4: AAC lifts the -1.5 dBTP master, never past -0.5
         self.assertTrue(-10.5 <= on_lufs <= -7.5, on_lufs)
         self.assertTrue(-15.5 <= off_lufs <= -12.5, off_lufs)
         self.assertFalse(math.isnan(on_lufs))

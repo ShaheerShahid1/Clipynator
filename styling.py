@@ -168,6 +168,8 @@ class Plan:
                 g = g.replace('[base]', '[lay]') + ';' + self._card_graph(width, height, fps, duration)
             if self.heading:
                 g = self._heading_graph(g, width, height)   # after the card: the heading sits on the whole frame
+        if self.hype_parts:
+            g = self._hype_graph(g, width, height, duration)    # zooms the heading and frame too, never the watermark
         if self.watermark:
             idx = self.add_input(['-loop', '1', '-framerate', f'{fps:.3f}', '-i', str(self.watermark)])
             w = max(16, int(width * self.watermark_size / 100) // 2 * 2)
@@ -179,6 +181,24 @@ class Plan:
             g += (f';[{idx}:v]scale={w}:-2,format=rgba,colorchannelmixer=aa={self.watermark_opacity:.2f}[wm]'
                   f';[base][wm]overlay={xs[side]}:{y}:shortest=1[base2];[base2]null[base]')
         return g
+
+    def _hype_fps(self):
+        return self.out_fps or round(self.fps)
+
+    def _hype_graph(self, g, W, H, duration):
+        """The Hype video effects (hype_fx.video_graph) on the last [base]; the zooms keep the cam centre still."""
+        import hype_fx
+        cam = next((layer for layer in layouts.geometry(self.layout, self.top, W, H)['layers'] if layer['source'] == 'cam'), None)
+        focus = (cam['x'] + cam['w'] / 2, cam['y'] + cam['h'] / 2) if cam else None
+        return hype_fx.video_graph(g, self.hype_parts['hype_cues'], W=W, H=H, fps=self._hype_fps(), focus=focus,
+                                   caption_y=self.caption_y, src_height=self.src_height, data=self.data, add_input=self.add_input)
+
+    def hype_end_graph(self, g, W, H, duration):
+        """The ending card (hype_fx.end_graph) on the last [base]; g unchanged when its line cannot be drawn."""
+        import hype_fx
+        end = (self.hype_parts or {}).get('hype_end') or {}
+        return hype_fx.end_graph(g, str(end.get('text') or ''), end.get('emoji') or '', W, H, self._hype_fps(), duration, self.data,
+                                 self.add_input)
 
     def _frame_graph(self, g, W, H):
         """Overlay the cached facecam frame clip on the last [base]; also feeds the [fmask] the layout graph's rounded cam uses."""

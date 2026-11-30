@@ -13,9 +13,10 @@ import os
 TARGET_LUFS = -14.0
 TRUE_PEAK = -2.0   # -1.5 measured -0.9 dBFS after AAC; leave a little more room
 LRA = 9.0
-# Hype edits: louder and denser like the edited Shorts they sit next to (-9 LUFS, -1 dBTP), harder compression before it
+# Hype edits: louder and denser like the edited Shorts they sit next to (-9 LUFS), harder compression before it;
+# -1.5 dBTP because AAC lifted -1.0 to -0.6...-0.9 dBTP in real exports
 LOUD_LUFS = -9.0
-LOUD_PEAK = -1.0
+LOUD_PEAK = -1.5
 LOUD_LRA = 7.0
 
 

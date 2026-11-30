@@ -230,7 +230,8 @@ def start_export(b,job=None):
    masked,spans=clip_effects.masked_words(words,censor_terms,dur) if censor_mode!='off' else (words,[])
    visual=clip_effects.video_filter(censor_mode,spans,camera_layer)
    if visual:g2=g2.replace('[base]','[effect_input]')+';'+visual
-   if plan:plan.data=DATA;plan.job=job;plan.hook_text=hook_text;g2=plan.graph(g2,src,width,height,dur)
+   if plan:plan.data=DATA;plan.job=job;plan.hook_text=hook_text;plan.src_height=m['h'];plan.caption_y=caption_pos;g2=plan.graph(g2,src,width,height,dur)
+   card=bool(plan and plan.hype_parts and hype.card_on(plan.hype_parts,b));out_dur=dur+hype.END_CARD if card else dur   # Hype ending card: 1.2 s after the clip
    if plan and plan.template!='none':caption_pos=plan.template_caption_y;hook_text=''
    if b.get('loop_end') is True and dur>1:
     original,end_tag=g2.rsplit('[base]',1)
@@ -254,6 +255,8 @@ def start_export(b,job=None):
     (DATA/(job+'.vtt')).write_text(subtitles.write_track(subtitles.parse_track((DATA/srt).read_text(encoding='utf-8'),allow_overlap=True),'vtt',allow_overlap=True),encoding='utf-8')
    if plan:styling.append_ass(DATA/ass,plan,dur)
    if fps and g2.count('[0:v]')==1:g2=g2.replace('[0:v]',f'[0:v]fps={fps},',1)   # drop frames before scaling/blur, not after: a 60 fps source at 30 fps halves the filter work
+   if card:     # the ending card goes under the captions' [base]ass; a line that cannot be drawn makes no card
+    g3=plan.hype_end_graph(g2,width,height,dur);card=g3!=g2;g2=g3;out_dur=dur+hype.END_CARD if card else dur
    fc=g2+f';[base]ass=filename={ass}{captions.fontsdir(DATA)}[v]'
    audio_source='[0:a]'
    has_audio=(plan.has_audio if plan else styling.source_info(src)[1]) if spans or effect_cues else False
@@ -264,15 +267,15 @@ def start_export(b,job=None):
    if cue_audio:
     fc+=';'+cue_audio
     audio_source='[editor_mix]'
-   ha=plan.hype_audio(dur,audio_source) if plan else ''      # Hype cue sounds and the ducked music bed
+   ha=plan.hype_audio(dur,audio_source,out_dur,dur if card else None) if plan else ''      # Hype cue sounds, the ducked music bed, the card's sting
    if ha:fc+=';'+ha;audio_source='[hype_mix]'
    af,amap=plan.audio(dur,audio_source) if plan else (None,None)
    if af:fc+=';'+af
    if not amap and audio_source!='[0:a]':amap=audio_source
    vmap='[v]';fade_af=None
    if hooks.fade_on(b) and dur>1.2:
-    fc+=f';[v]fade=t=in:st=0:d=0.25,fade=t=out:st={max(0,dur-0.3):.2f}:d=0.3[vfade]';vmap='[vfade]'
-    if not af:fade_af=f'afade=t=in:st=0:d=0.25,afade=t=out:st={max(0,dur-0.3):.2f}:d=0.3'
+    fc+=f';[v]fade=t=in:st=0:d=0.25,fade=t=out:st={max(0,out_dur-0.3):.2f}:d=0.3[vfade]';vmap='[vfade]'
+    if not af:fade_af=f'afade=t=in:st=0:d=0.25,afade=t=out:st={max(0,out_dur-0.3):.2f}:d=0.3'
    voice_af=None
    try:
     vol=float(b.get('voice_volume',1))
@@ -282,7 +285,7 @@ def start_export(b,job=None):
    if audio_filters and amap:
     fc+=f';{amap}{audio_filters}[audio_finish]';amap='[audio_finish]';audio_filters=''
    state[job].update(message='Rendering vertical clip with '+style+' captions' if visible_words else 'Rendering vertical clip')
-   base=['ffmpeg','-y','-v','error','-ss',str(start),'-t',str(end-start),'-i',str(src),*(plan.inputs if plan else []),'-filter_complex',fc,'-map',vmap,'-map',amap or '0:a?',*(['-af',audio_filters] if audio_filters else []),'-t',str(dur),'-c:a','aac','-b:a','160k','-movflags','+faststart']
+   base=['ffmpeg','-y','-v','error','-ss',str(start),'-t',str(end-start),'-i',str(src),*(plan.inputs if plan else []),'-filter_complex',fc,'-map',vmap,'-map',amap or '0:a?',*(['-af',audio_filters] if audio_filters else []),'-t',str(out_dur),'-c:a','aac','-b:a','160k','-movflags','+faststart']
    if fps:base+=['-r',str(fps),'-fps_mode','cfr']
    for encoder in encoders.h264(cq=20,x264_preset='fast',nv_preset='p5'):
     # NVIDIA: also decode the source on the GPU (4K VP9/AV1 on the CPU is what pinned it at 100%); retry on the CPU if that fails.

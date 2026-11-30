@@ -379,6 +379,14 @@ def section_start(audio_file,section_file,expected):
  corr=np.fft.irfft(np.fft.rfft(hay,size)*np.conj(np.fft.rfft(needle,size)),size)[:len(hay)-len(needle)+1]
  return a0+int(np.argmax(corr))/8000
 
+def autopost_channels():
+ """Connected YouTube channels [{'id','name'}] for Claude's plan; one unnamed default when none is connected."""
+ try:
+  import autopost
+  rows=[{'id':c['id'],'name':c.get('name') or c['id']} for c in autopost._channels(DATA)['channels']]
+ except Exception:rows=[]
+ return rows or [{'id':'','name':'YouTube'}]
+
 def post_text(c):
  """Ready-to-paste post text (1G): title, the AI's one-line description, hashtags."""
  parts=[c.get('title') or '',c.get('description') or '',' '.join('#'+t for t in (c.get('hashtags') or []))]
@@ -673,7 +681,28 @@ def start_make(b, previous=None):
       save(job,{'stage':'Reviewing finalists for complete moments'})
       smart.review_finalists(found,reviewer)
    if game_name:save(job,{'game':game_name})
-   if not cached and stories_n:      # story clips: several moments cut into one clip that makes sense (story.py), after the normal clips
+   claude_planned=False
+   if not cached and flags.get('claude_plan') is True and (clips_n or stories_n) and not moments:      # Phase 3: Claude plans the run
+    try:
+     import claude_cli,editor_pass,insights,story
+     ok_,why_=claude_cli.can_run(DATA)
+     if not ok_:raise claude_cli.ClaudeError(why_)
+     save(job,{'stage':'Claude is planning the clips for each channel'})
+     reg_=autopost_channels()
+     rows_=insights.uploads(DATA)
+     chans_=[{'id':c_['id'],'name':c_.get('name'),'brief':insights.brief(DATA,c_['id']) if c_['id'] else '','lines':insights.channel_insights(DATA,c_['id'],rows_)['lines'] if c_['id'] else []} for c_ in reg_]
+     words_=yt_words or story.words_from_candidates(pool_all)
+     planned_,stories_=editor_pass.plan(DATA,words_,pool_all,chans_,clips_n,stories_n,title=title,game=game_name or '',lo=min_len,hi=max_len)
+     found=[editor_pass.entry(x_,words_) for x_ in planned_]
+     for c_ in found:
+      seen_=set();c_['hashtags']=[x for x in list(game_tags)+list(c_.get('hashtags') or []) if not (x.lower() in seen_ or seen_.add(x.lower()))][:8]
+     top_=max([int(c_.get('score') or 0) for c_ in found] or [80])
+     for one_ in stories_:
+      item_=story.entry(one_,words_,b.get('hype') is True,score=min(99,max(60,top_)));item_['hashtags']=list(game_tags)[:8];found.append(item_)
+     claude_planned=True
+     save(job,{'planned_by':'Claude','candidates':len(found),'stories':len(stories_)})
+    except Exception as error:save(job,{'claude_note':'Claude did not plan this run, so the usual way was used: '+str(error)[-160:]})
+   if not cached and stories_n and not claude_planned:      # story clips: several moments cut into one clip that makes sense (story.py), after the normal clips
     try:
      import story,smart,llm
      save(job,{'stage':'Planning story clips from the whole stream'})
@@ -729,7 +758,7 @@ def start_make(b, previous=None):
      persist()
      automation.notify(DATA,done[-1])
      import autopost      # good clips go to the Discord review channel; nothing reaches YouTube without a tap on Publish
-     autopost.offer(DATA,done[-1],{'streamer':uploader,'source_url':url or '','game':game_name or '','words':body.get('words')})
+     autopost.offer(DATA,done[-1],{'streamer':uploader,'source_url':url or '','game':game_name or '','words':body.get('words')},channel=c.get('channel') or None)
     save(job,{'clips':list(done),'stage':f'Rendered {i+1}/{len(found)}','progress':.6+.4*(i+1)/len(found)})
    def finished(index):
     item=completed.get(str(index))
@@ -894,7 +923,7 @@ def start_make(b, previous=None):
      persist()
      automation.notify(DATA,done[-1])
      import autopost      # good clips go to the Discord review channel; nothing reaches YouTube without a tap on Publish
-     autopost.offer(DATA,done[-1],{'streamer':uploader,'source_url':url or '','game':game_name or '','words':body.get('words')})
+     autopost.offer(DATA,done[-1],{'streamer':uploader,'source_url':url or '','game':game_name or '','words':body.get('words')},channel=c.get('channel') or None)
     save(job,{'clips':list(done),'stage':f'Rendered {i+1}/{len(found)}','progress':.6+.4*(i+1)/len(found)})
    while overlapped:settle(*overlapped.pop(0))
    if any(item.get('error') for item in done):
@@ -1234,6 +1263,7 @@ import editor_export;editor_export.attach(app,DATA,probe)
 bundles.attach(app,DATA)
 import hype_sounds;hype_sounds.attach(app,DATA)
 import insights;insights.attach(app,DATA)
+import claude_cli;claude_cli.attach(app,DATA)
 import hype;hype.attach(app,DATA)
 
 import jobs
@@ -1241,6 +1271,7 @@ import social, social_accounts
 social_accounts.attach(app,DATA)
 send_post=social.attach(app,DATA,state,probe)
 jobs.attach(app,DATA,state,{'make':make,'export':export,'transcribe':caption_job,'social':send_post},resume_make)
+import overnight;overnight.attach(app,DATA)
 
 styling.attach(app,DATA)
 import phone

@@ -57,13 +57,76 @@
     openPane(tab);
   }
   const ON_PC = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname);
-  const PC_ONLY_TABS = ['key', 'shortcut', 'devices'];
-  const ST_TABS = [['Clipping'], ['key', '🔑', 'AI key', 'Free online AI for picks'], ['auto', '⚙', 'Automation', 'Watch folder, alerts'], ['shortcut', '📌', 'Shortcut', 'Desktop icon or app'],
+  const PC_ONLY_TABS = ['key', 'shortcut', 'devices', 'claude', 'night'];
+  const ST_TABS = [['Clipping'], ['key', '🔑', 'AI key', 'Free online AI for picks'], ['auto', '⚙', 'Automation', 'Watch folder, alerts'], ['claude', '✳', 'Claude', 'Your subscription plans clips'], ['night', '🌙', 'Overnight', 'Clip new streams at night'], ['shortcut', '📌', 'Shortcut', 'Desktop icon or app'],
     ['Publishing'], ['publish', '📤', 'Accounts', 'Discord, YouTube, TikTok'], ['Security'], ['devices', '📱', 'Other devices', 'Phone, tablet, laptop']];
   const pill = (state, text) => '<span class="st-pill ' + state + '">' + text + '</span>';
   const cardHead = (title, right) => '<div class="st-card-h"><b>' + title + '</b>' + (right || '') + '</div>';
   function openPane(tab) {
-    if (tab === 'shortcut') shortcutPane(); else if (tab === 'auto') autoPane(); else if (tab === 'publish') publishPane(); else if (tab === 'devices') devicesPane(); else keyDialog();
+    if (tab === 'claude') claudePane(); else if (tab === 'night') nightPane(); else if (tab === 'shortcut') shortcutPane(); else if (tab === 'auto') autoPane(); else if (tab === 'publish') publishPane(); else if (tab === 'devices') devicesPane(); else keyDialog();
+  }
+
+  // ---------- Claude through your own subscription (claude_cli.py): plans each stream's clips per channel; off by default
+  async function claudePane(msg) {
+    const b = $('st-body'); b.innerHTML = 'Loading…'; let c;
+    try { c = await request('/claude'); } catch (e) { b.textContent = e.message; return; }
+    const s = c.settings, a = c.auth || {}, u = c.usage || {};
+    const sel = (id, opts, cur) => '<select id="' + id + '">' + opts.map(([v, n]) => '<option value="' + v + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + n + '</option>').join('') + '</select>';
+    const hours = Array.from({ length: 24 }, (_, h) => [h, String(h).padStart(2, '0') + ':00']);
+    const state = !a.installed ? pill('off', 'Claude Code not installed') : !a.logged_in ? pill('warn', 'Not signed in') : c.ready ? pill('ok', 'Ready') : pill('warn', 'Waiting');
+    b.innerHTML = '<div class="au-card">' + cardHead('✳ Claude (your subscription)', state) +
+      '<small>Uses your own Claude plan through Claude Code on this PC: no API key. One call per stream reads the liveliest talk and picks the clips for each YouTube channel (its brief, different moments each) plus the story clips. Turn on the <b>Claude plans the clips</b> tile in "What runs" to use it. If Claude is not ready or says your limit is reached, the usual AI is used instead.</small>' +
+      (a.installed && !a.logged_in ? '<div class="cl-login"><b>Sign in once</b><small>Open PowerShell on this PC, run the command below and sign in with your Claude account in the browser. Then press Check again.</small><code>claude auth login</code></div>' : '') +
+      '<label class="au-sw"><input type="checkbox" id="cl-on"' + (s.enabled ? ' checked' : '') + '><span><b>Use Claude</b></span></label>' +
+      '<div class="kd-row"><label>Model ' + sel('cl-model', [['sonnet', 'Sonnet (lighter on your plan)'], ['opus', 'Opus (best picks)'], ['haiku', 'Haiku (lightest)']], s.model) + '</label>' +
+      '<label>Effort ' + sel('cl-effort', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], s.effort) + '</label>' +
+      '<label>Calls a day <input id="cl-cap" type="number" min="0" max="50" value="' + s.daily_cap + '" style="width:70px"></label></div>' +
+      '<label class="au-sw"><input type="checkbox" id="cl-night"' + (s.night_only ? ' checked' : '') + '><span>Only at night, so it never uses your plan while you work</span></label>' +
+      '<div class="kd-row"><label>From ' + sel('cl-from', hours, s.night_from) + '</label><label>to ' + sel('cl-to', hours, s.night_to) + '</label></div>' +
+      '<small>Today: ' + (u.calls_today || 0) + ' of ' + s.daily_cap + ' calls.' + (c.why && s.enabled ? ' ' + esc(c.why) : '') + '</small></div>' +
+      '<div class="kd-row st-foot"><button type="button" class="primary" data-cl="save">Save</button><button type="button" class="mt-link" data-cl="test"' + (c.ready ? '' : ' disabled') + '>Test (uses 1 call)</button>' +
+      '<button type="button" class="mt-link" data-cl="check">Check again</button><span class="muted" id="cl-note">' + esc(msg || '') + '</span></div>';
+  }
+  async function claudeAction(a) {
+    const note = t => { const n = $('cl-note'); if (n) n.textContent = t; };
+    try {
+      if (a === 'check') return claudePane();
+      if (a === 'save') {
+        await request('/claude', { enabled: $('cl-on').checked, model: $('cl-model').value, effort: $('cl-effort').value, daily_cap: Number($('cl-cap').value),
+          night_only: $('cl-night').checked, night_from: Number($('cl-from').value), night_to: Number($('cl-to').value) });
+        return claudePane('✓ Saved');
+      }
+      if (a === 'test') { note('Asking Claude…'); const r = await request('/claude/test', {}); return claudePane('✓ Claude answered: ' + ((r.answer && r.answer.note) || 'ok')); }
+    } catch (e) { note('✗ ' + e.message); }
+  }
+  // ---------- Overnight (overnight.py): finished streams of the creators you tick are clipped at night, then wait in Discord review
+  async function nightPane(msg) {
+    const b = $('st-body'); b.innerHTML = 'Loading…'; let o;
+    try { o = await request('/overnight'); } catch (e) { b.textContent = e.message; return; }
+    const s = o.settings, picked = new Set(s.creators || []);
+    const hours = Array.from({ length: 24 }, (_, h) => '<option value="' + h + '"' + (h === s.hour ? ' selected' : '') + '>' + String(h).padStart(2, '0') + ':00</option>').join('');
+    b.innerHTML = '<div class="au-card">' + cardHead('🌙 Overnight clipping', s.enabled ? pill('ok', 'On') : pill('off', 'Off')) +
+      '<small>At the hour you pick, each creator you tick is checked for a finished stream that was not clipped yet (Twitch past streams or YouTube live streams, from the last ' + s.lookback_hours + ' hours). One run per creator goes into the processing queue with that creator\'s saved layout and style, the Smart pipeline, and Claude\'s plan when Claude is set up. The clips wait in the Discord review: nothing is posted without you.</small>' +
+      '<label class="au-sw"><input type="checkbox" id="on-on"' + (s.enabled ? ' checked' : '') + '><span><b>Clip new streams overnight</b></span></label>' +
+      '<div class="kd-row"><label>At <select id="on-hour">' + hours + '</select></label>' +
+      '<label>Clips per channel <input id="on-count" type="number" min="0" max="12" value="' + s.count + '" style="width:64px"></label>' +
+      '<label>Story clips <input id="on-stories" type="number" min="0" max="3" value="' + s.stories + '" style="width:64px"></label>' +
+      '<label class="au-sw"><input type="checkbox" id="on-hype"' + (s.hype ? ' checked' : '') + '><span>Hype edit</span></label></div>' +
+      '<b class="on-h">Creators</b><div class="on-creators">' + ((o.creators || []).map(c => '<label class="au-sw"><input type="checkbox" class="on-c" value="' + esc(c.id) + '"' + (picked.has(c.id) ? ' checked' : '') + '><span>' + esc(c.name) + '</span></label>').join('') ||
+        '<small>No creators saved yet: add them on the Creators page.</small>') + '</div>' +
+      ((o.last || []).length ? '<small>Last check queued: ' + o.last.map(x => esc(x.creator) + ' · ' + esc(x.title || '')).join('; ') + '</small>' : '') + '</div>' +
+      '<div class="kd-row st-foot"><button type="button" class="primary" data-on="save">Save</button><button type="button" class="mt-link" data-on="run">Check now</button><span class="muted" id="on-note">' + esc(msg || '') + '</span></div>';
+  }
+  async function nightAction(a) {
+    const note = t => { const n = $('on-note'); if (n) n.textContent = t; };
+    try {
+      const body = { enabled: $('on-on').checked, hour: Number($('on-hour').value), count: Number($('on-count').value), stories: Number($('on-stories').value),
+        hype: $('on-hype').checked, creators: [...document.querySelectorAll('.on-c')].filter(x => x.checked).map(x => x.value) };
+      await request('/overnight', body);
+      if (a === 'save') return nightPane('✓ Saved');
+      note('Checking the ticked creators…'); const r = await request('/overnight/run', {});
+      return nightPane(r.queued.length ? '✓ Queued ' + r.queued.length + ': ' + r.queued.map(x => x.creator).join(', ') : 'Nothing new to clip right now.');
+    } catch (e) { note('✗ ' + e.message); }
   }
   // ---------- Other devices: use Clipynator from a phone, tablet or laptop on the same Wi-Fi (phone.py)
   async function devicesPane() {
@@ -311,6 +374,8 @@
     if (e.target.closest('#mt-what')) { panelOpen = !panelOpen; draw(); return; }
     if (e.target.closest('#mt-reset')) { own = {}; saveOwn(); draw(); return; }
     if (e.target.closest('[data-au="save"]')) { autoSave(); return; }
+    const clb = e.target.closest('[data-cl]'); if (clb) { claudeAction(clb.dataset.cl); return; }
+    const onb = e.target.closest('[data-on]'); if (onb) { nightAction(onb.dataset.on); return; }
     const apb = e.target.closest('[data-ap]'); if (apb) { publishAction(apb.dataset.ap, apb); return; }
     if (e.target.closest('[data-sc]')) { shortcutAction(e.target.closest('[data-sc]').dataset.sc); return; }
     const f = e.target.closest('[data-feat]'); if (f && cat) { const feat = cat.features.find(x => x.key === f.dataset.feat); const def = feat.modes.includes(mode()); const next = !isOn(feat); if (next === def) delete own[feat.key]; else own[feat.key] = next; saveOwn(); draw(); return; }

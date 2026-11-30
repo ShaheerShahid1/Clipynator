@@ -26,6 +26,7 @@ CATALOG = [
     ('facecam_check', 'Verify facecam', 'Checks a single facecam crop with a local Gemma vision model, when installed.', 'medium', ()),
     ('face_reaction', 'Facecam reactions', 'Optional Best-mode cue from a visible laugh or surprise in one frame.', 'heavy', ()),
     ('deep_scan', 'Full video scan', 'Downloads the whole video and scans every frame for movement (slow, most thorough).', 'heavy', ('deep',)),
+    ('claude_plan', 'Claude plans the clips', 'Your Claude subscription reads the stream once and picks the clips for each YouTube channel (its own brief, different moments each) and the story clips. Set it up in Settings > Claude. Falls back to the usual way.', 'light', ()),
     ('smart_pipeline', 'Smart pipeline (beta)', 'Faster: the next clip is prepared while one exports. Picks and headings are the same as the usual way.', 'light', ()),
 ]
 KEYS = [row[0] for row in CATALOG]

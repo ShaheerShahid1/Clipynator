@@ -187,3 +187,8 @@ html body #upload-dialog .up-chan button.on{background:#ff6a3d!important;border-
 .yt-brief textarea:focus{outline:none;border-color:#ff6a3d}
 .yt-ins{display:flex;flex-direction:column;gap:3px;margin-top:8px;padding:8px 10px;border-left:2px solid #ff6a3d;background:#111317;border-radius:6px}
 .yt-ins b{font-size:12px}.yt-ins small{color:#b8bdc9;font-size:12px}
+
+/* Settings: Claude and Overnight */
+.cl-login{margin:8px 0;padding:10px 12px;border:1px solid #ff6a3d;border-radius:10px;display:flex;flex-direction:column;gap:4px}
+.cl-login code{font-family:ui-monospace,Consolas,monospace;background:#0f1114;border-radius:6px;padding:6px 8px;user-select:all}
+.on-creators{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0}.on-h{display:block;margin-top:10px;font-size:13px}

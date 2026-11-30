@@ -179,3 +179,11 @@ html body #key-dialog #st-body .yt-chan-act button.yt-signin{border-color:#ff6a3
 html body #upload-dialog .up-chan button{border:1px solid #2b2e36!important;background:#15161a!important;color:#d7dae1!important;border-radius:99px!important;padding:5px 12px!important;font-size:12.5px!important;font-weight:600!important;cursor:pointer;box-shadow:none!important;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 html body #upload-dialog .up-chan button:hover{border-color:#ff6a3d!important;color:#fff!important}
 html body #upload-dialog .up-chan button.on{background:#ff6a3d!important;border-color:#ff6a3d!important;color:#fff!important}
+
+/* channel brief under each YouTube channel (Settings) */
+.yt-brief{margin-top:8px;border-top:1px solid #26292f;padding-top:6px;width:100%}
+.yt-brief>summary{cursor:pointer;font-size:13px;font-weight:600}
+.yt-brief textarea{width:100%;margin:6px 0;font:inherit;font-size:13px;background:#0f1114;color:inherit;border:1px solid #2c3038;border-radius:10px;padding:8px}
+.yt-brief textarea:focus{outline:none;border-color:#ff6a3d}
+.yt-ins{display:flex;flex-direction:column;gap:3px;margin-top:8px;padding:8px 10px;border-left:2px solid #ff6a3d;background:#111317;border-radius:6px}
+.yt-ins b{font-size:12px}.yt-ins small{color:#b8bdc9;font-size:12px}

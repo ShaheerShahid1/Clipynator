@@ -579,7 +579,7 @@ def _hashtags(tags, streamer='', aliases=(), game='', ordered=False):
     return ['#' + h for h in out]
 
 
-def write_metadata(clip, context):
+def write_metadata(clip, context, data=None):
     """{'title','description','tags'} for YouTube. Uses the Cloud AI / local model when set up, else the clip's own title and tags.
     The description follows STYLE_EXAMPLES: the story line with emoji, then the hashtags; credit and links come after."""
     title = str(clip.get('title') or 'Stream moment').strip()
@@ -609,6 +609,13 @@ def write_metadata(clip, context):
                   f'What is said in the clip: {words}')
         import campaign_rules
         prompt += campaign_rules.prompt_rules(context.get('campaign'))
+        try:      # the channel's own brief (Settings > channels): only when you wrote one
+            import insights
+            note = insights.brief(data, context.get('channel')) if data else ''
+        except Exception:      # noqa: BLE001
+            note = ''
+        if note:
+            prompt += "\nThis channel's brief from its owner (follow it; it outranks the style examples):\n" + note
         model = smart._model()
         if model:
             raw = llm.complete(model, {'model': model, 'prompt': prompt, 'stream': False, 'format': 'json', 'options': {'num_predict': 500, 'temperature': .5}})
@@ -659,7 +666,7 @@ def offer(data, clip, context=None, force=False, meta=None, channel=None):
                         ' values(?,?,?,?,?,?,?,?,?,?,?,?)',
                         (rid, clip['file'], 'writing', str(clip.get('title') or ''), '', '[]', score, context.get('streamer') or '',
                          context.get('source_url') or '', context.get('game') or '', time.time(), channel or None))
-        threading.Thread(target=_prepare, args=(data, rid, clip, context, meta), daemon=True).start()
+        threading.Thread(target=_prepare, args=(data, rid, clip, {**context, 'channel': channel} if channel else context, meta), daemon=True).start()
         return rid
     except Exception:      # noqa: BLE001 - auto-publish must never break clipping
         return None
@@ -667,7 +674,7 @@ def offer(data, clip, context=None, force=False, meta=None, channel=None):
 
 def _prepare(data, rid, clip, context, meta=None):
     try:
-        meta = meta or write_metadata(clip, context)
+        meta = meta or write_metadata(clip, context, data)
         update(data, rid, title=meta['title'], description=meta['description'], tags=_clean_tags(meta['tags']), status='pending')
         make_preview(data, clip['file'])
         import discord_bot
@@ -1223,7 +1230,9 @@ def attach(app, data):
             clip, ctx = clip_record(data, str(body.get('clip') or ''))
         except ValueError as e:
             raise HTTPException(404, str(e))
-        return {**write_metadata(clip, ctx), 'today': published_today(data), 'daily_cap': settings(data)['daily_cap'],
+        if isinstance(body.get('channel'), str) and body['channel']:
+            ctx = {**ctx, 'channel': body['channel']}      # written for the channel picked in the dialog (its brief)
+        return {**write_metadata(clip, ctx, data), 'today': published_today(data), 'daily_cap': settings(data)['daily_cap'],
                 'privacy': settings(data)['privacy'], 'campaign': ctx.get('campaign'), 'creator': ctx.get('streamer')}
 
     @app.post('/autopost/upload')

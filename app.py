@@ -542,6 +542,9 @@ def start_make(b, previous=None):
    from concurrent.futures import ThreadPoolExecutor as _TP
    W=curation.profile_weights(learn.load_weights(DATA),profile)
    performance=social.duration_preferences(DATA)
+   if flags.get('smart_pipeline') is True:      # Smart pipeline: what length gets views on your channels, as a small nudge
+    import insights
+    for k,v in insights.length_preference(DATA).items():performance[k]=max(-.03,min(.03,performance.get(k,0)+v))
    def lowres_section(u,c):
     """A tiny 144p copy of just this candidate, only for looking at the action (motion, flashes, light strobes)."""
     from yt_dlp.utils import download_range_func
@@ -589,6 +592,20 @@ def start_make(b, previous=None):
      c.pop('_act',None)
     top.sort(key=lambda c:-c['rank'])
     return top[:count] if moments else curation.select(top,count,profile)
+   def quality_gate(chosen):
+    """Smart pipeline: a strict second read of the chosen clips (smart.review_finalists); a clip with an incomplete payoff or that
+    is filler is dropped, never replaced by a weaker one. The best one always stays. Off: the clips as chosen."""
+    if flags.get('smart_pipeline') is not True or moments or len(chosen)<2:return chosen
+    import smart
+    model=smart._model(b.get('mode') in ('balanced','deep'))
+    if not model:return chosen
+    save(job,{'stage':'Quality check: is each clip complete and worth posting?'})
+    try:smart.review_finalists(chosen,model)
+    except Exception:return chosen
+    weak={'Incomplete payoff','Filler or promotion'}
+    kept=[c for c in chosen if c.get('review_reason') not in weak] or chosen[:1]
+    if len(kept)<len(chosen):save(job,{'quality_note':f'Quality check dropped {len(chosen)-len(kept)} weak clip(s): '+', '.join(sorted({c.get("review_reason") for c in chosen if c not in kept}))})
+    return kept
    sections=None
    if not cached and fast:
     def hook(d):
@@ -627,7 +644,7 @@ def start_make(b, previous=None):
     game_name,game_tags=detect_game();chat_sig=chat_ready()
     try:found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,scan_report,language,DATA,min_len,False,yt_words,False,W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info),hype=b.get('hype') is True)
     finally:beat['live']=False
-    pool_all=list(found);found=choose(found,lambda c:lowres_section(url,c))
+    pool_all=list(found);found=quality_gate(choose(found,lambda c:lowres_section(url,c)))
     if clips_n==0 and not moments:found=[]      # story clips only
     if not found and not (clips_n==0 and pool_all):
      checkpoint_path.unlink(missing_ok=True)
@@ -640,7 +657,7 @@ def start_make(b, previous=None):
     meta=probe(p);duration=meta['duration'];save(job,{'source_id':sid,'meta':meta,'stage':'Finding moments','phase':'analyze','progress':.1})
     game_name,game_tags=detect_game();chat_sig=chat_ready()
     found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,lambda f,m:save(job,{'stage':m,'progress':.1+.5*f}),language,DATA,min_len,True,yt_words,mode=='deep',W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info),hype=b.get('hype') is True)
-    pool_all=list(found);found=choose(found,lambda c:(p,c['start']))
+    pool_all=list(found);found=quality_gate(choose(found,lambda c:(p,c['start'])))
     if clips_n==0 and not moments:found=[]      # story clips only
     if not found and not (clips_n==0 and pool_all):
      checkpoint_path.unlink(missing_ok=True)
@@ -1216,6 +1233,7 @@ import bundles
 import editor_export;editor_export.attach(app,DATA,probe)
 bundles.attach(app,DATA)
 import hype_sounds;hype_sounds.attach(app,DATA)
+import insights;insights.attach(app,DATA)
 import hype;hype.attach(app,DATA)
 
 import jobs

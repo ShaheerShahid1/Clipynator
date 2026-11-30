@@ -113,6 +113,9 @@
   async function publishPane(check) {
     const b = $('st-body'); if (!b) return; b.innerHTML = 'Loading…'; let s;
     try { s = await request('/autopost/status' + (check ? '?check=1' : '')); } catch (e) { b.textContent = e.message; return; }
+    let ins = { channels: [] };
+    try { ins = await fetch('/insights').then(r => (r.ok ? r.json() : ins)); } catch (e) { /* no results yet */ }
+    const insOf = id => (ins.channels || []).find(x => x.id === id) || { brief: '', lines: [], uploads: 0 };
     const d = s.discord, y = s.youtube, c = s.settings, tk = s.tiktok || {}, chans = y.channels || [];
     const dOk = d.state === 'ready' && d.channel;
     const dState = dOk ? pill('ok', 'Online') : d.state === 'connecting' ? pill('warn', 'Connecting…') : d.token_saved ? pill('warn', 'Not connected') : pill('off', 'Not set up');
@@ -136,7 +139,20 @@
           '<details class="yt-app"><summary>' + (ch.own_app ? 'Change its own Google app' : 'Use its own Google app') + '</summary>' +
           appFields('Its own Google app gives this channel its own daily upload limit (API quota). After saving, sign this channel in again.') +
           '<div class="kd-row"><button type="button" class="primary" data-ap="ytappset"' + data + '>Save</button>' +
-          (ch.own_app ? '<button type="button" class="mt-link" data-ap="ytappclear"' + data + '>Use the main app instead</button>' : '') + '</div></details>' : '') + '</div>';
+          (ch.own_app ? '<button type="button" class="mt-link" data-ap="ytappclear"' + data + '>Use the main app instead</button>' : '') + '</div></details>' : '') +
+        briefBox(ch, data) + '</div>';
+    };
+    // the channel's brief (the AI follows it when it writes posts for this channel) and what its numbers say
+    const briefBox = (ch, data) => {
+      const i = insOf(ch.id), lines = i.lines || [];
+      return '<details class="yt-brief"' + (i.brief ? '' : '') + '><summary>Channel brief' + (i.brief ? ' <span class="yt-def">Set</span>' : '') + '</summary>' +
+        '<p class="muted">Who the channel is for, its tone, what works and what to avoid. The AI follows it when it writes titles and descriptions for ' + esc(ch.name) + '.</p>' +
+        '<textarea class="yt-brief-text" rows="5" maxlength="1200" placeholder="e.g. Hindi + English gaming audience. Short punchy titles with the streamer name first. Funny fails do best. No swearing in titles.">' + esc(i.brief || '') + '</textarea>' +
+        '<div class="kd-row"><button type="button" class="primary" data-ap="ytbrief"' + data + '>Save brief</button>' +
+        '<button type="button" class="mt-link" data-ap="ytsuggest"' + data + '>Fill from results</button></div>' +
+        (lines.length ? '<div class="yt-ins"><b>What the numbers say</b>' + lines.map(l => '<small>' + esc(l) + '</small>').join('') + '</div>'
+          : '<small class="muted">' + (i.uploads ? i.uploads + ' upload' + (i.uploads === 1 ? '' : 's') + ' with views so far: results show from 4.' : 'No results yet: press "Update stats" in My clips after a few uploads.') + '</small>') +
+        '</details>';
     };
     const keys = (open, label, inner) => ON_PC ? '<details class="st-creds"' + (open ? ' open' : '') + '><summary>' + label + '</summary>' + inner + '</details>' : '';
     const err = e => e ? '<small class="st-warn">' + esc(e) + '</small>' : '';
@@ -195,6 +211,17 @@
         el.disabled = true; note('Saving…'); await request('/autopost/channels/app/clear', { id }); await publishPane(); note('✓ ' + name + ' uses the main Google app again. Press Sign in again on ' + name + '.'); return;
       }
       if (a === 'ytsignin') { const r = await request('/autopost/channels/signin', { id }); window.open(r.url, '_blank', 'noopener'); note('Finish in the new tab: pick the account that owns ' + name + ', allow access, then press Check connection.'); return; }
+      if (a === 'ytbrief' || a === 'ytsuggest') {
+        const box = el.closest('.yt-brief'), ta = box && box.querySelector('.yt-brief-text');
+        if (!ta) return;
+        if (a === 'ytsuggest') {
+          const r = await fetch('/insights/suggest?channel=' + encodeURIComponent(id) + '&name=' + encodeURIComponent(name)).then(x => x.json());
+          if (!r.text) return note('Not enough results for ' + name + ' yet: it needs at least 4 uploads with views (press "Update stats" in My clips).');
+          ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + r.text; note('Filled in from ' + name + '\'s results. Check it, then press Save brief.'); return;
+        }
+        el.disabled = true; note('Saving…'); await request('/insights/brief', { channel: id, text: ta.value }); el.disabled = false;
+        note(ta.value.trim() ? '\u2713 Brief saved for ' + name + '. New posts for it follow the brief.' : '\u2713 Brief removed for ' + name + '.'); return;
+      }
       if (a === 'ytdefault') { el.disabled = true; note('Saving…'); await request('/autopost/channels/default', { id }); await publishPane(); note('✓ ' + name + ' is now the default channel.'); return; }
       if (a === 'ytremove') {
         if (!confirm('Remove ' + name + '?\n\nClipynator stops uploading to this channel and forgets its sign-in. Videos already on YouTube stay there.')) return;

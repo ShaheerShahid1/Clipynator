@@ -554,22 +554,74 @@ def place(words, loud, duration, level='medium', *, cuts=(), chat=(), emoji_map=
     accepted.sort(key=lambda c: c[0])
     accepted = vary(accepted)
     used = {c['sound'] for c in keep if isinstance(c.get('sound'), str) and not c['sound'].startswith('basic/')}
-    out, flashes, prev = [], 0, None
+    basic = [e for e in (lib or []) if e.get('pack') == 'basic' or str(e.get('file', '')).startswith('basic/')]
+    names = {e.get('file') for e in (lib or [])}
+    heard = sorted((float(w['start']), str(w.get('text', ''))) for w in words if isinstance(w.get('start'), (int, float)))
+    out, flashes, prev, last = [], 0, None, -math.inf
     for k, (at, kind, extra) in enumerate(accepted):
         cue_ = {'kind': kind, 'at': at, 'dur': DUR[kind], 'sound': None}
         if kind == 'flash':
             cue_['color'] = FLASH_COLOURS[flashes % len(FLASH_COLOURS)]
             flashes += 1
         cue_.update(extra)
-        sound = hype_sounds.pick(lib or [], SOUND_TAGS.get(kind) or EMOJI_TAGS.get(cue_.get('emoji'), ()), famous, f'{seed}:{k}', used,
-                                 avoid=prev)
-        prev = sound
-        if sound and not sound.startswith('basic/'):       # a meme file is not used twice while others are free
-            used.add(sound)
+        near = ' '.join(t for a, t in heard if at - MEME_REACH <= a <= at + MEME_REACH)
+        meme = meme_for(near, famous, names, used) if kind != 'flash' else None
+        if meme:                         # what is said there matches a meme: it fits, so it plays
+            sound = meme
+            used.add(meme)
+            cue_['vol'] = MEME_VOL
+        elif at - last >= SOUND_GAP.get(kind, 2.0):     # a plain whoosh / hit, and only with room around it
+            sound = hype_sounds.pick(basic, SOUND_TAGS.get(kind) or EMOJI_TAGS.get(cue_.get('emoji'), ()), False, f'{seed}:{k}', used,
+                                     avoid=prev)
+        else:
+            sound = None                 # too close to the last sound: the effect plays silent
+        if sound:
+            prev, last = sound, at
         cue_['sound'] = sound
         cue_['auto'] = True
         out.append(cue_)
     return out
+
+
+# Meme sounds only where they fit: when the words said around the cue (MEME_REACH s each side) match the meme. Each meme once a clip.
+MEME_REACH = 1.2
+MEME_VOL = .8
+SOUND_GAP = {'shake': 1.5, 'speed': 1.5, 'whoosh': 1.5, 'emoji': 1.5, 'zoom': 4.0, 'flash': 4.0}     # s since the last sound
+MEME_WORDS = (
+    (r"\bwasted\b|\b(?:i|we|he) died\b", 'meme/09-gta-5-wasted.wav'),
+    (r"\bfbi\b|\bopen up\b", 'meme/05-fbi-open-up.wav'),
+    (r"\bexplo(?:de|ded|des|sion)\b|\bkaboom\b|\bblew up\b", 'meme/22-explosion.wav'),
+    (r"\bwhat happened\b", 'meme/23-hey-what-happened.wav'),
+    (r"\bwho are you\b", 'meme/04-who-are-you.wav'),
+    (r"\boh my god\b|\bomg\b|\boh my gosh\b", 'meme/12-oh-my-god-ninja.wav'),
+    (r"\btoo easy\b|\bthat was easy\b|\bez\b", 'meme/21-easy.wav'),
+    (r"\bjust do it\b", 'meme/15-just-do-it.wav'),
+    (r"\bno no no\b|\bplease no\b|\bno+o+o+\b", 'meme/11-no-god-please-no.wav'),
+    (r"\bpretty good\b", 'meme/16-hey-that-s-pretty-good.wav'),
+    (r"\bshots? fired\b", 'meme/31-shots-fired.wav'),
+    (r"\b(?:ha){3,}\b|\blmao\b|\blmfao\b|\bi'?m dying\b", 'meme/24-crowd-laughing.wav'),
+    (r"\btaco bell\b", 'meme/07-taco-bell.wav'),
+    (r"\bfalcon punch\b", 'meme/28-falcon-punch.wav'),
+    (r"\bmario kart\b", 'meme/20-mario-kart-start.wav'),
+    (r"\bgoat\b", 'meme/03-goat-scream.wav'),
+    (r"\bdrum ?roll\b", 'meme/19-drum-roll.wav'),
+    (r"\bfail(?:ed)?\b|\bi lost\b|\bwe lost\b", 'meme/32-titanic-flute-fail.wav'),
+)
+_MEME_RX = [(re.compile(rx, re.I), file) for rx, file in MEME_WORDS]
+
+
+def meme_for(text, famous, available, used=()):
+    """The meme sound whose words are said in `text` (MEME_WORDS, first match), or None: famous ones only with `famous`, only
+    files in `available`, never one in `used`."""
+    import hype_sounds
+    for rx, file in _MEME_RX:
+        if file in used or file not in available or not rx.search(text or ''):
+            continue
+        tags = hype_sounds.MEME.get(file.split('/', 1)[1])
+        if tags and tags[1] and not famous:
+            continue
+        return file
+    return None
 
 
 RUN = ('zoom', 'speed', 'zoom', 'shake')         # back-to-back peak zooms take these kinds in turn

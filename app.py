@@ -424,13 +424,17 @@ def start_make(b, previous=None):
   free_=shutil.disk_usage(DATA).free
  if free_<2*1024**3:raise HTTPException(507,'Your disk is almost full (%.1f GB free). Open Storage in the left sidebar and press the clean-up buttons, then press Make clips again. Disk bhar gayi hai: left mein Storage kholo aur clean-up dabao.'%(free_/1024**3))
  try:
-  count=max(1,min(12,int(b.get('count',4))));raw_max=float(b.get('max_len',b.get('length',60)));raw_min=float(b.get('min_len',30))
+  count=max(0,min(12,int(b.get('count',4))));raw_max=float(b.get('max_len',b.get('length',60)));raw_min=float(b.get('min_len',30))
   if not (math.isfinite(raw_max) and math.isfinite(raw_min)):raise ValueError()
   max_len=max(10,min(180,raw_max));min_len=max(5,min(max_len,raw_min))
  except (TypeError,ValueError,OverflowError):raise HTTPException(400,'Choose a valid clip count and length range.')
  if raw_min>raw_max:raise HTTPException(400,'Minimum clip length is longer than the maximum. Make the minimum smaller or the maximum bigger.')
  try:stories_n=max(0,min(3,int(b.get('stories') or 0)))      # story clips: moments from across the stream cut into one clip
  except (TypeError,ValueError,OverflowError):raise HTTPException(400,'Choose 0 to 3 story clips.')
+ clips_n=count      # 0 = story clips only: the finder still looks for moments (the stories are cut from them), none is made a clip
+ if clips_n==0:
+  if not stories_n and not b.get('moments'):raise HTTPException(400,'Pick at least one clip or one story clip.')
+  count=max(3,2*stories_n)
  moments=b.get('moments')
  if moments is not None:
   if not isinstance(moments,list) or not 1<=len(moments)<=40 or not all(isinstance(m,dict) for m in moments):raise HTTPException(400,'Moments must be a list of 1 to 40 items with start and end.')
@@ -624,7 +628,8 @@ def start_make(b, previous=None):
     try:found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,scan_report,language,DATA,min_len,False,yt_words,False,W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info),hype=b.get('hype') is True)
     finally:beat['live']=False
     pool_all=list(found);found=choose(found,lambda c:lowres_section(url,c))
-    if not found:
+    if clips_n==0 and not moments:found=[]      # story clips only
+    if not found and not (clips_n==0 and pool_all):
      checkpoint_path.unlink(missing_ok=True)
      save(job,{'status':'done','stage':'No moments matched the transcript filters. Broaden the focus or required phrases.','progress':1,'clips':[],'elapsed_seconds':round(time.monotonic()-began,2)});return
     save(job,{'engine':engine+' (audio-first)','stage':'Fetching only the chosen sections','progress':.58,'candidates':len(found)})
@@ -636,7 +641,8 @@ def start_make(b, previous=None):
     game_name,game_tags=detect_game();chat_sig=chat_ready()
     found,engine=ai_found(moments,yt_words,duration) if moments else find(p,duration,count,max_len,lambda f,m:save(job,{'stage':m,'progress':.1+.5*f}),language,DATA,min_len,True,yt_words,mode=='deep',W,False,profile,focus_brief,include_phrases,exclude_phrases,game=game_name,heat=heat,chat=chat_sig,whole=flags['whole_pass'] or b.get('whole_pass') is True,rerank_on=flags['rerank'],fair=flags['fair_order'],quality=b.get('mode') in ('balanced','deep'),window=part_window,who=_who(url,info),hype=b.get('hype') is True)
     pool_all=list(found);found=choose(found,lambda c:(p,c['start']))
-    if not found:
+    if clips_n==0 and not moments:found=[]      # story clips only
+    if not found and not (clips_n==0 and pool_all):
      checkpoint_path.unlink(missing_ok=True)
      save(job,{'status':'done','stage':'No moments matched the transcript filters. Broaden the focus or required phrases.','progress':1,'clips':[],'elapsed_seconds':round(time.monotonic()-began,2)});return
     save(job,{'engine':engine,'stage':'Rendering clips','progress':.6,'candidates':len(found)})

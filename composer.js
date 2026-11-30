@@ -128,8 +128,8 @@
       const num = id => ($(id) && $(id).value) || '';
       const select = id => ($(id) && $(id).selectedOptions && $(id).selectedOptions[0] ? $(id).selectedOptions[0].textContent.split('(')[0].trim() : '');
       const parts = [
-        (num('count') || '4') + ' clips',
-        Number(num('stories')) > 0 ? '+ ' + Number(num('stories')) + (Number(num('stories')) === 1 ? ' story clip' : ' story clips') : '',
+        num('count') === '0' ? (Number(num('stories')) || 1) + (Number(num('stories')) === 1 ? ' story clip only' : ' story clips only') : (num('count') || '4') + ' clips',
+        num('count') !== '0' && Number(num('stories')) > 0 ? '+ ' + Number(num('stories')) + (Number(num('stories')) === 1 ? ' story clip' : ' story clips') : '',
         (num('minlen') || '30') + '–' + (num('length') || '60') + ' s',
         select('srcq'),
         pick('[data-layout].active b') || 'auto layout',
@@ -292,19 +292,19 @@
     const chip = (attr, label, on, title) => '<button type="button" class="mk-chip' + (on ? ' on' : '') + '" ' + attr + ' aria-pressed="' + !!on + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + label + '</button>';
     let optsKey = '';
     function drawOptions() {
-      const n = Number(($('count') || {}).value) || 4, st = Number(($('stories') || {}).value) || 0, hy = hypeOn();
+      const raw = ($('count') || {}).value, n = raw === '' || raw == null || isNaN(Number(raw)) ? 4 : Number(raw), st = Number(($('stories') || {}).value) || 0, hy = hypeOn();
       const key = n + '|' + st + '|' + hy;
       if (key === optsKey) return;
       optsKey = key;
-      const counts = [2, 4, 6, 8, 12].includes(n) ? [2, 4, 6, 8, 12] : [2, 4, 6, 8, 12].concat(n).sort((x, y) => x - y);
+      const counts = [0, 2, 4, 6, 8, 12].includes(n) ? [0, 2, 4, 6, 8, 12] : [0, 2, 4, 6, 8, 12].concat(n).sort((x, y) => x - y);
       opts.innerHTML =
-        '<div class="mk-opt"><b>Clips</b><div class="mk-row">' + counts.map(v => chip('data-mkn="' + v + '"', v, v === n)).join('') + '</div><small>The best single moments.</small></div>' +
-        '<div class="mk-opt"><b>Story clips</b><div class="mk-row">' + [0, 1, 2, 3].map(v => chip('data-mkst="' + v + '"', v === 0 ? 'None' : v, v === st)).join('') + '</div><small>Moments from across the stream cut into one story under a minute.</small></div>' +
+        '<div class="mk-opt"><b>Clips</b><div class="mk-row">' + counts.map(v => chip('data-mkn="' + v + '"', v === 0 ? 'None' : v, v === n)).join('') + '</div><small>' + (n === 0 ? (st ? 'Story clips only.' : 'Pick some clips or a story clip.') : 'The best single moments.') + '</small></div>' +
+        '<div class="mk-opt"><b>Story clips</b><div class="mk-row">' + [0, 1, 2, 3].map(v => chip('data-mkst="' + v + '"' + (v === 0 && n === 0 ? ' disabled title="With no normal clips, make at least one story clip"' : ''), v === 0 ? 'None' : v, v === st)).join('') + '</div><small>Moments from across the stream cut into one story under a minute.</small></div>' +
         '<div class="mk-opt"><b>Hype edit</b><div class="mk-row">' + chip('data-mkhy="off"', 'Off', !hy) + chip('data-mkhy="on"', 'On', hy) + '</div><small>Zooms, shakes, sounds, music and Hype captions on every clip.</small></div>';
     }
     opts.addEventListener('click', e => {
       const t = e.target; let b;
-      if ((b = t.closest('[data-mkn]'))) setField('count', b.dataset.mkn);
+      if ((b = t.closest('[data-mkn]'))) { setField('count', b.dataset.mkn); if (b.dataset.mkn === '0' && !(Number(($('stories') || {}).value) > 0)) setField('stories', 1); }   // none: at least one story
       else if ((b = t.closest('[data-mkst]'))) setField('stories', b.dataset.mkst);
       else if ((b = t.closest('[data-mkhy]'))) {
         if ((b.dataset.mkhy === 'on') !== hypeOn() && window.HypeFields && HypeFields.rbEvent) HypeFields.rbEvent({ closest: sel => (sel === '[data-hyrb]' ? { dataset: { hyrb: 'on' } } : null) });   // 'on' toggles it

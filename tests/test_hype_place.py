@@ -162,26 +162,42 @@ class Place(unittest.TestCase):
         for c in out:
             self.assertTrue(all(abs(c['at'] - k['at']) >= GAP for k in keep))
 
-    def test_sounds_and_famous(self):
+    def test_sounds_only_where_they_fit(self):
+        """Plain whooshes and hits from the basic pack, with room between them; a meme only when its words are said there."""
         lib = basics_lib() + [{'file': 'meme/25-inception-horns.wav', 'name': 'horns', 'seconds': 2.0, 'tags': ['boom', 'sting'],
                                'famous': True, 'pack': 'meme'}]
         loud, words = dense()
-        plain = hype.place(words, loud, 60, 'max', lib=lib, famous=False, seed='a')
-        self.assertTrue(all(c['sound'] and c['sound'].startswith('basic/') for c in plain))
+        out = hype.place(words, loud, 60, 'max', lib=lib, famous=True, seed='a')
+        self.assertFalse(any(c['sound'] == 'meme/25-inception-horns.wav' for c in out))       # never picked just by a loose tag
+        sounded = [c for c in out if c['sound']]
+        self.assertTrue(sounded and all(c['sound'].startswith('basic/') for c in sounded))
+        self.assertTrue(any(c['sound'] is None for c in out))                                  # not every effect gets a sound
+        for a, b in zip(sounded, sounded[1:]):
+            self.assertGreaterEqual(b['at'] - a['at'], 1.5 - 1e-9)
         tagged = {c['kind']: c['sound'] for c in exact(lib=basics_lib())}
-        self.assertEqual(tagged, {'shake': 'basic/impact.wav', 'zoom': 'basic/zoomin.wav', 'emoji': 'basic/pop.wav',
-                                  'speed': 'basic/swish.wav', 'flash': 'basic/camera.wav'})
-        seen_famous = False
-        for s in ('a', 'b', 'c', 'd', 'e', 'f'):
-            one = exact(lib=lib, famous=True, seed=s)
-            self.assertEqual(one, exact(lib=lib, famous=True, seed=s))
-            self.assertNotIn('meme/25-inception-horns.wav', [c['sound'] for c in exact(lib=lib, famous=False, seed=s)])
-            sounds = [c['sound'] for c in one]
-            for a, b in zip(sounds, sounds[1:]):
-                if a and a.startswith('meme/'):
-                    self.assertNotEqual(a, b)
-            seen_famous = seen_famous or 'meme/25-inception-horns.wav' in sounds
-        self.assertTrue(seen_famous)
+        self.assertEqual(tagged['shake'], 'basic/impact.wav')
+        self.assertEqual(tagged['speed'], 'basic/swish.wav')
+        self.assertEqual(tagged['emoji'], 'basic/pop.wav')
+
+    def test_a_meme_when_its_words_are_said(self):
+        lib = basics_lib() + [{'file': f, 'name': f, 'seconds': 1.0, 'tags': [], 'famous': fam, 'pack': 'meme'}
+                              for f, fam in (('meme/09-gta-5-wasted.wav', True), ('meme/23-hey-what-happened.wav', False))]
+        loud = np.full(300, -30.)
+        loud[[50, 150]] = -6.
+        words = [word('bro', 4.6, 4.9), word('wasted', 5.0, 5.5), word('wait', 14.7, 14.9), word('what', 15.0, 15.2), word('happened', 15.2, 15.6)]
+        out = hype.place(words, loud, 30, 'medium', lib=lib, famous=True, seed='m')
+        sounds = {c['sound'] for c in out}
+        self.assertIn('meme/09-gta-5-wasted.wav', sounds)
+        self.assertIn('meme/23-hey-what-happened.wav', sounds)
+        meme = next(c for c in out if c['sound'] == 'meme/09-gta-5-wasted.wav')
+        self.assertEqual(meme['vol'], hype.MEME_VOL)
+        self.assertEqual(hype.cue(meme)['vol'], hype.MEME_VOL)                                 # the export accepts it
+        off = hype.place(words, loud, 30, 'medium', lib=lib, famous=False, seed='m')
+        self.assertNotIn('meme/09-gta-5-wasted.wav', {c['sound'] for c in off})              # a famous one needs "famous" on
+        self.assertIn('meme/23-hey-what-happened.wav', {c['sound'] for c in off})
+        self.assertIsNone(hype.meme_for('we just drove away', True, {'meme/09-gta-5-wasted.wav'}))
+        self.assertEqual(hype.meme_for('OH MY GOD bro', True, {'meme/12-oh-my-god-ninja.wav'}), 'meme/12-oh-my-god-ninja.wav')
+        self.assertIsNone(hype.meme_for('oh my god', True, {'meme/12-oh-my-god-ninja.wav'}, used={'meme/12-oh-my-god-ninja.wav'}))
 
     def test_speed(self):
         rng = np.random.default_rng(3)

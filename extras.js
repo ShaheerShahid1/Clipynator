@@ -426,7 +426,7 @@
         if (r.found) {
           rectEdited = true; $('cam-auto').checked=false; rect = { cam: { ...r.cam }, game: { ...r.game } };
           document.querySelectorAll('[data-preset]').forEach(x => x.classList.remove('on'));
-          $('preset-note').textContent = 'Facecam found (' + Math.round(r.confidence * 100) + '% sure, ' + r.method + '). Boxes set; fine-tune in step 03 if needed.';
+          $('preset-note').textContent = 'Facecam found (' + Math.round(r.confidence * 100) + '% sure, ' + r.method + '). Boxes set; fine-tune in "Frame your moment" below if needed.';
           const stack = document.querySelector('[data-layout=stack]'); if (stack) stack.click();
         } else {
           $('preset-note').textContent = 'No facecam found: ' + (r.reason || 'nothing convincing') + '. Pick a position or draw the boxes yourself.';
@@ -471,7 +471,7 @@
       return p.then(r => {
         if (r && r.facecam && $('preset-note')) {
           $('preset-note').textContent = r.facecam.found ? 'Facecam found automatically (' + Math.round((r.facecam.confidence || 0) * 100) + '% sure) and used for every clip.'
-            : (r.facecam.layout_fallback ? 'No facecam found, so the full-frame blur layout was used (no empty box). Draw the facecam box in step 03 to use a facecam layout.'
+            : (r.facecam.layout_fallback ? 'No facecam found, so the full-frame blur layout was used (no empty box). Draw the facecam box in "Frame your moment" (Advanced → Frame & layout) to use a facecam layout.'
             : 'No facecam found automatically; your selected boxes were used.');
         }
         return r;
@@ -626,6 +626,6 @@
     const stack = document.querySelector('[data-layout=stack]');
     if (stack) stack.click();
     const note = document.getElementById('preset-note');
-    if (note) note.textContent = 'Half + half: streamer on top, game below, 3:4. Draw both boxes in step 03 if they need fixing.';
+    if (note) note.textContent = 'Half + half: streamer on top, game below, 3:4. Draw both boxes in "Frame your moment" below if they need fixing.';
   });
 })();

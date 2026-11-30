@@ -74,7 +74,7 @@ class Page(unittest.TestCase):
     def test_story_clips_and_half_half_are_where_people_look(self):
         bar = (ROOT / 'right-bar.js').read_text(encoding='utf-8')
         self.assertIn("'<h4>Story clips</h4>", bar)
-        self.assertIn("setField('stories', b.dataset.st)", bar)
+        self.assertIn("setField('stories', b.dataset.story)", bar)
         self.assertIn("press('#half-half')", bar)
         composer = (ROOT / 'composer.js').read_text(encoding='utf-8')
         self.assertIn("' story clip'", composer)

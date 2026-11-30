@@ -137,3 +137,19 @@ html body .result-source-map .result-marker.ready{background:#368fcf!important;b
 .mk-chip:hover{border-color:#ff6a3d}
 html body .mk-chip.on{background:#ff6a3d!important;border-color:#ff6a3d!important;color:#fff!important;font-weight:700}
 @media (max-width:760px){.mk-opts{grid-template-columns:1fr}}
+
+/* Advanced, tidied: Clip options in four labelled groups; no step numbers */
+#adv .section-head .step{display:none}
+.opt-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:6px}
+.opt-group{border:1px solid #26292f;border-radius:14px;padding:12px 14px;background:#111317}
+.opt-group h4{margin:0 0 2px;font-size:14px}
+.opt-hint{margin:0 0 10px;color:#8b90a0;font-size:12px}
+.opt-fields{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end}
+.opt-fields>label{flex:1 1 150px;min-width:0}
+.opt-fields>details{flex:1 1 100%}
+.opt-fields select,.opt-fields input{width:100%}
+.opt-less{margin:16px 2px 6px;color:#8b90a0;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+html body .opt-layout label.check{display:flex!important;flex-direction:row!important;align-items:center;justify-content:flex-start;gap:8px;margin-top:12px;width:100%;text-align:left}
+html body .opt-layout label.check input{position:static;margin:0;flex:none;width:auto;display:inline-block}
+.opt-hand #analyze{margin-top:4px}
+@media (max-width:760px){.opt-grid{grid-template-columns:1fr}}

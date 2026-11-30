@@ -59,7 +59,7 @@
       pane.innerHTML = '<h4>Shape</h4><div class="rb-row">' + ASPECT.map(([n, v]) => chip('data-asp="' + v + '"', n, cur('aspect') === v)).join('') + '</div>' +
         '<h4>Download quality</h4><div class="rb-row">' + QUAL.map(([n, v]) => chip('data-q="' + v + '"', n, cur('srcq') === v)).join('') + '</div>' +
         '<h4>Clips</h4><div class="rb-row">' + [3, 5, 8, 12].map(n => chip('data-n="' + n + '"', n, Number(cur('count')) === n)).join('') + '</div>' +
-        '<h4>Story clips</h4><div class="rb-row">' + [0, 1, 2, 3].map(n => chip('data-st="' + n + '" aria-pressed="' + (Number(cur('stories')) === n) + '"', n === 0 ? 'None' : n, Number(cur('stories')) === n)).join('') + '</div>' +
+        '<h4>Story clips</h4><div class="rb-row">' + [0, 1, 2, 3].map(n => chip('data-story="' + n + '" aria-pressed="' + (Number(cur('stories')) === n) + '"', n === 0 ? 'None' : n, Number(cur('stories')) === n)).join('') + '</div>' +
         '<p class="rb-note">Moments from across the stream cut into one clip under a minute that makes sense.</p>' +
         (window.HypeFields ? HypeFields.rbPane() : '');
     }
@@ -141,7 +141,7 @@
       else if ((b = t.closest('[data-asp]'))) setField('aspect', b.dataset.asp);
       else if ((b = t.closest('[data-q]'))) setField('srcq', b.dataset.q);
       else if ((b = t.closest('[data-n]'))) setField('count', b.dataset.n);
-      else if ((b = t.closest('[data-st]'))) setField('stories', b.dataset.st);
+      else if ((b = t.closest('[data-story]'))) setField('stories', b.dataset.story);
       else if (t.closest('[data-halfhalf]')) press('#half-half');
       else return;
       setTimeout(drawPane, 60);

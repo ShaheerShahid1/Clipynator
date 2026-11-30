@@ -164,6 +164,57 @@
     ['input', 'change', 'click'].forEach(ev => view.addEventListener(ev, later, true));
     summarize();
 
+    // ---- Advanced, tidied: the Clip options tab holds only what is not already on the card, in four labelled groups. Clips,
+    // Story clips and the speed mode are on the card (their fields stay in the page, hidden); the layout tiles and facecam
+    // buttons live in Frame & layout; "Find highlights" (pick moments by hand) in Transcript & review.
+    let tidyTries = 0;
+    function tidyAdvanced() {
+      const fmt = $('layouts') && $('layouts').closest('section.panel');
+      if (!fmt || fmt.dataset.tidy) return;
+      if ((!$('moment-profile') || !$('cam-auto')) && ++tidyTries < 12) { setTimeout(tidyAdvanced, 300); return; }      // added by other scripts a moment later
+      fmt.dataset.tidy = '1';
+      const lab = id => { const e = $(id); return e ? e.closest('label') : null; };
+      const group = (title, hint, nodes) => {
+        const g = document.createElement('div'); g.className = 'opt-group';
+        g.innerHTML = '<h4>' + title + '</h4>' + (hint ? '<p class="opt-hint">' + hint + '</p>' : '') + '<div class="opt-fields"></div>';
+        nodes.filter(Boolean).forEach(n => g.lastChild.append(n));
+        return g;
+      };
+      const old = [...fmt.querySelectorAll(':scope > .controls')], analyze = $('analyze'), analyzeNote = analyze && analyze.nextElementSibling;
+      const brief = fmt.querySelector('details.caption-brand');
+      const grid = document.createElement('div'); grid.className = 'opt-grid';
+      grid.append(
+        group('Clip length', 'Shortest and longest a clip may be, in seconds.', [lab('minlen'), lab('length')]),
+        group('What to look for', 'Which kind of moments, and anything you want the AI to focus on.', [lab('moment-profile'), brief]),
+        group('Shape and quality', '', [lab('aspect'), lab('resolution'), lab('fps')]),
+        group('Caption words', 'Where the caption text comes from.', [lab('accurate')]));
+      // layout tiles, facecam buttons and the "find the facecam" tick: to Frame & layout
+      const rest = [...fmt.children].filter(c => !c.classList.contains('section-head') && !old.includes(c));
+      if (panes.frame && rest.length) {
+        const lay = document.createElement('section'); lay.className = 'panel opt-layout';
+        lay.innerHTML = '<div class="section-head"><h2>Layout</h2><span class="muted">Where the streamer and the game go</span></div>';
+        rest.forEach(c => lay.append(c));
+        panes.frame.prepend(lay);
+      }
+      // "Find highlights": the pick-by-hand flow, beside the transcript tools
+      if (panes.search && analyze) {
+        const hand = document.createElement('section'); hand.className = 'panel opt-hand';
+        hand.innerHTML = '<div class="section-head"><h2>Pick moments by hand</h2><span class="muted">Lists the candidates so you can review each one before making clips</span></div>';
+        hand.append(analyze);
+        if (analyzeNote && analyzeNote.classList.contains('muted')) analyzeNote.remove();
+        panes.search.prepend(hand);
+      }
+      old.forEach(c => { c.hidden = true; });            // what is left there (speed mode, Clips, Story clips) is on the card
+      fmt.append(grid);
+      const h2 = fmt.querySelector('.section-head h2'); if (h2) h2.textContent = 'Clip options';
+      if (panes.options) {
+        panes.options.prepend(fmt);
+        const less = document.createElement('p'); less.className = 'opt-less'; less.textContent = 'Less common';
+        fmt.after(less);
+      }
+    }
+    setTimeout(tidyAdvanced, 0);
+
     // ---- What Make clips makes, right on the card: how many clips, how many story clips, Hype edit on or off.
     // The same fields as Advanced and the right-hand bar; this row only makes them easy to find.
     const opts = document.createElement('div');

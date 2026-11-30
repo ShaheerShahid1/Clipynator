@@ -22,7 +22,7 @@
     bold: ['Impact', 'color:#fff;font-weight:900;text-transform:uppercase;font-family:Impact,sans-serif', 'color:#ffe14a'], hormozi: ['Hormozi', 'color:#fff;font-weight:900;text-transform:uppercase', 'color:#3ddc84'],
     mrbeast: ['MrBeast', 'color:#fff;font-weight:900;-webkit-text-stroke:3px #000;paint-order:stroke fill;text-transform:uppercase', 'color:#ff3d3d'], clean: ['Clean', 'color:#fff;font-weight:500', 'font-weight:800'],
     softneon: ['Soft neon', 'color:#e9fbff;font-weight:800;text-transform:uppercase;-webkit-text-stroke:1px #0a2a44;paint-order:stroke fill', 'color:#39f3ff;text-shadow:0 0 6px #39f3ff'],
-    hype: ['Hype', 'color:#fff;font-weight:900;text-transform:uppercase;-webkit-text-stroke:1px #000;paint-order:stroke fill;text-shadow:0 0 6px rgba(255,255,255,.7)', 'color:#b266ff;text-shadow:0 0 8px #b266ff'],
+    hype: ['Hype', 'color:#fff;font-weight:900;text-transform:uppercase;text-shadow:2px 3px 4px rgba(0,0,0,.6)', 'color:#39ff14;font-style:italic;text-shadow:0 0 8px #39ff14'],
   };
   const LAYOUTS = [['stack', 'Face + game'], ['bottom', 'Game + face'], ['blur', 'Blurred'], ['fill', 'Fill'], ['game', 'Game only'], ['pip_tl', 'Cam ↖'], ['pip_tr', 'Cam ↗'], ['pip_bl', 'Cam ↙'], ['pip_br', 'Cam ↘'], ['circle', 'Circle'], ['side', 'Side by side']];
   function layoutSvg(id) {
@@ -301,6 +301,13 @@
     for (let i = 1; i < cased.length; i++) { const left = cased.slice(0, i).join(' ').length, gap = Math.abs(left - (total - left - 1)); if (!best || gap < best[0]) best = [gap, i]; }
     return best[1];
   }
+  // captions.hype_break: one line for 1-3 words, else the boundary nearest the middle (a tie: the longer first line)
+  function hypeBreak(cased) {
+    if (cased.length < 4) return null;
+    const total = cased.join(' ').length; let best = null;
+    for (let i = 1; i < cased.length; i++) { const left = cased.slice(0, i).join(' ').length, gap = Math.abs(left - (total - left - 1)); if (!best || gap <= best[0]) best = [gap, i]; }
+    return best[1];
+  }
   function placeSafe(sp) {
     const el = $('ed-capw'), side = ((1080 - (sp ? sp.safe_width : 980)) / 2 / 1080 * 100).toFixed(2) + '%';
     if (el && el.style.left !== side) { el.style.left = side; el.style.right = side; }
@@ -354,17 +361,20 @@
   function captionHtml(sp, rw, g, n, k, since, frozen) {
     const em = (sp.em || 80) * k, px = v => (v * k).toFixed(2) + 'px', cased = g.map(i => caseText(sp.case, (sp.starred && sp.starred[i]) || rw[i].text));
     if (sp.hype) {
-      // captions._hype: 2 rows (one word: one row in the accent); row 1 white, the last row in the group's accent, each with a glow in
-      // its own colour; the words not said yet keep their place (hidden) and the newest word pops in
-      const gi = sp.groups.indexOf(g), all = cased.map((_, j) => j), hb = sp.lines === 2 ? breakAt(cased) : null;
-      const hrows = hb == null ? [all] : [all.slice(0, hb), all.slice(hb)], accents = sp.hype.accents || ['#B266FF'];
-      const accent = accents[(gi < 0 ? 0 : gi) % accents.length], hbord = st.caption_outline_w !== '' ? sp.outline_w * (sp.font_scale || 1) : sp.outline;
-      const hbox = ['font-family:\'' + String(sp.font).replace(/['"<>]/g, '') + '\',sans-serif', 'font-size:' + (sp.size * k).toFixed(1) + 'px', 'font-weight:' + (sp.bold ? 700 : 400), 'line-height:' + em.toFixed(2) + 'px',
-        '-webkit-text-stroke:' + (hbord ? px(hbord * 2) + ' ' + sp.outline_color : '0'), 'paint-order:stroke fill', 'transform:scale(' + fitScale(sp, gi, all) / 100 + ')'];
-      const hdelay = 'animation-delay:' + (-since).toFixed(3) + 's;animation-duration:.18s';
-      const hword = (j, colour) => '<span class="wd' + (j === n ? ' a-pop' : '') + '" style="color:' + colour + ';text-shadow:0 0 .35em ' + colour + (j === n ? ';' + hdelay : '') + (j > n ? ';visibility:hidden' : '') + '"><span class="t">' + esc(cased[j]) + '</span></span>';
+      // captions._hype: 4+ words split in 2 rows (hypeBreak), row 1 white and row 2 italic in the group's accent with a glow in that
+      // colour; 1-3 words: one row, in the accent (italic) when it is 1-2 words or ends with '!'. A soft dark shadow under everything,
+      // no hard outline. The words not said yet keep their place (hidden) and the newest word fades in.
+      const gi = sp.groups.indexOf(g), all = cased.map((_, j) => j), hb = sp.lines === 2 ? hypeBreak(cased) : null;
+      const accents = sp.hype.accents || ['#39FF14'], accent = accents[(gi < 0 ? 0 : gi) % accents.length], rest = sp.rest || '#FFFFFF';
+      const one = hb == null, oneLit = one && (cased.length <= 2 || /!$/.test(String(cased[cased.length - 1]).trim()));
+      const hrows = one ? [[all, oneLit ? accent : rest, oneLit]] : [[all.slice(0, hb), rest, false], [all.slice(hb), accent, true]];
+      const hbox = ['font-family:\'' + String(sp.font).replace(/['"<>]/g, '') + '\',sans-serif', 'font-size:' + (sp.size * k).toFixed(1) + 'px', 'font-weight:' + (sp.bold ? 700 : 400), 'line-height:' + (em * .92).toFixed(2) + 'px',
+        'letter-spacing:' + px(3), '-webkit-text-stroke:' + px(2) + ' rgba(0,0,0,.45)', 'paint-order:stroke fill', 'transform:scale(' + fitScale(sp, gi, all) / 100 + ')'];
+      const hdelay = 'animation-delay:' + (-since).toFixed(3) + 's;animation-duration:.13s';
+      const dark = px(3) + ' ' + px(5) + ' ' + px(6) + ' rgba(0,0,0,.62)';
+      const hword = (j, colour, lit) => '<span class="wd" style="color:' + colour + ';text-shadow:' + dark + (lit ? ',0 0 .3em ' + colour : '') + (j > n ? ';visibility:hidden' : '') + '"><span class="t' + (j === n ? ' a-wfade" style="' + hdelay : '') + '">' + esc(cased[j]) + '</span></span>';
       return '<div class="cbx' + (frozen ? ' frozen' : '') + '" style="' + hbox.join(';') + '"><div class="cmv">' +
-        hrows.map((r, i) => { const colour = i === hrows.length - 1 ? accent : (sp.rest || '#FFFFFF'); return '<span class="ln">' + r.map(j => hword(j, colour)).join(' ') + '</span>'; }).join('') + '</div></div>';
+        hrows.map(([r, colour, lit]) => '<span class="ln"' + (lit ? ' style="font-style:italic"' : '') + '>' + r.map(j => hword(j, colour, lit)).join(' ') + '</span>').join('') + '</div></div>';
     }
     const full = !sp.highlight, lit = full ? -1 : n, inn = sp.anim_in, hl = sp.hl, spoken = sp.reveal === 'spoken', keep = st.caption_reveal === 'spoken';
     const lineLevel = full || n === 0, delay = 'animation-delay:' + (-since).toFixed(3) + 's';

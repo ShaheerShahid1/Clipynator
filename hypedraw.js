@@ -9,7 +9,7 @@
   const KINDS = ['zoom', 'shake', 'flash', 'speed', 'emoji', 'whoosh'];
   const EMOJI = ['😂', '💀', '😭', '❤️', '🔥', '🥹'];
   const FLASH_COLOURS = ['#FFFFFF', '#FFE600', '#FF3B3B'];
-  const ACCENTS = ['#B266FF', '#FFE600', '#39FF14', '#FF3B3B'];          // captions.HYPE_ACCENTS
+  const ACCENTS = ['#39FF14', '#FFE600', '#39FF14', '#FF4FD8', '#39FF14', '#FF3B3B'];          // captions.HYPE_ACCENTS
   const DUR = { zoom: .87, shake: .4, flash: .15, speed: .35, emoji: .9, whoosh: .4 };
   const END_CARD = 1.2, MAX_CUES = 60, MIN_GAP = 1.2;                       // hype.MIN_GAP
   const BASICS = ['whoosh', 'boom', 'impact', 'riser', 'ding', 'pop', 'sting'];   // hype_sounds.BASICS: generated into data/sounds/basic

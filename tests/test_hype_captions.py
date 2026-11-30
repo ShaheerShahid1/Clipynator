@@ -78,34 +78,68 @@ class Position(unittest.TestCase):
 
 
 class HypeAss(unittest.TestCase):
-    def test_hype_ass(self):
-        words = _words('he is so fast', 'bro what')
-        ass, _ = _write(words, appearance={**caption_look.PRESETS['hype']})
+    """The Skyftbl look: line 1 white, line 2 italic in the group's accent with a glow in that colour, a soft dark shadow (no hard
+    outline), each word fading in from 112 %, the caption drifting 100 -> 105 %, 1-3 word groups on one line."""
+    GREEN, YELLOW = '&H0014FF39&', '&H0000E6FF&'
+
+    def test_two_lines_white_then_italic_accent(self):
+        ass, _ = _write(_words('you know lester is not in this game'), appearance={**caption_look.PRESETS['hype']})
         self.assertIn('Style: Main,Poppins Black,', ass)
-        events = _dialogues(ass)
-        g0 = [e for e in events if float(e.split(',')[1].split(':')[2]) < 1.5]
-        g1 = [e for e in events if float(e.split(',')[1].split(':')[2]) >= 2.0]
-        text0 = [e for e in g0 if e.startswith('Dialogue: 1,')]
-        self.assertTrue(any(r'\c&H00FFFFFF&' in e and 'HE' in e and 'IS' in e for e in text0))
-        self.assertTrue(any('&H00FF66B2&' in e and 'SO' in e and 'FAST' in e for e in text0))
-        self.assertFalse(any('&H00FF66B2&' in e and 'HE' in e for e in text0), 'line 1 is white, not the accent')
-        self.assertTrue(any('&H0000E6FF&' in e for e in g1), 'group 1 accent line is #FFE600')
-        self.assertFalse(any('&H00FF66B2&' in e for e in g1))
-        glow = [e for e in events if e.startswith('Dialogue: 0,')]
-        self.assertTrue(glow)
-        self.assertTrue(all(r'\blur' in e and r'\1a&HFF&' in e for e in glow))
-        self.assertTrue(any(r'\3c&H00FF66B2&' in e for e in glow), 'the accent line glows in its own colour')
-        first = sorted(text0, key=lambda e: e.split(',')[1])[0]
-        self.assertIn(r'\fscx40\fscy40\t(0,180,\fscx100\fscy100)', first)
+        text = [e for e in _dialogues(ass) if e.startswith('Dialogue: 1,')]
+        line1 = [e for e in text if 'YOU' in e]
+        line2 = [e for e in text if 'GAME' in e]
+        self.assertTrue(line1 and line2)
+        self.assertTrue(all(r'\c&H00FFFFFF&' in e and r'\i1' not in e.split('}')[0] for e in line1))
+        self.assertTrue(all(self.GREEN in e and r'\i1' in e.split('}')[0] for e in line2), 'group 0: green italic second line')
+        for e in text:
+            head = e.split('}')[0]
+            self.assertIn(r'\shad5', head)          # the soft drop shadow ...
+            self.assertIn(r'\blur3', head)
+            self.assertIn(r'\bord2', head)          # ... and a thin rim, not the old 6 px outline
+            self.assertNotIn(r'\bord6', e)
+        glow = [e for e in _dialogues(ass) if e.startswith('Dialogue: 0,')]
+        self.assertTrue(glow and all(r'\3c' + self.GREEN in e and r'\1a&HFF&' in e for e in glow), 'only the accent line glows')
+        self.assertFalse(any('YOU' in e for e in glow))
+
+    def test_words_fade_in_and_the_caption_drifts(self):
+        ass, _ = _write(_words('you know lester is not in this game'), appearance={**caption_look.PRESETS['hype']})
+        text = sorted((e for e in _dialogues(ass) if e.startswith('Dialogue: 1,')), key=lambda e: e.split(',')[1])
+        first = text[0]
+        self.assertIn(r'\1a&HFF&\3a&HFF&\4a&HFF&\t(0,130,\1a&H00&\3a&H90&\4a&H60&)', first)   # the newest word fades in
+        self.assertIn(r'\fscx112\fscy112\t(0,130,\fscx100\fscy100)', first)                    # from 112 %
         self.assertIn(r'\alpha&HFF&', first, 'later words are hidden until spoken')
-        # the last word of the group: nothing hidden any more
-        last = [e for e in text0 if 'FAST' in e and e.split(',')[1] == max(x.split(',')[1] for x in text0)]
-        self.assertTrue(last and all(r'\alpha&HFF&' not in e for e in last))
-        # one-word group: only the accent line (group index 2 -> green)
-        ass1, _ = _write(_words('he is so fast', 'bro what', 'wow'), appearance={**caption_look.PRESETS['hype']})
-        lone = [e for e in _dialogues(ass1) if 'WOW' in e]
-        self.assertTrue(lone)
-        self.assertTrue(all('&H0014FF39&' in e and r'\c&H00FFFFFF&' not in e for e in lone))
+        last = [e for e in text if 'IS' in e][-1]
+        self.assertNotIn(r'\alpha&HFF&', last.split('NOT')[0] if 'NOT' in last else last)
+        sizes = [int(v) for v in re.findall(r'\\fscx(\d+)\\fscy\d+\\t\(0,\d+,\\fscx(?:\d+)', ''.join(text))]
+        ends = [int(v) for v in re.findall(r'\\t\(\d+,\d+,\\fscx(\d+)\\fscy\d+\)', text[-1])]
+        self.assertTrue(ends and max(ends) == 105, ends)                       # grown to 105 % by the group's end
+
+    def test_short_groups_stay_on_one_line(self):
+        ass, _ = _write(_words('i know bro', 'oh my god!', 'wow'), appearance={**caption_look.PRESETS['hype']})
+        ev = _dialogues(ass)
+        ys = lambda word: {re.search(r'\\pos\(540,(\d+)\)', e).group(1) for e in ev if word in e}
+        self.assertEqual(len(ys('KNOW') | ys('BRO')), 1)
+        white = [e for e in ev if e.startswith('Dialogue: 1,') and 'KNOW' in e]
+        self.assertTrue(white and all(r'\c&H00FFFFFF&' in e for e in white), '3 words, no "!": white')
+        shout = [e for e in ev if e.startswith('Dialogue: 1,') and 'GOD!' in e]
+        self.assertTrue(shout and all(self.YELLOW in e and r'\i1' in e for e in shout), 'ends with "!": the accent (group 1 yellow)')
+        lone = [e for e in ev if e.startswith('Dialogue: 1,') and 'WOW' in e]
+        self.assertTrue(lone and all(self.GREEN in e for e in lone), 'one word: the accent (group 2 green)')
+
+    def test_punch_words_in_the_accent_on_line_1(self):
+        ass, _ = _write(_words('wait what is happening'), appearance={**caption_look.PRESETS['hype'], 'punch_words': ['what']})
+        line1 = [e for e in _dialogues(ass) if e.startswith('Dialogue: 1,') and 'WAIT' in e]
+        self.assertTrue(line1)
+        for e in line1:
+            self.assertIn(r'\c' + self.GREEN, e.split('WHAT')[0].rsplit('{', 1)[1], 'the punch word is in the accent')
+            self.assertIn(r'\c&H00FFFFFF&', e.split('WAIT')[0].rsplit('{', 1)[1], 'the rest of line 1 stays white')
+        self.assertTrue(any(e.startswith('Dialogue: 0,') and 'WHAT' in e for e in _dialogues(ass)), 'and glows')
+
+    def test_hype_break(self):
+        self.assertIsNone(captions.hype_break(['A', 'B', 'C']))
+        self.assertEqual(captions.hype_break(['YOU', 'KNOW', 'LESTER', 'IS', 'NOT', 'IN', 'THIS', 'GAME']), 4)
+        self.assertEqual(captions.hype_break(['AB', 'CD', 'EF', 'GH']), 2)
+        self.assertEqual(captions.hype_break(['ABC', 'D', 'E', 'F']), 2)         # tie (|3-5| = |5-3|): the longer first line
 
     def test_lines_sit_on_both_sides_of_the_position(self):
         ass, _ = _write(_words('he is so fast'), appearance={**caption_look.PRESETS['hype']}, position=614)
@@ -134,17 +168,20 @@ class Stage(unittest.TestCase):
         lines = captions.stage_events(STAGE, 'hype', 1080, 1920, 614, 1.0)
         self.assertEqual(len(lines), 2)
         for line in lines:
-            self.assertIn('*STARTS RECORDING*', line)
+            plain = re.sub(r'\{[^}]*\}', '', line.split(',,', 1)[1].split(',', 4)[-1])
+            self.assertEqual(plain, '*STARTS RECORDING*')
             self.assertIn('0:00:02.00', line)
             self.assertIn('0:00:03.50', line)
-        self.assertTrue(any(line.startswith('Dialogue: 2,') and r'\an5\pos(540,614)' in line for line in lines))
+            self.assertIn(r'\i1\c&H00FFF339&', line)                      # cyan italic
+        self.assertTrue(any(line.startswith('Dialogue: 2,') and r'\an5\pos(540,614)' in line and r'\shad5' in line for line in lines))
         self.assertTrue(any(line.startswith('Dialogue: 1,') and r'\blur' in line and r'\1a&HFF&' in line for line in lines))
+        self.assertTrue(any(r'\t(250,380,' in line for line in lines), 'the second word fades in after the first')
         self.assertEqual(len(captions.stage_events(STAGE, 'karaoke', 1080, 1920, 614, 1.0)), 1)
         words = _words('he is so fast')
         ass, _ = _write(words, appearance={**caption_look.PRESETS['hype'], 'hype': True, 'hype_stage': STAGE})
-        self.assertIn('*STARTS RECORDING*', ass)
+        self.assertIn('RECORDING*', ass)
         ass, _ = _write(words, appearance={**caption_look.PRESETS['hype'], 'hype_stage': STAGE})
-        self.assertNotIn('STARTS RECORDING', ass)
+        self.assertNotIn('RECORDING', ass)
 
     def test_bad_stage_entries_are_skipped(self):
         lines = captions.stage_events([{'at': 'x'}, None, {'at': 1, 'dur': 1, 'text': ''}, {'at': 1, 'dur': 1, 'text': 'A {b}'}], 'hype', 1080, 1920, 960, 1.0)
@@ -156,7 +193,7 @@ class Preview(unittest.TestCase):
     def test_preview_hype(self):
         words = _words('he is so fast', 'bro what')
         spec = captions.preview(words, 'hype', appearance={**caption_look.PRESETS['hype']})
-        self.assertEqual(spec['hype'], {'accents': ['#B266FF', '#FFE600', '#39FF14', '#FF3B3B'], 'glow': True})
+        self.assertEqual(spec['hype'], {'accents': ['#39FF14', '#FFE600', '#39FF14', '#FF4FD8', '#39FF14', '#FF3B3B'], 'glow': True})
         self.assertEqual(spec['font'], 'Poppins Black')
         self.assertEqual(spec['case'], 'upper')
         self.assertNotIn('hype', captions.preview(words, 'karaoke'))
@@ -174,7 +211,8 @@ class Preset(unittest.TestCase):
         self.assertEqual(p['caption_lines'], 2)
         self.assertIs(p['caption_star'], True)
         self.assertEqual(p['caption_style'], 'hype')
-        self.assertEqual(p['caption_active'], '#B266FF')
+        self.assertEqual(p['caption_active'], '#39FF14')
+        self.assertEqual(p['caption_max_words'], 4)
         self.assertEqual(p['caption_outline_w'], 3)      # R8: the reference has a thin outline
         self.assertIn('caption_star', caption_look.KEYS)
         self.assertEqual(caption_look.validate({'caption_star': True}), {'caption_star': True})
@@ -185,7 +223,7 @@ class Preset(unittest.TestCase):
         self.assertEqual(captions.STYLES['hype'], ('&H00FFFFFF&', '&H00FF66B2&', r'\bord6\3c&H00000000&\shad0', 84, 0))
         self.assertEqual(captions.STYLE_FONTS['hype'], 'Poppins Black')
         self.assertEqual(captions.STYLE_FLAGS['hype'], {'hype': True})
-        self.assertEqual(captions.HYPE_ACCENTS, ('#B266FF', '#FFE600', '#39FF14', '#FF3B3B'))
+        self.assertEqual(captions.HYPE_ACCENTS, ('#39FF14', '#FFE600', '#39FF14', '#FF4FD8', '#39FF14', '#FF3B3B'))
         self.assertIn('hype', captions.STYLE_NAMES)
 
 

@@ -170,7 +170,7 @@ STYLES.update({
  'softneon':('&H00FFFBE9&','&H00FFF339&',r'\bord2\3c&H00442A0A&\shad0',76,0),                      # light cyan glow
  'hype':('&H00FFFFFF&','&H00FF66B2&',r'\bord6\3c&H00000000&\shad0',84,0),                            # white line + coloured keyword line, glow
 })
-HYPE_ACCENTS=('#B266FF','#FFE600','#39FF14','#FF3B3B')     # the Hype keyword line, by group index: purple, yellow, green, red
+HYPE_ACCENTS=('#39FF14','#FFE600','#39FF14','#FF4FD8','#39FF14','#FF3B3B')     # the Hype keyword line, by group index: mostly green, yellow, pink, red
 STYLE_FLAGS={
  'tiktok':{'mixed':True},
  'pill':{'mixed':True,'active_tags':r'\1c&H00000000&\3c&H0058FBD4&\bord16\shad0','rest_tags':r'\1c&H00FFFFFF&\3c&H00000000&\bord4\shad0'},
@@ -516,8 +516,14 @@ def _fancy(group,begin,end,cased,brk,nk,font,size,fit,sc,width,position,extra,re
         lines+=event(a,b,visible,n,range(n+1,len(group)) if keep_space else ())
     return lines
 
-# ---- Hype captions: line 1 white, line 2 (the keyword line) in a colour that changes every group, both with a soft glow in their
-# own colour, centred on the cam/game seam; each word pops in as it is said. Stage directions (*STARTS RECORDING*) in the gaps.
+# ---- Hype captions (matched to the Skyftbl Shorts): line 1 white, line 2 italic in a colour that changes every group with a glow in
+# that colour, a soft dark drop shadow under both (no hard outline), centred on the cam/game seam. Each word fades in as it is said,
+# and the whole caption grows slowly (100 -> 105 %) while it is on screen. Short groups (<= 3 words) stay on one line.
+# Stage directions (*STARTS RECORDING*) in cyan italic, revealed word by word.
+HYPE_DRIFT=5            # % the caption grows over its time on screen
+HYPE_IN=130             # ms a new word takes to fade in
+HYPE_STAGE='#39F3FF'
+
 def hype_y(layout,top,caption_y,W,H):
     """The seam the Hype lines sit on when the caption height was left at its default (1450): the bottom of the facecam (stack),
     the top of it (bottom), else the middle of the frame. None when the caption height was moved."""
@@ -528,11 +534,37 @@ def hype_y(layout,top,caption_y,W,H):
 
 def _glow(colour,scale):
     """Tags that turn a text event into its glow: a wide blurred outline in `colour`, no fill."""
-    return f'{BS}bord{round(16*scale)}{BS}blur{round(10*scale)}{BS}3c{colour}{BS}1a&HFF&{BS}3a&H60&'
+    return f'{BS}bord{round(14*scale)}{BS}blur{round(9*scale)}{BS}3c{colour}{BS}1a&HFF&{BS}3a&HA0&{BS}shad0'
+
+def _shadow(scale):
+    """A thin dark rim and a soft drop shadow (blurred: with an outline, libass blurs only the rim and shadow, the fill stays sharp)."""
+    return (f'{BS}bord{max(1,round(2*scale))}{BS}3c&H00000000&{BS}3a&H90&{BS}shad{max(1,round(5*scale))}{BS}4c&H00000000&'
+            f'{BS}4a&H60&{BS}blur{max(1,round(3*scale))}')
+
+def hype_break(cased):
+    """Where a Hype group's second line starts: None for 1-3 words (one line), else the word boundary nearest the middle by
+    characters, a tie going to the longer first line."""
+    if len(cased)<4:return None
+    total=len(' '.join(cased));best=None
+    for i in range(1,len(cased)):
+        left=len(' '.join(cased[:i]));gap=abs(left-(total-left-1))
+        if best is None or gap<=best[0]:best=(gap,i)
+    return best[1]
+
+def hype_one_line_accent(cased):
+    """A one-line Hype group is drawn in the accent when it is 1-2 words or ends with '!', else white."""
+    return len(cased)<=2 or str(cased[-1]).rstrip().endswith('!')
+
+def _ms(v):return max(0,round(v*1000))
+
+_FADE_IN=lambda t0:(BS+'1a&HFF&'+BS+'3a&HFF&'+BS+'4a&HFF&'+BS+'t('+str(t0)+','+str(t0+HYPE_IN)+','+BS+'1a&H00&'+BS+'3a&H90&'+BS+'4a&H60&)')
+_GLOW_IN=lambda t0:(BS+'3a&HFF&'+BS+'t('+str(t0)+','+str(t0+HYPE_IN)+','+BS+'3a&HA0&)')
 
 def stage_events(stages,style,width,height,position,scale):
-    """Dialogue lines for the stage directions [{at, dur, text}] (stored without asterisks): *TEXT* centred at `position`, white
-    with a dark outline on Layer 2; the hype style adds a white glow copy on Layer 1. Bad entries are skipped."""
+    """Dialogue lines for the stage directions [{at, dur, text}] (stored without asterisks): *TEXT* centred at `position`. The hype
+    style: cyan italic with a cyan glow (Layer 1) and a soft shadow (Layer 2), the words fading in one after another over the first
+    .5 s; other styles: white with a dark outline on Layer 2. Bad entries are skipped."""
+    from brands import ass_color
     font=STYLE_FONTS.get(style,'Arial');mult=FONT_SCALE.get(font,1)
     size=round(66*mult*scale)
     out=[]
@@ -544,38 +576,62 @@ def stage_events(stages,style,width,height,position,scale):
         fit=caption_look.fit_scale(line,font,size,width-100*width/1080,floor=25)
         head=f'{BS}an5{BS}pos({width//2},{position})'+(f'{BS}fscx{fit}{BS}fscy{fit}' if fit<100 else '')+f'{BS}fs{size}'
         a,b=stamp(at,True),stamp(at+dur,True)
-        if style=='hype':out.append(f'Dialogue: 1,{a},{b},Main,,0,0,0,,{{{head}{BS}shad0{_glow("&H00FFFFFF&",scale)}}}{line}')
-        out.append(f'Dialogue: 2,{a},{b},Main,,0,0,0,,{{{head}{BS}bord{round(5*mult*scale)}{BS}3c&H00000000&{BS}shad0{BS}c&H00FFFFFF&}}{line}')
+        if style!='hype':
+            out.append(f'Dialogue: 2,{a},{b},Main,,0,0,0,,{{{head}{BS}bord{round(5*mult*scale)}{BS}3c&H00000000&{BS}shad0{BS}c&H00FFFFFF&}}{line}')
+            continue
+        cyan=ass_color(HYPE_STAGE);parts=line.split(' ');step=min(.5,dur/3)/max(1,len(parts))
+        body=lambda fade:''.join(('' if i==0 else ' ')+'{'+fade(_ms(i*step))+'}'+p for i,p in enumerate(parts))
+        out.append(f'Dialogue: 1,{a},{b},Main,,0,0,0,,{{{head}{BS}i1{BS}c{cyan}{_glow(cyan,scale)}}}'+body(_GLOW_IN))
+        out.append(f'Dialogue: 2,{a},{b},Main,,0,0,0,,{{{head}{BS}i1{BS}c{cyan}{_shadow(scale)}}}'+body(_FADE_IN))
     return out
 
-def _hype(group,gi,begin,end,cased,brk,size,fit,width,position,extra,rest,scale):
-    """Dialogue lines of one Hype caption group (`gi` = its index). Two lines when `brk` splits it (line 1 in `rest`, white, line 2
-    in HYPE_ACCENTS[gi % 4]), else one line in the accent. Each line: a Layer 0 glow in its colour and a Layer 1 text event. One event
-    per spoken word: that word pops 40 % -> 100 %, the words not said yet are there but invisible (the lines never shift)."""
+def _hype(group,gi,begin,end,cased,brk,size,fit,width,position,extra,rest,scale,punch=None):
+    """Dialogue lines of one Hype caption group (`gi` = its index). Two lines when `brk` splits it: line 1 in `rest` (white, the AI's
+    punch words in the accent), line 2 italic in HYPE_ACCENTS[gi]; one line: the accent (italic) when hype_one_line_accent, else
+    white. Each line: a Layer 0 glow (accent words only) and a Layer 1 text event with the soft shadow. One event per spoken word:
+    that word fades in over HYPE_IN ms from 112 %, the words not said yet keep their place but are invisible, and every word grows
+    with the caption's slow drift (100 -> 100 + HYPE_DRIFT % from the group's first word to its end)."""
     from brands import ass_color
     accent=ass_color(HYPE_ACCENTS[gi%len(HYPE_ACCENTS)])
-    rows=[(list(range(brk)),rest),(list(range(brk,len(group))),accent)] if brk else [(list(range(len(group))),accent)]
-    em=size*fit/100
+    punch=list(punch or [])+[False]*len(group)
+    if brk:rows=[(list(range(brk)),rest,False),(list(range(brk,len(group))),accent,True)]
+    else:
+        lit=hype_one_line_accent(cased)
+        rows=[(list(range(len(group))),accent if lit else rest,lit)]
+    em=size*fit/100*.92
+    span=max(.01,end-begin)
+    grow=lambda t:100+HYPE_DRIFT*min(1,max(0,(t-begin)/span))
     sc=lambda v:str(round(v*fit/100))
+    scale_tag=lambda v:BS+'fscx'+sc(v)+BS+'fscy'+sc(v)
     out=[]
     for n,word in enumerate(group):
         a=max(begin,word['start']);b=group[n+1]['start'] if n+1<len(group) else end
         if n+1<len(group):b=min(b,max(word['end'],a)+0.8)      # quiet part: the line goes away instead of hanging on screen
         if b<=a:continue
-        for j,(row,colour) in enumerate(rows):
+        ga,gb,ms=grow(a),grow(b),_ms(b-a)
+        for j,(row,colour,lit) in enumerate(rows):
             if row[0]>n:continue        # nothing of this line said yet
             y=round(position+(j-(len(rows)-1)/2)*em)
-            chunks=[]
+            text,glow,glows=[],[],False
             for i,k in enumerate(row):
-                tags=BS+'c'+colour
-                if k==n:tags+=BS+'fscx'+sc(40)+BS+'fscy'+sc(40)+BS+'t(0,180,'+BS+'fscx'+sc(100)+BS+'fscy'+sc(100)+')'
-                else:tags+=BS+'fscx'+sc(100)+BS+'fscy'+sc(100)
-                if k>n:tags+=BS+'alpha&HFF&'
-                chunks.append(('' if i==0 else ' ')+'{'+tags+'}'+cased[k])
-            head=f'{BS}pos({width//2},{y}){BS}fs{size}{extra}'
+                c=accent if (not lit and punch[k]) else colour
+                bright=lit or (not lit and punch[k])
+                glows=glows or bright
+                if k==n:      # the newest word: from 112 % and invisible to its place, then on with the drift
+                    size_tags=scale_tag(ga*1.12)+BS+'t(0,'+str(HYPE_IN)+','+scale_tag(ga)+')'+BS+'t('+str(HYPE_IN)+','+str(max(ms,HYPE_IN+1))+','+scale_tag(gb)+')'
+                    t=BS+'c'+c+size_tags+_FADE_IN(0)
+                    g=BS+'3c'+c+size_tags+(_GLOW_IN(0) if bright else BS+'alpha&HFF&')
+                else:
+                    size_tags=scale_tag(ga)+BS+'t(0,'+str(ms)+','+scale_tag(gb)+')'
+                    hide=BS+'alpha&HFF&' if k>n else ''
+                    t=BS+'c'+c+size_tags+hide
+                    g=BS+'3c'+c+size_tags+(hide if bright else BS+'alpha&HFF&')
+                sep='' if i==0 else ' '
+                text.append(sep+'{'+t+'}'+cased[k]);glow.append(sep+'{'+g+'}'+cased[k])
+            head=f'{BS}an5{BS}pos({width//2},{y}){BS}fs{size}{BS}fsp{round(3*scale)}'+(BS+'i1' if lit else '')
             sa,sb=stamp(a,True),stamp(b,True)
-            out.append(f'Dialogue: 0,{sa},{sb},Main,,0,0,0,,{{{head}{_glow(colour,scale)}}}'+''.join(chunks))
-            out.append(f'Dialogue: 1,{sa},{sb},Main,,0,0,0,,{{{head}}}'+''.join(chunks))
+            if glows:out.append(f'Dialogue: 0,{sa},{sb},Main,,0,0,0,,{{{head}{_glow(colour,scale)}}}'+''.join(glow))
+            out.append(f'Dialogue: 1,{sa},{sb},Main,,0,0,0,,{{{head}{_shadow(scale)}}}'+''.join(text))
     return out
 
 def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,height=1920,anim='highlight',appearance=None):
@@ -638,7 +694,7 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
         place=lambda f:(BS+'fscx'+str(f)+BS+'fscy'+str(f) if f<100 else '')+BS+'pos('+str(width//2)+','+str(position)+')'+BS+'fs'+str(size)+extra
         pos=place(fit)
         if flags.get('hype'):
-            ass.extend(_hype(group,i,begin,end,cw_,brk,size,fit,width,position,extra,rest,scale))
+            ass.extend(_hype(group,i,begin,end,cw_,hype_break(cw_) if two>1 else None,size,fit,width,position,extra,rest,scale,[is_punch(w['text']) for w in group]))
             continue
         if fancy:
             ass.extend(_fancy(group=group,begin=begin,end=end,cased=[cs(safe(w['text'])) for w in group],brk=brk,nk=nk,font=font,size=size,fit=fit,sc=sc,

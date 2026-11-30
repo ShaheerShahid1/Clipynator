@@ -5,7 +5,7 @@
   const $ = id => document.getElementById(id);
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const get = async path => { const r = await fetch(path); if (!r.ok) throw new Error('x'); return r.json(); };
-  const STYLES = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['oneword', 'One word'], ['cine', 'Cinematic'], ['boxed', 'Boxed'], ['outlined', 'Outlined'], ['comic', 'Comic'], ['gta', 'GTA Neon'], ['bold', 'Impact'], ['hormozi', 'Hormozi'], ['mrbeast', 'MrBeast'], ['clean', 'Clean'], ['softneon', 'Soft neon']];
+  const STYLES = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['oneword', 'One word'], ['cine', 'Cinematic'], ['boxed', 'Boxed'], ['outlined', 'Outlined'], ['comic', 'Comic'], ['gta', 'GTA Neon'], ['bold', 'Impact'], ['hormozi', 'Hormozi'], ['mrbeast', 'MrBeast'], ['clean', 'Clean'], ['softneon', 'Soft neon'], ['hype', 'Hype']];
   const LAYOUTS = [['stack', 'Face + game'], ['bottom', 'Game + face'], ['blur', 'Blurred'], ['fill', 'Fill'], ['game', 'Game only'], ['pip_tl', 'Cam ↖'], ['pip_tr', 'Cam ↗'], ['pip_bl', 'Cam ↙'], ['pip_br', 'Cam ↘'], ['circle', 'Circle'], ['side', 'Side by side']];
   const HEADINGS = [['impact', 'Impact'], ['neon', 'Neon'], ['banner', 'Banner'], ['box', 'Box']];
   const POS = [['Top', 520], ['Middle', 950], ['Bottom', 1450]];

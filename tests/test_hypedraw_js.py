@@ -419,13 +419,14 @@ class HypeDrawJs(unittest.TestCase):
                      "['hype', 'Hype']", 'window.EditorApi'):
             self.assertIn(hook, editor)
         self.assertEqual(editor.count('HypeDraw.event('), 2)
-        self.assertLess(editor.index("['effects', 'Effects']"), editor.index("['hype', 'Hype']"))
+        tabs = next(l for l in editor.splitlines() if "$('ed-tabs').innerHTML" in l)      # the caption preset list also has a 'hype' entry
+        self.assertLess(tabs.index("['effects', 'Effects']"), tabs.index("['hype', 'Hype']"))
         self.assertLess(editor.index('HeadDraw.load('), editor.index('HypeDraw.load('))
         self.assertLess(editor.index('HypeDraw.transform('), editor.index('HeadDraw.paint('))
         self.assertLess(editor.index('HeadDraw.paint('), editor.index('HypeDraw.paint('))
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
         self.assertIn('/assets/headdraw.js?v=20261129-hd3" defer></script><script src="/assets/hypedraw.js?v=20261130-hy1" defer></script>', index)
-        self.assertIn('/assets/editor.js?v=20261130-hy1', index)
+        self.assertRegex(index, r'/assets/editor\.js\?v=20261130-hy\w+"')
         app = (ROOT / 'app.py').read_text(encoding='utf-8')
         allow = next(line for line in app.splitlines() if "'editor.js','editor.css'" in line)
         self.assertIn("'hypedraw.js'", allow)

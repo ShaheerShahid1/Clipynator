@@ -49,7 +49,8 @@
         (L ? '<button type="button" class="rb-more" data-clmore>All caption options ↓</button>' : '');
       pane.querySelectorAll('canvas[data-demo]').forEach(c => { const x = c.getContext('2d'); x.fillStyle = '#0a0a0f'; x.fillRect(0, 0, c.width, c.height); if (window.NeonCaption) window.NeonCaption.draw(x, { style: c.dataset.demo, words: ['YOUR', 'STORY'], active: 1, cx: c.width / 2, cy: c.height / 2, fs: 17, maxW: c.width - 10 }); });
     } else if (tab === 'layout') {
-      pane.innerHTML = '<div class="rb-lays">' + LAYOUTS.map(([k, n]) => '<button type="button" class="rb-lay' + (curLayout() === k ? ' on' : '') + '" data-layout="' + k + '">' + layoutSvg(k) + '<small>' + n + '</small></button>').join('') + '</div>' + (window.FrameFields && FrameFields.chips ? FrameFields.chips() : '');
+      pane.innerHTML = '<div class="rb-lays">' + LAYOUTS.map(([k, n]) => '<button type="button" class="rb-lay' + (curLayout() === k ? ' on' : '') + '" data-layout="' + k + '">' + layoutSvg(k) + '<small>' + n + '</small></button>').join('') + '</div>' +
+        '<div class="rb-row">' + chip('data-halfhalf="1" title="Streamer on the top half, game on the bottom half, 3:4"', '▣ Half + half', curLayout() === 'stack' && cur('aspect') === 'threefour' && Number(cur('top')) === 50) + '</div>' + (window.FrameFields && FrameFields.chips ? FrameFields.chips() : '');
     } else if (tab === 'heading') {
       pane.innerHTML = '<label class="rb-chk"><input type="checkbox" data-cb="hook-enabled"' + (cur('hook-enabled') ? ' checked' : '') + '> Opening heading</label>' +
         '<input id="rb-hook" class="rb-text" maxlength="65" placeholder="Opening line" value="' + esc(cur('hook')) + '">' +
@@ -58,6 +59,8 @@
       pane.innerHTML = '<h4>Shape</h4><div class="rb-row">' + ASPECT.map(([n, v]) => chip('data-asp="' + v + '"', n, cur('aspect') === v)).join('') + '</div>' +
         '<h4>Download quality</h4><div class="rb-row">' + QUAL.map(([n, v]) => chip('data-q="' + v + '"', n, cur('srcq') === v)).join('') + '</div>' +
         '<h4>Clips</h4><div class="rb-row">' + [3, 5, 8, 12].map(n => chip('data-n="' + n + '"', n, Number(cur('count')) === n)).join('') + '</div>' +
+        '<h4>Story clips</h4><div class="rb-row">' + [0, 1, 2, 3].map(n => chip('data-st="' + n + '" aria-pressed="' + (Number(cur('stories')) === n) + '"', n === 0 ? 'None' : n, Number(cur('stories')) === n)).join('') + '</div>' +
+        '<p class="rb-note">Moments from across the stream cut into one clip under a minute that makes sense.</p>' +
         (window.HypeFields ? HypeFields.rbPane() : '');
     }
   }
@@ -138,6 +141,8 @@
       else if ((b = t.closest('[data-asp]'))) setField('aspect', b.dataset.asp);
       else if ((b = t.closest('[data-q]'))) setField('srcq', b.dataset.q);
       else if ((b = t.closest('[data-n]'))) setField('count', b.dataset.n);
+      else if ((b = t.closest('[data-st]'))) setField('stories', b.dataset.st);
+      else if (t.closest('[data-halfhalf]')) press('#half-half');
       else return;
       setTimeout(drawPane, 60);
     });

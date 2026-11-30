@@ -735,8 +735,11 @@ def write(words,style,folder,name,hook='',position=1450,hook_y=300,width=1080,he
         # gets its own Montserrat style, every \fs is scaled by the same factor and the faux \b1 is dropped (the face is already black).
         hs=FONT_SCALE[HOOK_FONT]
         ass.insert(9,f'Style: Hook,{HOOK_FONT},72,&H00FFFFFF,&H0000FFFF,&H00100B18,&H99000000,0,0,0,0,100,100,0,0,1,5,2,5,50,50,0,1')
-        ass.extend(re.sub(r'\\fs(\d+)',lambda m:BS+'fs'+str(round(int(m.group(1))*hs)),e.replace(',Main,,',',Hook,,',1).replace(BS+'b1',''))
-                   for e in hooks.events(lines,width,height,hook_y,scale,appearance or {},drawable=headings.drawable(headings.clean(hook))))
+        # The heading goes UNDER the captions (10 layers down): a caption that crosses it stays readable, as in the Editor preview.
+        under=lambda e:re.sub(r'^Dialogue: (\d+),',lambda m:'Dialogue: '+str(int(m.group(1))-10)+',',e)
+        ass.extend(under(re.sub(r'\\fs(\d+)',lambda m:BS+'fs'+str(round(int(m.group(1))*hs)),e.replace(',Main,,',',Hook,,',1).replace(BS+'b1','')))
+                   for e in hooks.events(lines,width,height,hook_y,scale,appearance or {},drawable=headings.drawable(headings.clean(hook)),
+                                         emoji=(appearance or {}).get('hook_emoji') is True))
     (folder/(name+'.ass')).write_text('\n'.join(ass),encoding='utf-8')
     (folder/(name+'.srt')).write_text('\n'.join(srt),encoding='utf-8')
     return name+'.ass',name+'.srt'

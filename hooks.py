@@ -59,16 +59,18 @@ def settings(body):
     if not isinstance(background,bool):raise ValueError('Hook background must be on or off.')
     return duration,background
 
-def events(lines,width,height,y,scale,body,drawable=None):
+def events(lines,width,height,y,scale,body,drawable=None,emoji=False):
     """ASS background + text, separate layers; no alteration of the source footage. `drawable` (new looks): whether Pillow can draw the
-    whole cleaned heading, as styling.Plan decides; None tests the wrapped lines."""
+    whole cleaned heading, as styling.Plan decides; None tests the wrapped lines. `emoji`: the caller overlays the heading's emoji in
+    colour (sprites()), so they are left out of the text here, their room kept."""
     from captions import BS,stamp,safe
     if not enabled(body):return []
     duration,background=settings(body)
     look=style(body)
     if look in headings.NEW_LOOKS and (headings.drawable(' '.join(lines)) if drawable is None else drawable):return []  # styling.Plan overlays the Pillow-drawn heading
     if look in headings.NEW_LOOKS:look=headings.FALLBACK[look]
-    if look!='box':return _styled(lines,width,height,y,scale,duration,look,BS,stamp,safe)
+    marked=emoji_marks(lines,width,_frame(lines,width,height,y,scale,look)[1],_frame(lines,width,height,y,scale,look)[0]) if emoji else None
+    if look!='box':return _styled(lines,width,height,y,scale,duration,look,BS,stamp,safe,marked[0] if marked else None)
     size=round((78 if len(lines)==1 else 72 if len(lines)==2 else 66)*scale)
     pad=max(8,round(26*scale));line_height=round(size*1.22)
     box_w=min(round(width*.94),round(max(len(line) for line in lines)*size*.67)+pad*2)
@@ -79,12 +81,12 @@ def events(lines,width,height,y,scale,body,drawable=None):
         shape=rounded(box_w,box_h,round(24*scale))
         tags='{'+BS+f'an7{BS}pos({x},{y}){BS}bord0{BS}shad0{BS}1c&H000000&{BS}1a&H20&{BS}p1'+'}'
         result.append(f'Dialogue: 2,0:00:00.00,{end},Main,,0,0,0,,{tags}{shape}')
-    text=(BS+'N').join(safe(line).upper() for line in lines)
+    text=(BS+'N').join(marked[0] if marked else [safe(line).upper() for line in lines])
     tags='{'+BS+f'an8{BS}pos({width//2},{y+pad}){BS}fs{size}{BS}b1{BS}c&H00FFFFFF&{BS}3c&H00000000&{BS}bord2{BS}shad0{BS}fad(120,180)'+'}'
     result.append(f'Dialogue: 3,0:00:00.00,{end},Main,,0,0,0,,{tags}{text}')
     return result
 
-def _styled(lines,width,height,y,scale,duration,look,BS,stamp,safe):
+def _styled(lines,width,height,y,scale,duration,look,BS,stamp,safe,texts=None):
     """Impact / neon / banner headings: big bold text, one accent word, pop-in, optional glow or colour bar."""
     PINK,CYAN,LIME,YELLOW,WHITE,BLACK='&H00A54BFF&','&H00F7E858&','&H0058FBD4&','&H0000E5FF&','&H00FFFFFF&','&H00000000&'
     accent={'impact':YELLOW,'neon':LIME,'banner':LIME}[look]
@@ -93,7 +95,7 @@ def _styled(lines,width,height,y,scale,duration,look,BS,stamp,safe):
     key=keyword(lines)
     rows=[]
     for i,line in enumerate(lines):
-        words=safe(line).upper().split()
+        words=(texts[i] if texts else safe(line).upper()).split()
         if key and key[0]==i and key[1]<len(words):
             words[key[1]]='{'+BS+'1c'+accent+'}'+words[key[1]]+'{'+BS+'1c'+WHITE+'}'
         rows.append(' '.join(words))
@@ -120,6 +122,75 @@ def _styled(lines,width,height,y,scale,duration,look,BS,stamp,safe):
         out.append(f'Dialogue: 2,0:00:00.00,{end},Main,,0,0,0,,'+'{'+BS+f'an7{BS}pos({bx},{by}){BS}bord0{BS}shad0{BS}1c{PINK}{BS}fad(60,180){BS}p1'+'}'+rounded(bw,bh,bh//2))
     return out
 
+
+# ---- colour emoji in the subtitle-drawn headings. libass draws an emoji as a one-colour outline, so for an export the emoji is
+# taken out of the heading text (hard spaces keep its room) and drawn over it as a colour picture (sprites()).
+import re
+_EMO='[\U0001F000-\U0001FAFF☀-➿⬀-⯿←-⏿]'
+EMOJI_RX=re.compile(_EMO+'(?:️|[\U0001F3FB-\U0001F3FF])?(?:‍'+_EMO+'️?)*')
+EMOJI_SIZE=.72       # the emoji's larger side, times the heading's libass font size (a little taller than the capitals)
+
+def _frame(lines,width,height,y,scale,look):
+    """(size, top): the \fs size events() writes for this old look and the y of the first text line's top, as events() places it."""
+    n=len(lines)
+    if look=='box':
+        size=round((78 if n==1 else 72 if n==2 else 66)*scale);pad=max(8,round(26*scale));box_h=round(size*1.22)*n+pad*2
+        return size,max(pad,min(round(y),height-box_h-pad))+pad
+    size=round(({1:100,2:92}.get(n,80))*scale);pad=max(8,round(24*scale))
+    return size,max(pad,min(round(y),height-round(size*1.14)*n-pad*4))
+
+def emoji_marks(lines,width,top,size):
+    """For heading lines drawn centred at width/2 from `top` down at \fs `size` (before the Hook font's scale): (texts, marks).
+    `texts` are the lines upper-cased with every emoji replaced by hard spaces, `marks` [(emoji, centre x, centre y, px)] where
+    each one goes. None when there is no emoji, no emoji font, or the line cannot be measured (the text then stays as it is)."""
+    import caption_look
+    from captions import HOOK_FONT,FONT_SCALE,BS,safe
+    rows=[safe(line).upper() for line in lines]
+    if not any(EMOJI_RX.search(r) for r in rows) or not frames.EMOJI.exists():return None
+    real=round(size*FONT_SCALE[HOOK_FONT])      # captions.write scales the heading's \fs by the Hook font's factor
+    space=caption_look.text_width(' ',HOOK_FONT,real)
+    if not space:return None
+    px=max(8,round(real*EMOJI_SIZE));n=max(1,math.ceil(px*1.1/space))
+    texts,marks=[],[]
+    for i,row in enumerate(rows):
+        plain=EMOJI_RX.sub(' '*n,row)
+        total=caption_look.text_width(plain,HOOK_FONT,real) if plain.strip() else n*space*len(EMOJI_RX.findall(row))
+        if total is None:return None
+        for m in EMOJI_RX.finditer(row):
+            before=EMOJI_RX.sub(' '*n,row[:m.start()])
+            left=caption_look.text_width(before,HOOK_FONT,real) if before else 0
+            if left is None:return None
+            marks.append((m.group(0),width/2-total/2+left+n*space/2,top+(i+.5)*real,px))
+        texts.append(EMOJI_RX.sub(lambda m:(BS+'h')*n,row))
+    return texts,marks
+
+def sprites(hook,width,height,y,body,data):
+    """The colour emoji of the heading an export draws with events(..., emoji=True): [(png path, x, y, seconds)] to overlay
+    after the subtitles from 0 s for `seconds`. [] when the heading is off, has no emoji, or is drawn by Pillow (new looks)."""
+    import hashlib
+    from pathlib import Path
+    import captions,hype_fx
+    hook=str(hook or '')
+    if not hook.strip() or not enabled(body):return []
+    look=style(body)
+    if look in headings.NEW_LOOKS:
+        if headings.drawable(headings.clean(hook)):return []
+        look=headings.FALLBACK[look]
+    scale=min(width/1080,height/1920)
+    lines=captions.hook_lines(hook,width=max(12,int(width/(82*scale*.6))))
+    size,top=_frame(lines,width,height,y,scale,look)
+    found=emoji_marks(lines,width,top,size)
+    if not found:return []
+    folder=Path(data)/'heading_cache';out=[]
+    for emoji,cx,cy,px in found[1]:
+        glyph=hype_fx._glyph(emoji,px)
+        if glyph is None:continue
+        path=folder/('emo'+hashlib.sha1(f'{emoji}|{px}'.encode('utf-8')).hexdigest()[:16]+'.png')
+        if not path.is_file():
+            folder.mkdir(parents=True,exist_ok=True)
+            tmp=path.with_suffix('.part.png');glyph.convert('RGBA').save(tmp,'PNG');tmp.replace(path)
+        out.append((str(path),round(cx-glyph.width/2),round(cy-glyph.height/2),settings(body)[0]))
+    return out
 
 def attach(app):
     from fastapi import HTTPException

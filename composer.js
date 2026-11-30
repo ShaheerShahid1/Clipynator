@@ -129,6 +129,7 @@
       const select = id => ($(id) && $(id).selectedOptions && $(id).selectedOptions[0] ? $(id).selectedOptions[0].textContent.split('(')[0].trim() : '');
       const parts = [
         (num('count') || '4') + ' clips',
+        Number(num('stories')) > 0 ? '+ ' + Number(num('stories')) + (Number(num('stories')) === 1 ? ' story clip' : ' story clips') : '',
         (num('minlen') || '30') + '–' + (num('length') || '60') + ' s',
         select('srcq'),
         pick('[data-layout].active b') || 'auto layout',
@@ -140,7 +141,7 @@
     }
     // remember what the person chose last time, so nobody has to open Advanced twice
     const PREFS = 'neon-prefs';
-    const PREF_IDS = ['srcq', 'count', 'minlen', 'length', 'mode', 'language', 'aspect', 'resolution', 'accurate'];
+    const PREF_IDS = ['srcq', 'count', 'stories', 'minlen', 'length', 'mode', 'language', 'aspect', 'resolution', 'accurate'];
     try {
       const saved = JSON.parse(localStorage.getItem(PREFS) || '{}');
       PREF_IDS.forEach(i => { if (saved[i] != null && $(i)) $(i).value = saved[i]; });

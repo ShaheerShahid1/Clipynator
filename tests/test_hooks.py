@@ -7,8 +7,8 @@ class HookHeadings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);captions.write([],'gta',p,'hook','THE PLAN WENT WRONG',width=1080,height=1920,appearance={'hook_style':'box'})
             text=(p/'hook.ass').read_text(encoding='utf-8')
-            self.assertIn('Dialogue: 2,0:00:00.00,0:00:08.00',text)
-            self.assertIn('Dialogue: 3,0:00:00.00,0:00:08.00',text)
+            self.assertIn('Dialogue: -8,0:00:00.00,0:00:08.00',text)      # the heading sits under the captions (layers 0 and up)
+            self.assertIn('Dialogue: -7,0:00:00.00,0:00:08.00',text)
             self.assertIn('\\1c&H000000&',text)
     def test_duration_and_background_are_explicit(self):
         self.assertEqual(hooks.settings({'hook_duration':12,'hook_background':False}),(12,False))

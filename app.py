@@ -259,7 +259,7 @@ def start_export(b,job=None):
     state[job].update(message='Checking who is talking (lip check)')
     visible_words,lip=lipsync.streamer_only(visible_words,src,start,end,rects[0],DATA)
    ass,srt=write_captions(visible_words,style,DATA,job,hook_text,caption_pos,hook_y,width,height,b.get('caption_anim') or 'highlight',
-                          {**b,'hype_stage':plan.hype_parts['hype_stage']} if plan and plan.hype_parts and visible_words else b)
+                          {**b,'hook_emoji':True,**({'hype_stage':plan.hype_parts['hype_stage']} if plan and plan.hype_parts and visible_words else {})})
    if visible_words:
     (DATA/(job+'.vtt')).write_text(subtitles.write_track(subtitles.parse_track((DATA/srt).read_text(encoding='utf-8'),allow_overlap=True),'vtt',allow_overlap=True),encoding='utf-8')
    if plan:styling.append_ass(DATA/ass,plan,dur)
@@ -268,6 +268,14 @@ def start_export(b,job=None):
     g3=plan.hype_end_graph(g2,width,height,dur);card=g3!=g2;g2=g3;out_dur=dur+hype.END_CARD if card else dur
     if card:import hype_fx;hype_fx.clamp_ass(DATA/ass,dur)    # nothing the captions pass draws runs on over the dimmed card
    fc=g2+f';[base]ass=filename={ass}{captions.fontsdir(DATA)}[v]'
+   emoji_inputs=[]      # the heading's emoji in colour, over the subtitle-drawn heading (libass draws them as one-colour outlines)
+   try:head_emoji=hooks.sprites(hook_text,width,height,hook_y,b,DATA)
+   except Exception:head_emoji=[]
+   for n,(png,ex,ey,seconds) in enumerate(head_emoji):
+    args=['-loop','1','-framerate','30','-t',f'{min(seconds,dur):.3f}','-i',png]
+    if plan:i=plan.add_input(args)
+    else:emoji_inputs+=args;i=n+1
+    fc=fc[:-3]+f'[vhe{n}];[{i}:v]format=rgba,fade=t=in:st=0:d=0.12:alpha=1,fade=t=out:st={max(0,min(seconds,dur)-.18):.3f}:d=0.18:alpha=1[he{n}];[vhe{n}][he{n}]overlay={ex}:{ey}:eof_action=pass[v]'
    audio_source='[0:a]'
    has_audio=(plan.has_audio if plan else styling.source_info(src)[1]) if spans or effect_cues else False
    if spans and has_audio:
@@ -295,7 +303,7 @@ def start_export(b,job=None):
    if audio_filters and amap:
     fc+=f';{amap}{audio_filters}[audio_finish]';amap='[audio_finish]';audio_filters=''
    state[job].update(message='Rendering vertical clip with '+style+' captions' if visible_words else 'Rendering vertical clip')
-   base=['ffmpeg','-y','-v','error','-ss',str(start),'-t',str(end-start),'-i',str(src),*(plan.inputs if plan else []),'-filter_complex',fc,'-map',vmap,'-map',amap or '0:a?',*(['-af',audio_filters] if audio_filters else []),'-t',str(out_dur),'-c:a','aac','-b:a','160k','-movflags','+faststart']
+   base=['ffmpeg','-y','-v','error','-ss',str(start),'-t',str(end-start),'-i',str(src),*(plan.inputs if plan else emoji_inputs),'-filter_complex',fc,'-map',vmap,'-map',amap or '0:a?',*(['-af',audio_filters] if audio_filters else []),'-t',str(out_dur),'-c:a','aac','-b:a','160k','-movflags','+faststart']
    if fps:base+=['-r',str(fps),'-fps_mode','cfr']
    script=None
    if len(subprocess.list2cmdline(base))>CMD_LIMIT:     # Windows stops a command line at 32,767 characters: a long (Hype) graph goes in a file

@@ -698,6 +698,68 @@
     drawTimeline();
   }
 
+  // ---- Create clips / creator styles: the Hype edit switch. Five hidden inputs hold it (injected into the page), HypeFields() reads them
+  const HY_IDS = { on: 'hy-on', level: 'hy-level', famous: 'hy-famous', music: 'hy-music', caps: 'hy-caps' };
+  const gid = id => (typeof document === 'object' && typeof document.getElementById === 'function') ? document.getElementById(id) : null;
+  const hyVal = k => { const e = gid(HY_IDS[k]); return e ? String(e.value == null ? '' : e.value) : ''; };
+  const hySet = (k, v) => { const e = gid(HY_IDS[k]); if (e) e.value = v; };
+  const hyOn = () => hyVal('on') === 'true';
+  const hyCaps = () => { try { const c = JSON.parse(hyVal('caps') || 'null'); return c && typeof c === 'object' ? c : null; } catch (e) { return null; } };
+  function HypeFields() {
+    if (!hyOn()) return { hype: false };
+    const out = { hype: true, hype_level: LEVELS.includes(hyVal('level')) ? hyVal('level') : 'medium', hype_famous: hyVal('famous') === 'true', hype_music: hyVal('music') || 'auto' };
+    const c = hyCaps();
+    if (c) out.hype_caps = c;
+    return out;
+  }
+  HypeFields.load = function (s) {
+    s = s || {};
+    const on = s.hype === true;
+    hySet('on', on ? 'true' : ''); hySet('level', on && LEVELS.includes(s.hype_level) ? s.hype_level : 'medium');
+    hySet('famous', on && s.hype_famous === true ? 'true' : ''); hySet('music', on && typeof s.hype_music === 'string' && s.hype_music ? s.hype_music : 'auto');
+    hySet('caps', on && s.hype_caps && typeof s.hype_caps === 'object' ? JSON.stringify(s.hype_caps) : '');
+  };
+  const RB_NOTE = { light: 'Light: an effect every 6 s', medium: 'Medium: an effect every 3\u20134 s', max: 'Max: an effect every 2\u20133 s' };
+  HypeFields.rbPane = function () {
+    const on = hyOn(), chip = (k, n, sel) => '<button type="button" class="rb-chip' + (sel ? ' on' : '') + '" data-hyrb="' + k + '" aria-pressed="' + sel + '">' + n + '</button>';
+    let h = '<div class="hy-rb"><h4>Hype edit</h4><div class="rb-row">' + chip('on', 'Hype edit', on) + '</div>';
+    if (on) {
+      const lv = LEVELS.includes(hyVal('level')) ? hyVal('level') : 'medium';
+      h += '<div class="rb-row">' + LEVELS.map(v => chip('level:' + v, v.charAt(0).toUpperCase() + v.slice(1), lv === v)).join('') + '</div>' +
+        '<p class="rb-note">' + RB_NOTE[lv] + '. Captions switched to Hype; turn Hype edit off to get yours back.</p>';
+    }
+    return h + '</div>';
+  };
+  HypeFields.rbEvent = function (t) {
+    const b = t && typeof t.closest === 'function' && t.closest('[data-hyrb]');
+    if (!b) return false;
+    const v = String(b.dataset.hyrb || ''), L = window.captionLook;
+    if (v === 'on') {
+      if (!hyOn()) {
+        let snap = null;
+        try { snap = L && L.snapshot ? L.snapshot() : null; } catch (e) { snap = null; }
+        hySet('caps', snap ? JSON.stringify(snap) : ''); hySet('on', 'true');
+        if (L && L.applyPreset) L.applyPreset('hype');
+      } else {
+        const caps = hyCaps();
+        hySet('on', ''); hySet('caps', '');
+        if (L) { if (caps && L.restore) L.restore(caps); else if (L.applyPreset) L.applyPreset('karaoke'); }
+      }
+    } else if (v.startsWith('level:') && LEVELS.includes(v.slice(6)) && hyOn()) hySet('level', v.slice(6));
+    return true;
+  };
+  function injectHypeFields() {
+    if (typeof document !== 'object' || !document.body || gid(HY_IDS.on)) return;
+    const box = document.createElement('div');
+    box.id = 'hy-fields'; box.hidden = true;
+    box.innerHTML = Object.keys(HY_IDS).map(k => '<input type="hidden" id="' + HY_IDS[k] + '">').join('');
+    document.body.appendChild(box);
+    HypeFields.load({});
+  }
+  if (typeof document === 'object' && typeof document.addEventListener === 'function') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', injectHypeFields); else injectHypeFields();
+  }
+  window.HypeFields = HypeFields;
   window.HypeDraw = { STYLE_KEYS, CLIP_KEYS, LEVELS, KINDS, EMOJI, DUR, END_CARD, ACCENTS, FLASH_COLOURS, MAX_CUES, MIN_GAP, BASICS, SOUND_TAGS, EMOJI_TAGS, FX, CAP_KEYS,
     zoomValue, shakeOffset, popScale, emojiAlpha, emojiBox, emojiPad, hypeY, streaks, clampAt, load, changes, scopeProblem, styleChanges, defaultSound, pane, event, transform, paint,
     hidesCaptions: () => cardShown, setLibrary: l => { lib = { sounds: (l && l.sounds) || [], music: (l && l.music) || [] }; } };

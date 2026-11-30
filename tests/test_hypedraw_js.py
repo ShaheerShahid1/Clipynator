@@ -425,7 +425,7 @@ class HypeDrawJs(unittest.TestCase):
         self.assertLess(editor.index('HypeDraw.transform('), editor.index('HeadDraw.paint('))
         self.assertLess(editor.index('HeadDraw.paint('), editor.index('HypeDraw.paint('))
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/assets/headdraw.js?v=20261129-hd3" defer></script><script src="/assets/hypedraw.js?v=20261130-hy1" defer></script>', index)
+        self.assertRegex(index, r'/assets/headdraw\.js\?v=20261129-hd3" defer></script><script src="/assets/hypedraw\.js\?v=20261130-hy\w+" defer></script>')
         self.assertRegex(index, r'/assets/editor\.js\?v=20261130-hy\w+"')
         app = (ROOT / 'app.py').read_text(encoding='utf-8')
         allow = next(line for line in app.splitlines() if "'editor.js','editor.css'" in line)
@@ -436,5 +436,63 @@ class HypeDrawJs(unittest.TestCase):
             self.assertEqual(out.returncode, 0, out.stderr)
 
 
+FIELDS = ("const calls=[];const ins={};for(const k of ['hy-on','hy-level','hy-famous','hy-music','hy-caps'])ins[k]={value:''};"
+          "ctx.document.getElementById=id=>ins[id]||null;let SNAP={caption_style:'karaoke'};"
+          "ctx.window.captionLook={snapshot(){calls.push('snapshot');return SNAP;},applyPreset(n){calls.push('apply:'+n);return true;},"
+          "restore(c){calls.push('restore:'+JSON.stringify(c));return true;}};const F=ctx.window.HypeFields;"
+          "const click=v=>F.rbEvent({closest:s=>s==='[data-hyrb]'?{dataset:{hyrb:v}}:null});")
+
+
+@unittest.skipUnless(os.path.exists(NODE) or shutil.which('node'), 'node is not installed')
+class HypeFieldsJs(unittest.TestCase):
+    def test_hype_fields(self):
+        r = node(FIELDS + "const off=F();click('on');const on=F();click('level:max');const mx=F();"
+                 "F.load({hype:true,hype_level:'light'});const ld=F();F.load({});"
+                 "console.log(JSON.stringify({off,on,mx:mx.hype_level,ld,cleared:F(),other:click('zzz'),none:F.rbEvent({closest:()=>null})}))")
+        self.assertEqual(r['off'], {'hype': False})
+        self.assertEqual(r['on'], {'hype': True, 'hype_level': 'medium', 'hype_famous': False, 'hype_music': 'auto',
+                                   'hype_caps': {'caption_style': 'karaoke'}})
+        hype.settings(r['on'])
+        self.assertEqual(r['mx'], 'max')
+        self.assertEqual((r['ld']['hype'], r['ld']['hype_level']), (True, 'light'))
+        self.assertEqual(r['cleared'], {'hype': False})
+        self.assertTrue(r['other'])
+        self.assertFalse(r['none'])
+
+    def test_switch_calls_captions(self):
+        r = node(FIELDS + "SNAP={caption_style:'bold',caption_color:'#FF0000',captions:true};click('on');const a=calls.slice();calls.length=0;click('on');const b=calls.slice();"
+                 "calls.length=0;ins['hy-on'].value='true';ins['hy-caps'].value='';click('on');"
+                 "console.log(JSON.stringify({a,b,c:calls,on:F()}))")
+        self.assertEqual(r['a'], ['snapshot', 'apply:hype'])
+        self.assertEqual(r['b'], ['restore:' + json.dumps({'caption_style': 'bold', 'caption_color': '#FF0000', 'captions': True}, separators=(',', ':'))])
+        self.assertEqual(r['c'], ['apply:karaoke'])
+        self.assertEqual(r['on'], {'hype': False})
+
+    def test_rb_pane(self):
+        r = node(FIELDS + "const off=F.rbPane();click('on');const on=F.rbPane();console.log(JSON.stringify({off,on}))")
+        self.assertIn('Hype edit', r['off'])
+        self.assertNotIn('Medium', r['off'])
+        self.assertRegex(r['on'], r'class="rb-chip on" data-hyrb="level:medium"')
+        for text in ('Light', 'Max', 'Captions switched to Hype'):
+            self.assertIn(text, r['on'])
+
+    def test_wiring_present(self):
+        text = lambda n: (ROOT / n).read_text(encoding='utf-8')
+        extras = text('extras.js')
+        for line in ('if (window.HypeFields) Object.assign(o, window.HypeFields());', 'if (window.HypeFields) Object.assign(s, window.HypeFields());',
+                     'if (window.HypeFields) window.HypeFields.load(s);', 'snapshot:', 'restore:'):
+            self.assertIn(line, extras)
+        right = text('right-bar.js')
+        self.assertIn('HypeFields.rbPane(', right)
+        self.assertIn('HypeFields.rbEvent(', right)
+        self.assertIn('Hype edit (', text('creator-style.js'))
+        index = text('index.html')
+        for name in ('hypedraw', 'extras', 'right-bar', 'creator-style'):
+            self.assertRegex(index, r'/assets/' + name + r'\.js\?v=20261130-hy\w+')
+        for name in ('hypedraw.js', 'extras.js', 'right-bar.js', 'creator-style.js'):
+            out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

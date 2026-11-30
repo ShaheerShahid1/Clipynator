@@ -35,6 +35,7 @@
     const v = raw(), o = {};
     if (window.FrameFields) Object.assign(o, window.FrameFields());
     if (window.HeadFields) Object.assign(o, window.HeadFields());
+    if (window.HypeFields) Object.assign(o, window.HypeFields());
     if (v.template !== 'none') { o.template = v.template; o.tpl_name = v.tpl_name; o.tpl_handle = v.tpl_handle; }
     if (v.bg_mode) { o.bg_mode = v.bg_mode; o.bg_color = v.bg_color; o.bg_color2 = v.bg_color2; o.bg_dim = v.bg_dim; if (v.bg_mode === 'image' && v.bg_image) o.bg_image = v.bg_image; }
     if (v.padding > 0) { o.padding = v.padding; o.radius = v.radius; } else if (v.radius > 0 && v.bg_mode) { o.radius = v.radius; }
@@ -58,6 +59,7 @@
       s[k] = on[k] === undefined ? (k === 'template' ? 'none' : k === 'caption_anim' ? 'highlight' : '') : on[k];
     }
     if (window.HeadFields) Object.assign(s, window.HeadFields());
+    if (window.HypeFields) Object.assign(s, window.HypeFields());
     return s;
   }
   function setRange(id, outId, value, scale) { if ($(id)) $(id).value = value; if ($(outId)) $(outId).textContent = Math.round(Number($(id).value) * (scale || 1)); }
@@ -69,6 +71,7 @@
     fillStyleFields(s);
     if (window.FrameFields) window.FrameFields.load(s);
     if (window.HeadFields) window.HeadFields.load(s);
+    if (window.HypeFields) window.HypeFields.load(s);
   }
   function fillStyleFields(s) {
     for (const key of CAPTION_LOOK_KEYS) { const el = $('cl-' + key); if (el) el.value = s[key] === undefined || s[key] === null ? '' : s[key]; }
@@ -287,7 +290,29 @@
   }
   // a new video (app.js setSource) closes the saved clip being edited: the Shadow row drops its "Style" option again
   if (typeof setSource === 'function') { const prevSetSource = window.setSource; window.setSource = function () { const r = prevSetSource.apply(this, arguments); lookChanged(); return r; }; }
+  // the caption keys on the page now (Hype edit saves them before it switches the captions, and puts them back when it goes off)
+  function snapshotLook() {
+    const out = { caption_style: pageStyle() }, caps = $('captions');
+    if (caps) out.captions = !!caps.checked;
+    for (const key of BRAND_KEYS) { const v = brandValue(key); if (v !== '') out[key] = ['caption_size', 'caption_max_words'].includes(key) ? Number(v) : v; }
+    for (const key of CAPTION_LOOK_KEYS) { const v = lookValue(key); if (v !== '') out[key] = v; }
+    return out;
+  }
+  function restoreLook(c) {
+    if (!c || typeof c !== 'object') return false;
+    const choice = c.caption_style ? document.querySelector('.caption-choice[data-style="' + c.caption_style + '"]') : null;
+    applying = true;
+    try { if (choice) choice.click(); else if (c.caption_style) { try { style = c.caption_style; } catch (e) { /* no Create clips page */ } } } finally { applying = false; }
+    for (const key of BRAND_KEYS) { const el = $('brand-' + key); if (el) setBrand(el, key in c ? c[key] : ''); }
+    for (const key of CAPTION_LOOK_KEYS) setLook(key, key in c ? c[key] : '');
+    const caps = $('captions');
+    if (caps && typeof c.captions === 'boolean' && caps.checked !== c.captions) { caps.checked = c.captions; caps.dispatchEvent(new Event('change', { bubbles: true })); }
+    lookChanged();
+    lookNote('\u2713 Your captions are back.' + useNote());
+    return true;
+  }
   window.captionLook = {
+    snapshot: snapshotLook, restore: restoreLook,
     presetTiles, applyPreset, choose: chooseLook, shown, choices: choicesOf, label: choiceLabel, note: () => lastNote, matched: () => matchedPreset(),
     onChange: fn => { lookListeners.push(fn); }, retry: loadLookPresets,
     reveal() {

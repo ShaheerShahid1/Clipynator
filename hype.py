@@ -12,7 +12,7 @@ import excite
 import styling
 
 STYLE_KEYS = ('hype', 'hype_level', 'hype_famous', 'hype_music', 'hype_caps')        # saved in creator styles too
-CLIP_KEYS = ('hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_ai', 'hype_music_vol', 'hype_music_pts')     # one clip's edit only
+CLIP_KEYS = ('hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_ai', 'hype_music_vol', 'hype_music_pts', 'hype_music_start')     # one clip's edit only
 KEYS = STYLE_KEYS + CLIP_KEYS
 LEVELS = ('light', 'medium', 'max')
 KINDS = ('zoom', 'shake', 'flash', 'speed', 'emoji', 'whoosh')
@@ -203,6 +203,12 @@ def _music_vol(value):
     return round(_number(value, 0, VOL_MAX, 'The music volume must be between 0 and 200 %.'), 3)
 
 
+def _music_start(value):
+    if value is None:
+        return None
+    return round(_number(value, 0, MAX_AT, 'The music start must be between 0 and 600 seconds.'), 2)
+
+
 def _music_pts(value):
     """Music volume points [{at, vol}] sorted by time (the bed's volume runs in straight lines between them)."""
     if value is None:
@@ -290,11 +296,12 @@ def settings(body):
     ai = sanitize_ai(body.get('hype_ai'))
     music_vol = _music_vol(body.get('hype_music_vol'))
     music_pts = _music_pts(body.get('hype_music_pts'))
+    music_start = _music_start(body.get('hype_music_start'))
     if on is not True:
         return None
     return {'hype': True, 'hype_level': level, 'hype_famous': famous, 'hype_music': music, 'hype_caps': caps, 'hype_cues': cues,
             'hype_end': end, 'hype_stage': stage, 'hype_span': span, 'hype_ai': ai, 'hype_music_vol': music_vol,
-            'hype_music_pts': music_pts}
+            'hype_music_pts': music_pts, 'hype_music_start': music_start}
 
 
 # ---------------------------------------------------------------------------------------------------------------------------

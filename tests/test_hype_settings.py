@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 class Keys(unittest.TestCase):
     def test_keys(self):
         self.assertEqual(hype.STYLE_KEYS, ('hype', 'hype_level', 'hype_famous', 'hype_music', 'hype_caps'))
-        self.assertEqual(hype.CLIP_KEYS, ('hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_ai', 'hype_music_vol', 'hype_music_pts'))
+        self.assertEqual(hype.CLIP_KEYS, ('hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_ai', 'hype_music_vol', 'hype_music_pts', 'hype_music_start'))
         self.assertEqual(hype.KEYS, hype.STYLE_KEYS + hype.CLIP_KEYS)
         self.assertEqual(hype.LEVELS, ('light', 'medium', 'max'))
         self.assertEqual(hype.KINDS, ('zoom', 'shake', 'flash', 'speed', 'emoji', 'whoosh'))
@@ -71,6 +71,12 @@ class SoundControls(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 hype.settings({'hype': True, **bad})
 
+    def test_music_start(self):
+        self.assertEqual(hype.settings({'hype': True, 'hype_music_start': 42.257})['hype_music_start'], 42.26)
+        for bad in (-1, 601, 'x', True):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                hype.settings({'hype': True, 'hype_music_start': bad})
+
     def test_trim_moves_the_points(self):
         pts = [{'at': 1.0, 'vol': .5}, {'at': 4.0, 'vol': 1.2}, {'at': 9.0, 'vol': 0}]
         self.assertEqual(hype.trim_points(pts, 2.0, 6.0), [{'at': 2.0, 'vol': 1.2}])
@@ -88,7 +94,7 @@ class Settings(unittest.TestCase):
         self.assertEqual(hype.settings({'hype': True}), {
             'hype': True, 'hype_level': 'medium', 'hype_famous': False, 'hype_music': 'auto', 'hype_caps': None, 'hype_cues': None,
             'hype_end': None, 'hype_stage': None, 'hype_span': None, 'hype_ai': {'emoji': {}, 'stage': [], 'chat': []},
-            'hype_music_vol': None, 'hype_music_pts': None})
+            'hype_music_vol': None, 'hype_music_pts': None, 'hype_music_start': None})
 
     def test_on_values_kept(self):
         got = hype.settings({'hype': True, 'hype_level': 'max', 'hype_famous': True, 'hype_music': 'Night Drive.mp3',

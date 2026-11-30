@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import hype
 import hype_sounds
 
 try:
@@ -232,6 +233,28 @@ class Library(Temp):
         self.assertEqual(client.get('/hype/sound/basic/..%2F..%2Fapp.py').status_code, 404)
         self.assertEqual(client.get('/hype/sound/basic/none.wav').status_code, 404)
 
+
+    def test_music_routes(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        hype_sounds.ensure_basics(self.d)
+        funny = hype_sounds.sounds_dir(self.d) / 'music' / 'Funny'
+        funny.mkdir(parents=True)
+        shutil.copy(hype_sounds.path_of(self.d, 'basic/boom.wav'), funny / 'lol..track.wav')
+        words = [{'start': 0.5, 'end': 0.9, 'text': 'hahaha'}]
+        (self.d / 'clip1.json').write_text(json.dumps({'settings': {'id': 'src', 'start': 3, 'words': words}}), encoding='utf-8')
+        app = FastAPI()
+        hype_sounds.attach(app, self.d)
+        client = TestClient(app)
+        self.assertEqual(client.get('/hype/music_pick', params={'file': 'clip1'}).json(), {'track': 'Funny/lol..track.wav'})
+        want = hype_sounds.music_for(self.d, 'auto', hype.seed({'id': 'src', 'start': 3}), hype.mood(words))
+        self.assertEqual(Path(want).name, 'lol..track.wav')                       # the same pick as the export
+        self.assertEqual(client.get('/hype/music_pick', params={'file': 'clip1', 'choice': 'none'}).json(), {'track': None})
+        self.assertEqual(client.get('/hype/music_pick', params={'file': '../x'}).status_code, 404)
+        self.assertEqual(client.get('/hype/music_pick', params={'file': 'nope'}).status_code, 404)
+        self.assertEqual(client.get('/hype/music/Funny/lol..track.wav').status_code, 200)
+        for bad in ('Funny/..%2F..%2Fclip1.json', 'Funny/missing.wav', '..%2Fclip1.json'):
+            self.assertEqual(client.get('/hype/music/' + bad).status_code, 404, bad)
 
 class Pick(unittest.TestCase):
     LIB = [{'file': f'm/{i}.wav', 'tags': ['laugh'] if i % 2 else ['shock'], 'famous': i % 3 == 0} for i in range(12)]

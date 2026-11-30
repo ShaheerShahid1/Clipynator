@@ -4,7 +4,7 @@
 // captions.py (tested from node against Python). editor.js calls in through one-line hooks and exposes window.EditorApi.
 (function () {
   const STYLE_KEYS = ['hype', 'hype_level', 'hype_famous', 'hype_music', 'hype_caps'];
-  const CLIP_KEYS = ['hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_music_vol', 'hype_music_pts'];
+  const CLIP_KEYS = ['hype_cues', 'hype_end', 'hype_stage', 'hype_span', 'hype_music_vol', 'hype_music_pts', 'hype_music_start'];
   const LEVELS = ['light', 'medium', 'max'];
   const KINDS = ['zoom', 'shake', 'flash', 'speed', 'emoji', 'whoosh'];
   const EMOJI = ['😂', '💀', '😭', '❤️', '🔥', '🥹'];
@@ -12,7 +12,8 @@
   const ACCENTS = ['#39FF14', '#FFE600', '#39FF14', '#FF4FD8', '#39FF14', '#FF3B3B'];          // captions.HYPE_ACCENTS
   const DUR = { zoom: .87, shake: .4, flash: .15, speed: .35, emoji: .9, whoosh: .4 };
   const END_CARD = 1.2, MAX_CUES = 60, MIN_GAP = 1.2;
-  const VOL_MAX = 2, CUT_MIN = .05, CUT_MAX = 2.5, MAX_POINTS = 20;          // hype.VOL_MAX, CUT_MIN / CUT_MAX, MAX_POINTS                       // hype.MIN_GAP
+  const VOL_MAX = 2, CUT_MIN = .05, CUT_MAX = 2.5, MAX_POINTS = 20;
+  const MUSIC_BED = .35;        // hype_sounds.MUSIC_VOLUME: the preview plays the bed at about the export's level (not ducked)          // hype.VOL_MAX, CUT_MIN / CUT_MAX, MAX_POINTS                       // hype.MIN_GAP
   const BASICS = ['whoosh', 'swish', 'boom', 'bass', 'impact', 'zoomin', 'camera', 'glitch', 'riser', 'ding', 'pop', 'sting'];   // hype_sounds.BASICS: generated into data/sounds/basic
   const SOUND_TAGS = { zoom: ['zoomin', 'boom'], shake: ['bass', 'impact', 'boom'], flash: ['camera', 'flash'], speed: ['swish', 'whoosh'],
     whoosh: ['whoosh', 'swish'], end: ['sting', 'ding'] };
@@ -163,6 +164,8 @@
     st.hype_span = s.hype_span != null && isFinite(Number(s.hype_span)) ? Number(s.hype_span) : null;
     st.hype_music_vol = s.hype_music_vol != null && isFinite(Number(s.hype_music_vol)) ? clamp(Number(s.hype_music_vol), 0, VOL_MAX) : null;
     st.hype_music_pts = Array.isArray(s.hype_music_pts) ? s.hype_music_pts.filter(isObj).map(cleanPoint).sort(byAt) : null;
+    st.hype_music_start = s.hype_music_start != null && isFinite(Number(s.hype_music_start)) ? clamp(Number(s.hype_music_start), 0, 600) : null;
+    bed.want = ''; bed.track = null; stopBed();
     loadedOn = st.hype;
     selected = -1; placing = false; placeErr = ''; placeSeq++; replay = null; cardShown = false;
     edited = { cues: false, end: false, stage: false, music: false }; loadedCues = cuesSig(st.hype_cues); loadedEnd = JSON.stringify(st.hype_end);
@@ -215,6 +218,7 @@
     if (!cut && Array.isArray(st.hype_stage)) out.hype_stage = st.hype_stage.filter(x => x.at < L).slice(0, 3).map(cleanStage);
     if (st.hype_music_vol != null) out.hype_music_vol = round3(clamp(Number(st.hype_music_vol), 0, VOL_MAX));
     if (Array.isArray(st.hype_music_pts)) out.hype_music_pts = st.hype_music_pts.slice(0, MAX_POINTS).map(cleanPoint);
+    if (st.hype_music_start != null) out.hype_music_start = Math.round(clamp(Number(st.hype_music_start), 0, 600) * 100) / 100;
     return out;
   }
   // a creator style gets only the style keys
@@ -265,6 +269,42 @@
   // a slow frame is never that long) plays nothing
   function stopSounds() {
     for (const a of snd.cache.values()) { try { a.pause(); } catch (e) { /* gone */ } }
+  }
+  // ---------- the music bed in the preview: GET /hype/music_pick says which track the clip's choice plays (Auto: the same pick as
+  // the export), then one <audio> follows the video: from hype_music_start + the playhead, at the bed volume x the music volume x
+  // the volume point level there. Paused with the video; re-synced when it drifts more than .3 s.
+  const bed = { want: '', track: null, audio: null, loading: false, listening: false };
+  function stopBed() { bed.listening = false; if (bed.audio) { try { bed.audio.pause(); } catch (e) { /* gone */ } } }
+  function resolveBed(st) {
+    const a = api(), file = a && typeof a.file === 'function' ? a.file() : '', key = file + '|' + music(st);
+    if (!file || key === bed.want || typeof fetch !== 'function') return;
+    bed.want = key; bed.track = null; stopBed();
+    if (music(st) === 'none') { redrawPane(st); return; }
+    bed.loading = true;
+    fetch('/hype/music_pick?file=' + encodeURIComponent(file) + '&choice=' + encodeURIComponent(music(st)))
+      .then(r => (r && r.ok ? r.json() : { track: null })).then(j => {
+        if (bed.want !== key) return;
+        bed.loading = false; bed.track = j && typeof j.track === 'string' ? j.track : null;
+        if (bed.audio) { try { bed.audio.pause(); } catch (e) { /* gone */ } }
+        bed.audio = bed.track && typeof Audio === 'function' ? new Audio('/hype/music/' + bed.track.split('/').map(encodeURIComponent).join('/')) : null;
+        if (bed.audio && typeof bed.audio.addEventListener === 'function') bed.audio.addEventListener('loadedmetadata', () => redrawPane(current(null)));
+        redrawPane(current(null));
+      }).catch(() => { if (bed.want === key) { bed.loading = false; redrawPane(current(null)); } });
+  }
+  function musicStart(st) { return st && st.hype_music_start != null ? Number(st.hype_music_start) : 0; }
+  function bedSync(st, vt, playing) {
+    resolveBed(st);
+    const a = bed.audio;
+    if (!a) return;
+    if (!playing && bed.listening) return;                     // "Listen" plays the track on its own while the video is paused
+    if (!playing || music(st) === 'none') { if (!a.paused) stopBed(); return; }
+    bed.listening = false;
+    const vol = st.hype_music_vol != null ? Number(st.hype_music_vol) : 1;
+    a.volume = clamp(MUSIC_BED * vol * musicLevel(st, vt), 0, 1);
+    let want = musicStart(st) + vt;
+    if (isFinite(a.duration) && a.duration > 0) want %= a.duration;          // the export loops the track too
+    if (a.paused || Math.abs(a.currentTime - want) > .3) { try { a.currentTime = want; } catch (e) { /* not loaded yet */ } }
+    if (a.paused) { try { const r = a.play(); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch (e) { /* blocked */ } }
   }
   function cueSounds(st, vt, playing) {
     if (!playing) {
@@ -466,11 +506,12 @@
       } else if ((b = t.closest('[data-hysoundreset]'))) editCue(st, Number(b.dataset.hysoundreset), commit, c => { delete c.vol; delete c.cut; });
       else if ((b = t.closest('[data-hy]'))) {
         const k = b.dataset.hy;
-        if (k === 'mpadd') {
+        if (k === 'mlisten') { const a = bed.audio; if (a) { if (a.paused) { bed.listening = true; try { a.currentTime = musicStart(st); a.volume = clamp(MUSIC_BED * 2, 0, 1); const r = a.play(); if (r && r.catch) r.catch(() => {}); } catch (e) { /* blocked */ } } else stopBed(); } }
+        else if (k === 'mpadd') {
           const L = len(), at = round3(clamp(curVt, 0, L)), pts = (st.hype_music_pts || []).slice();
           if (pts.length >= MAX_POINTS) { placeErr = 'At most ' + MAX_POINTS + ' music volume points.'; redrawPane(st); }
           else editPoints(st, commit, list => list.filter(q => Math.abs(q.at - at) > .05).concat([{ at, vol: musicLevel(st, at) }]));
-        } else if (k === 'mvreset') { edited.music = true; commit(() => { st.hype_music_vol = 1; st.hype_music_pts = []; }); }      // sent, so saved ones go too
+        } else if (k === 'mvreset') { edited.music = true; commit(() => { st.hype_music_vol = 1; st.hype_music_pts = []; st.hype_music_start = 0; }); }      // sent, so saved ones go too
         else if (k === 'replace') replace(st);
         else if (k === 'preview-end') { startReplay(); play(defaultSound(st, 'end')); }
       }
@@ -503,6 +544,7 @@
       if (k === 'on') { if (t.checked && st.hype !== true) switchOn(st, commit); else if (!t.checked && st.hype === true) switchOff(st, commit); }
       else if (k === 'famous') { const v = !!t.checked; if (v !== (st.hype_famous === true)) { commit(() => { st.hype_famous = v; }); replace(st); } }
       else if (k === 'music') { const v = String(t.value || 'auto'); if (v !== music(st)) commit(() => { st.hype_music = v; }); }
+      else if (k === 'mstart') { const v = Math.round(clamp(Number(t.value), 0, 600) * 100) / 100; edited.music = true; commit(() => { st.hype_music_start = v; }); }
       else if (k === 'mvol') { const v = round3(clamp(Number(t.value) / 100, 0, VOL_MAX)); edited.music = true; commit(() => { st.hype_music_vol = v; }); }
       else if (k === 'endtext') {
         const v = textField(t.value, 30), end = isObj(st.hype_end) ? st.hype_end : { text: '', emoji: '' };
@@ -643,14 +685,20 @@
   function musicControls(st) {
     if (music(st) === 'none') return '';
     const vol = st.hype_music_vol != null ? Number(st.hype_music_vol) : 1, pts = Array.isArray(st.hype_music_pts) ? st.hype_music_pts : [];
-    let h = '<div class="hy-snd"><label>Music volume <input type="range" data-hy="mvol" min="0" max="200" step="5" value="' + Math.round(vol * 100) + '" aria-label="Music volume"><b>' + pct(vol) + '</b></label></div>';
+    const dur = bed.audio && isFinite(bed.audio.duration) && bed.audio.duration > 0 ? bed.audio.duration : 0, start = musicStart(st);
+    const name = bed.track ? stem(bed.track) + (bed.track.includes('/') ? ' · ' + bed.track.split('/')[0] : '') : '';
+    let h = '<p class="hy-hint hy-now">' + (bed.loading ? 'Finding the track…' : name ? '♪ ' + esc(name) : 'No music track found.') + '</p>';
+    if (bed.track) h += '<div class="hy-snd"><label>Starts at <input type="range" data-hy="mstart" min="0" max="' + Math.max(1, Math.floor(dur || Math.max(60, start + 30))) +
+      '" step="0.5" value="' + start + '" aria-label="Where the music starts"><b>' + fmt(start) + '</b></label>' +
+      '<button type="button" class="mini-btn" data-hy="mlisten" title="Listen to the music from the start point">▶ / ❚❚ Listen</button></div>';
+    h += '<div class="hy-snd"><label>Music volume <input type="range" data-hy="mvol" min="0" max="200" step="5" value="' + Math.round(vol * 100) + '" aria-label="Music volume"><b>' + pct(vol) + '</b></label></div>';
     if (pts.length) h += '<div class="hy-cues hy-mpts">' + pts.map((q, k) => '<div class="hy-cue">' +
       '<button type="button" class="mini-btn hy-at" data-hympsel="' + k + '" title="Jump here">' + fmt(q.at) + '</button>' +
       '<input type="range" data-hympvol="' + k + '" min="0" max="200" step="5" value="' + Math.round(q.vol * 100) + '" aria-label="Music volume here"><b class="hy-pct">' + pct(q.vol) + '</b>' +
       '<button type="button" class="mini-btn" data-hympdel="' + k + '" title="Remove this point" aria-label="Remove">✕</button></div>').join('') + '</div>';
     h += '<div class="ed-row"><button type="button" class="mini-btn" data-hy="mpadd" title="Set the music\u2019s volume from this moment on">+ Volume point at playhead</button>' +
-      (vol !== 1 || pts.length ? '<button type="button" class="mini-btn" data-hy="mvreset">Reset music volume</button>' : '') + '</div>';
-    if (!pts.length) h += '<p class="hy-hint">Add points to make the music louder or quieter at chosen moments; it changes smoothly between them.</p>';
+      (vol !== 1 || pts.length || start ? '<button type="button" class="mini-btn" data-hy="mvreset">Reset music volume</button>' : '') + '</div>';
+    if (!pts.length) h += '<p class="hy-hint">Plays with the preview. Add points to make the music louder or quieter at chosen moments; it changes smoothly between them.</p>';
     return h;
   }
   // the stage directions (*STARTS RECORDING*): text, time ± 0.25 s, delete. Shown only when the clip has some.
@@ -800,9 +848,9 @@
   }
   function paint(ctx, st, vt, W, H, playing) {
     curVt = vt; cardShown = false;
-    if (!st || st.hype !== true) { snd.playing = false; snd.last = vt; drawTimeline(); return; }
+    if (!st || st.hype !== true) { snd.playing = false; snd.last = vt; stopBed(); drawTimeline(); return; }
     const cues = cueList(st), L = len();
-    cueSounds(st, vt, playing);
+    cueSounds(st, vt, playing); bedSync(st, vt, playing);
     ctx.save(); ctx.scale(W / 1080, H / 1920);
     for (const c of cues) if (c.kind === 'flash' && inside(c, vt)) { ctx.fillStyle = hexA(c.color || FLASH_COLOURS[0], FX.FLASH_ALPHA); ctx.fillRect(0, 0, 1080, 1920); }
     let n = 0;

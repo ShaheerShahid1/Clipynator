@@ -315,9 +315,9 @@ def path_of(data, file):
 SOUND_MAX = 2.5          # a cue sound plays at most this long
 SOUND_FADE = .15
 SOUND_VOLUME = .8
-MUSIC_VOLUME = .10       # -20 dB under the voice, then ducked by the voice
+MUSIC_VOLUME = .35       # the bed ends about 10 dB under the voice once ducked (was .10 / ratio 6: 22 dB under, inaudible)
 MUSIC_FADE = .8
-DUCK = 'sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350'
+DUCK = 'sidechaincompress=threshold=0.06:ratio=2.5:attack=15:release=350'
 _STEREO = 'aresample=48000,aformat=channel_layouts=stereo'
 
 
@@ -336,12 +336,12 @@ def music_volume_expr(points, base=MUSIC_VOLUME):
 
 
 def audio_graph(cues, duration, source, has_audio, data, add_input, *, music=None, out_duration=None, end_at=None, seed='',
-                music_vol=None, music_pts=None):
+                music_vol=None, music_pts=None, music_start=None):
     """filter_complex piece that mixes the cue sounds (and the music bed, ducked under the voice) over `source` into [hype_mix].
     Each cue sound is cut where the next sounded cue starts or the output ends (2.5 s at most) and faded out inside that, so
     nothing is chopped by -t; `end_at` adds the ending card's
     sting. A cue's own 'cut' (s) shortens its sound and 'vol' (0..2) scales it; `music_vol` scales the bed and `music_pts` (volume
-    points) shape it over time, before the ducking. A cue whose sound is missing or does not play stays silent. '' when there is
+    points) shape it over time, before the ducking; `music_start` (s) is where in the track the bed begins. A cue whose sound is missing or does not play stays silent. '' when there is
     nothing to add."""
     lib = library(data) if data is not None else []
     seconds = {e['file']: e['seconds'] for e in lib}
@@ -406,8 +406,9 @@ def audio_graph(cues, duration, source, has_audio, data, add_input, *, music=Non
     if music is not None:
         i = add_input(['-stream_loop', '-1', '-i', str(music)])
         base = MUSIC_VOLUME * (1.0 if music_vol is None else float(music_vol))
-        level = f'volume={base:.2f}' if not music_pts else f"volume='{music_volume_expr(music_pts, base)}':eval=frame"
-        parts.append(f'[{i}:a]{_STEREO},atrim=0:{out:.3f},asetpts=PTS-STARTPTS,{level},'
+        level = f'volume={round(base, 3):g}' if not music_pts else f"volume='{music_volume_expr(music_pts, base)}':eval=frame"
+        skip = max(0.0, float(music_start or 0))
+        parts.append(f'[{i}:a]{_STEREO},atrim={skip:g}:{skip + out:.3f},asetpts=PTS-STARTPTS,{level},'
                      f'afade=t=out:st={max(0.0, out - MUSIC_FADE):.3f}:d={MUSIC_FADE}[hymu]')
         parts.append(f'[hymu][hysc]{DUCK}[hymd]')
         mix.append('[hymd]')
@@ -423,6 +424,33 @@ def attach(app, data):
     def sounds():
         ensure_basics(data)
         return {'sounds': library(data), 'music': music_tracks(data)}
+
+    @app.get('/hype/music/{name:path}')
+    def music_file(name: str):
+        path = _music_path(data, name)
+        if path is None:
+            raise HTTPException(404, 'Music not found.')
+        return FileResponse(path)
+
+    @app.get('/hype/music_pick')
+    def music_pick(file: str, choice: str = 'auto'):
+        """The track a clip's music choice plays (Auto picks by the clip's mood and seed, exactly as its export will):
+        {'track': 'Mood/file.mp3' or None}."""
+        import re
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', file or ''):
+            raise HTTPException(404, 'Clip not found.')
+        try:
+            settings = json.loads((Path(data) / (file + '.json')).read_text(encoding='utf-8')).get('settings') or {}
+        except (OSError, ValueError):
+            raise HTTPException(404, 'Clip not found.')
+        words = settings.get('words') if isinstance(settings.get('words'), list) else []
+        path = music_for(data, choice if isinstance(choice, str) and choice else 'auto', hype.seed(settings), hype.mood(words))
+        if path is None:
+            return {'track': None}
+        try:
+            return {'track': Path(path).resolve().relative_to((sounds_dir(data) / 'music').resolve()).as_posix()}
+        except (OSError, ValueError):
+            return {'track': None}
 
     @app.get('/hype/sound/{pack}/{name}')
     def sound(pack: str, name: str):

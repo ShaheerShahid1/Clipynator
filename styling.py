@@ -449,7 +449,8 @@ class Plan:
         music = None if self.music else hype.music_for_clip(self.data, self.hype, self.hype_words or [], self.hype_seed)
         return hype_sounds.audio_graph(self.hype_parts['hype_cues'], duration, source, getattr(self, 'has_audio', True), self.data,
                                        self.add_input, music=music, out_duration=out_duration, end_at=end_at, seed=self.hype_seed,
-                                       music_vol=(self.hype or {}).get('hype_music_vol'), music_pts=(self.hype or {}).get('hype_music_pts'))
+                                       music_vol=(self.hype or {}).get('hype_music_vol'), music_pts=(self.hype or {}).get('hype_music_pts'),
+                                       music_start=(self.hype or {}).get('hype_music_start'))
 
 
 def plan(body, data):

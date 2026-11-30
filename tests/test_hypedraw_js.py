@@ -23,8 +23,8 @@ NODE = shutil.which('node') or 'C:/Program Files/nodejs/node.exe'
 PRELUDE = ("const fs=require('fs'),vm=require('vm');const presets=[],touched=[],fetched=[],audio=[],commits=[],L={};"
            "const ctx={window:{},document:{addEventListener(t,f){(L[t]=L[t]||[]).push(f);}},console,setTimeout,clearTimeout,Promise,"
            "fetch:async(url,o)=>{fetched.push([url,o&&o.body?JSON.parse(o.body):null]);return {ok:true,json:async()=>(globalThis.REPLY||{})};},"
-           "Audio:function(src){audio.push('new:'+src);this.src=src;this.play=()=>{audio.push('play:'+src);return Promise.resolve();};"
-           "this.pause=()=>audio.push('pause:'+src);}};"
+           "Audio:function(src){audio.push('new:'+src);this.src=src;this.paused=true;this.play=()=>{this.paused=false;audio.push('play:'+src);return Promise.resolve();};"
+           "this.pause=()=>{this.paused=true;audio.push('pause:'+src);};}};"
            "vm.createContext(ctx);vm.runInContext(fs.readFileSync(FILE,'utf8'),ctx);const D=ctx.window.HypeDraw;"
            "let LEN=10,CUR=null;ctx.window.EditorApi={length:()=>LEN,file:()=>'clip1',state:()=>CUR,"
            "applyPreset:n=>{presets.push(n);if(n==='hype'&&CUR){CUR.caption_style='hype';CUR.captions=true;}},touch:k=>touched.push(k),"
@@ -202,6 +202,25 @@ class HypeDrawJs(unittest.TestCase):
         self.assertEqual(hs['hype_music_pts'], [{'at': 0, 'vol': .2}])
         self.assertEqual(hs['hype_music_vol'], .6)
         self.assertEqual(hype.settings({**after, 'hype_cues': [cut]})['hype_cues'][0]['cut'], .4)
+
+    def test_music_preview_and_start(self):
+        got = node(EVENT + 'globalThis.REPLY={track:"Happy/love me again.MP3"};'
+                   'const s={caption_style:"hype",captions:true};CUR=s;D.load(s,{hype:true,hype_cues:' + json.dumps(CUES) + ',hype_span:10,hype_music_start:4},{});'
+                   'const ctx2={save(){},restore(){},scale(){},fillRect(){},fillText(){},measureText(){return {width:10};},translate(){},beginPath(){},moveTo(){},lineTo(){},closePath(){},fill(){}};'
+                   'D.paint(ctx2,s,1.0,540,960,true);'
+                   'later(()=>{D.paint(ctx2,s,1.5,540,960,true);const r=[fetched.map(f=>f[0]),audio.slice(),D.pane(s,{})];'
+                   'D.event(ev({dataset:{hy:"mstart"},type:"range",value:"30.5"},"change"),s,commit,()=>{});r.push(D.changes(s).hype_music_start);'
+                   'D.paint(ctx2,s,2.0,540,960,false);r.push(audio.slice(-1)[0]);'
+                   'console.log(JSON.stringify(r));});')
+        urls, audio, pane, start, last = got
+        self.assertIn('/hype/music_pick?file=clip1&choice=auto', urls)
+        self.assertIn('new:/hype/music/Happy/love%20me%20again.MP3', audio)
+        self.assertIn('play:/hype/music/Happy/love%20me%20again.MP3', audio)      # plays along with the preview
+        self.assertIn('♪ love me again · Happy', pane)
+        self.assertIn('data-hy="mstart"', pane)
+        self.assertEqual(start, 30.5)
+        self.assertEqual(last, 'pause:/hype/music/Happy/love%20me%20again.MP3')   # paused with the video
+        self.assertEqual(hype.settings({'hype': True, 'hype_music_start': start})['hype_music_start'], 30.5)
 
     def test_cue_edits(self):
         lib = {'sounds': [{'file': 'basic/boom.wav', 'name': 'boom', 'tags': ['boom'], 'famous': False},

@@ -153,9 +153,9 @@ class AudioGraph(Base):
         g, rec = self.graph(music=music)
         self.assertEqual(rec.args[-1], ['-stream_loop', '-1', '-i', str(music)])
         self.assertIn('[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[hyv][hysc]', g)
-        self.assertIn('[3:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:10.000,asetpts=PTS-STARTPTS,volume=0.10,'
+        self.assertIn('[3:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:10.000,asetpts=PTS-STARTPTS,volume=0.35,'
                       'afade=t=out:st=9.200:d=0.8', g)
-        self.assertIn('[hysc]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350', g)
+        self.assertIn('[hysc]sidechaincompress=threshold=0.06:ratio=2.5:attack=15:release=350', g)
         self.assertTrue(g.endswith('amix=inputs=5:duration=first:normalize=0[hype_mix]'), g)
 
         self.assertEqual(self.graph(cues=[])[0], '')
@@ -230,7 +230,7 @@ class Export(Base):
         fc = self.fc(got)
         self.assertIn('[hype_mix]', fc)
         self.assertIn('loudnorm=I=-9.0', fc)
-        self.assertIn('sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350', fc)
+        self.assertIn('sidechaincompress=threshold=0.06:ratio=2.5:attack=15:release=350', fc)
         self.assertNotIn('loudnorm=I=-14.0', fc)
         cues = got['settings']['hype_cues']
         self.assertIsInstance(cues, list)
@@ -321,10 +321,21 @@ class SoundControlsGraph(unittest.TestCase):
         music = self.d / 'm.wav'
         shutil.copy(hype_sounds.path_of(self.d, 'basic/boom.wav'), music)
         g = self.graph([], music=music, music_vol=1.5)
-        self.assertIn(',volume=0.15,afade', g)
+        self.assertIn(',volume=0.525,afade', g)                                  # .35 x 1.5
         g = self.graph([], music=music, music_pts=[{'at': 2.0, 'vol': 1.0}, {'at': 4.0, 'vol': 0.0}])
-        self.assertIn("volume='0.1000*(if(lt(t,2.000),1.000,if(lt(t,4.000),1.000+(0.000-1.000)*(t-2.000)/2.000,0.000)))':eval=frame", g)
+        self.assertIn("volume='0.3500*(if(lt(t,2.000),1.000,if(lt(t,4.000),1.000+(0.000-1.000)*(t-2.000)/2.000,0.000)))':eval=frame", g)
         self.assertLess(g.index("eval=frame"), g.index('sidechaincompress'))                       # shaped before the ducking
+
+    def test_music_start(self):
+        music = self.d / 'm.wav'
+        shutil.copy(hype_sounds.path_of(self.d, 'basic/boom.wav'), music)
+        g = self.graph([], music=music, music_start=12.5)
+        self.assertIn('atrim=12.5:22.500,asetpts=PTS-STARTPTS', g)                # 10 s of the track from 12.5 s
+        self.assertIn('atrim=0:10.000,asetpts', self.graph([], music=music))
+
+    def test_music_is_audible_under_the_voice(self):
+        self.assertEqual(hype_sounds.MUSIC_VOLUME, .35)            # measured: the bed ends ~10 dB under a -12 LUFS voice (was 22)
+        self.assertIn('ratio=2.5', hype_sounds.DUCK)
 
     def test_expression_matches_the_points(self):
         pts = [{'at': 1.0, 'vol': .5}, {'at': 3.0, 'vol': 1.5}, {'at': 5.0, 'vol': 0}]

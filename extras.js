@@ -614,3 +614,18 @@
     };
   }
 })();
+
+// "Half + half" in Create clips: the streamer on the top half and the game on the bottom half of a 3:4 frame (stack, face size 50 %)
+(function () {
+  const btn = document.getElementById('half-half');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const aspect = document.getElementById('aspect'), top = document.getElementById('top');
+    if (aspect) { aspect.value = 'threefour'; aspect.dispatchEvent(new Event('change', { bubbles: true })); }
+    if (top) { top.value = '50'; top.dispatchEvent(new Event('input', { bubbles: true })); top.dispatchEvent(new Event('change', { bubbles: true })); }
+    const stack = document.querySelector('[data-layout=stack]');
+    if (stack) stack.click();
+    const note = document.getElementById('preset-note');
+    if (note) note.textContent = 'Half + half: streamer on top, game below, 3:4. Draw both boxes in step 03 if they need fixing.';
+  });
+})();

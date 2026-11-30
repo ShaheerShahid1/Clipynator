@@ -24,6 +24,9 @@
     softneon: ['Soft neon', 'color:#e9fbff;font-weight:800;text-transform:uppercase;-webkit-text-stroke:1px #0a2a44;paint-order:stroke fill', 'color:#39f3ff;text-shadow:0 0 6px #39f3ff'],
     hype: ['Hype', 'color:#fff;font-weight:900;text-transform:uppercase;text-shadow:2px 3px 4px rgba(0,0,0,.6)', 'color:#39ff14;font-style:italic;text-shadow:0 0 8px #39ff14'],
   };
+  // "Half + half": the streamer on the top half and the game on the bottom half of a 3:4 frame (the squarish Shorts look)
+  const HALF = { top: .5, aspect: 'threefour' };
+  const isHalf = s => !!s && s.layout === 'stack' && Number(s.top) === HALF.top && s.aspect === HALF.aspect;
   const LAYOUTS = [['stack', 'Face + game'], ['bottom', 'Game + face'], ['blur', 'Blurred'], ['fill', 'Fill'], ['game', 'Game only'], ['pip_tl', 'Cam ↖'], ['pip_tr', 'Cam ↗'], ['pip_bl', 'Cam ↙'], ['pip_br', 'Cam ↘'], ['circle', 'Circle'], ['side', 'Side by side']];
   function layoutSvg(id) {
     const g = '#4a4a5a', c = '#ff3d6e';
@@ -682,6 +685,7 @@
       pane.innerHTML = captionsPane();
     } else if (tab === 'framing') {
       pane.innerHTML = '<h4>Layout</h4><div class="ed-lays">' + LAYOUTS.map(([k, n]) => '<button type="button" class="ed-lay' + (st.layout === k ? ' on' : '') + '" data-layout="' + k + '">' + layoutSvg(k) + '<small>' + n + '</small></button>').join('') + '</div>' +
+        '<div class="ed-row">' + chip('data-halfhalf="1" title="Streamer on the top half, game on the bottom half, 3:4"', '▣ Half + half', isHalf(st)) + '</div>' +
         '<h4>Camera and game boxes: drag a box, drag its corner to resize</h4><div class="ed-framewrap"><canvas id="ed-frame" class="ed-frame"></canvas></div>' +
         '<h4>Shape</h4><div class="ed-row">' + ASPECTS.map(([k, n]) => chip('data-aspect="' + k + '"', n, st.aspect === k)).join('') + '</div>' +
         '<h4>Export for</h4><div class="ed-row">' + PRESETS.map(([k, n]) => chip('data-preset="' + k + '"', n, st.preset === k)).join('') + '</div><p class="muted">' + presetNote() + '</p>';
@@ -748,6 +752,7 @@
     }
     else if ((b = q('[data-style]'))) commit(() => { st.caption_style = b.dataset.style; });
     else if ((b = q('[data-layout]'))) commit(() => { st.layout = b.dataset.layout; });
+    else if ((b = q('[data-halfhalf]'))) commit(() => { st.layout = 'stack'; st.top = HALF.top; st.aspect = HALF.aspect; });
     else if ((b = q('[data-size]'))) commit(() => { st.caption_size = b.dataset.size ? Number(b.dataset.size) : ''; });
     else if ((b = q('[data-words]'))) commit(() => { st.caption_max_words = Number(b.dataset.words); });
     else if ((b = q('[data-font]'))) commit(() => { st.caption_font = b.dataset.font; });

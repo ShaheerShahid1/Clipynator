@@ -22,6 +22,7 @@
     bold: ['Impact', 'color:#fff;font-weight:900;text-transform:uppercase;font-family:Impact,sans-serif', 'color:#ffe14a'], hormozi: ['Hormozi', 'color:#fff;font-weight:900;text-transform:uppercase', 'color:#3ddc84'],
     mrbeast: ['MrBeast', 'color:#fff;font-weight:900;-webkit-text-stroke:3px #000;paint-order:stroke fill;text-transform:uppercase', 'color:#ff3d3d'], clean: ['Clean', 'color:#fff;font-weight:500', 'font-weight:800'],
     softneon: ['Soft neon', 'color:#e9fbff;font-weight:800;text-transform:uppercase;-webkit-text-stroke:1px #0a2a44;paint-order:stroke fill', 'color:#39f3ff;text-shadow:0 0 6px #39f3ff'],
+    hype: ['Hype', 'color:#fff;font-weight:900;text-transform:uppercase;-webkit-text-stroke:1px #000;paint-order:stroke fill;text-shadow:0 0 6px rgba(255,255,255,.7)', 'color:#b266ff;text-shadow:0 0 8px #b266ff'],
   };
   const LAYOUTS = [['stack', 'Face + game'], ['bottom', 'Game + face'], ['blur', 'Blurred'], ['fill', 'Fill'], ['game', 'Game only'], ['pip_tl', 'Cam ↖'], ['pip_tr', 'Cam ↗'], ['pip_bl', 'Cam ↙'], ['pip_br', 'Cam ↘'], ['circle', 'Circle'], ['side', 'Side by side']];
   function layoutSvg(id) {
@@ -40,7 +41,7 @@
     'Arial', 'Arial Black', 'Impact', 'Verdana', 'Georgia', 'Nirmala UI', 'DejaVu Sans', 'Liberation Sans'];
   // same as captions.STYLE_FONTS, so the live preview uses the font the export burns in
   const STYLE_FONT = { gta: 'Bangers', bold: 'Montserrat Black', hormozi: 'Montserrat Black', mrbeast: 'Luckiest Guy', karaoke: 'Poppins Black', tiktok: 'Poppins ExtraBold',
-    pill: 'Poppins ExtraBold', oneword: 'Anton', cine: 'Poppins SemiBold', boxed: 'Poppins ExtraBold', outlined: 'Archivo Black', comic: 'Bangers', clean: 'Poppins SemiBold', softneon: 'Poppins ExtraBold' };
+    pill: 'Poppins ExtraBold', oneword: 'Anton', cine: 'Poppins SemiBold', boxed: 'Poppins ExtraBold', outlined: 'Archivo Black', comic: 'Bangers', clean: 'Poppins SemiBold', softneon: 'Poppins ExtraBold', hype: 'Poppins Black' };
   const COLORS = ['#FFFFFF', '#FFE14A', '#FF3D6E', '#4FF0FF', '#3DDC84', '#FF8A00', '#A66BFF', '#000000'];
   const SIZES = [['S', 44], ['M', 58], ['L', 74], ['XL', 92]];
   const LOOKS = [['Normal', 0, 1, 1, 0], ['Vivid', .02, 1.15, 1.35, .3], ['Bright', .1, 1.05, 1.1, .1], ['Moody', -.08, 1.2, .85, .2], ['Sharp', 0, 1.1, 1, .9]];
@@ -49,10 +50,10 @@
   // caption_look.KEYS: the newer look options. '' = not set (the style's own look). A clip only gets one of these on Export when
   // you changed it here (st.touched) or it already had it, so re-editing an old clip for something else keeps its look.
   const LOOK_KEYS = ['caption_lines', 'caption_case', 'caption_width', 'caption_outline_w', 'caption_shadow', 'caption_shadow_d',
-    'caption_bg', 'caption_bg_c', 'caption_bg_a', 'caption_hl', 'caption_in', 'caption_reveal'];
+    'caption_bg', 'caption_bg_c', 'caption_bg_a', 'caption_hl', 'caption_in', 'caption_reveal', 'caption_star'];
   const LOOK_NUM = new Set(['caption_lines', 'caption_width', 'caption_outline_w', 'caption_shadow_d', 'caption_bg_a']);
   // caption_look.PRESETS names, in the mockup's order; the values come from GET /captions/presets
-  const CAPTION_PRESETS = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['bold', 'Bold pop'], ['boxed', 'Boxed line'], ['clean', 'Clean'], ['softneon', 'Soft neon'], ['comic', 'Comic']];
+  const CAPTION_PRESETS = [['karaoke', 'Karaoke'], ['tiktok', 'TikTok'], ['pill', 'Pill'], ['bold', 'Bold pop'], ['boxed', 'Boxed line'], ['clean', 'Clean'], ['softneon', 'Soft neon'], ['comic', 'Comic'], ['hype', 'Hype']];
   const BG_ALPHA_DEFAULT = 75;      // caption_look.BG_ALPHA; only used until the preview (sp.bg_alpha) has loaded
   const RECIPES = {
     gaming: { label: 'Gaming neon', caption_style: 'gta', caption_max_words: 3, hook_style: 'neon' },
@@ -74,7 +75,14 @@
   const dirty = () => original !== null && snap() !== original;
   const draftKey = () => 'neon-editor-draft-' + file;
   function draftSave() { try { if (dirty()) localStorage.setItem(draftKey(), snap()); else localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ } }
-  function commit(change) { undo.push(snap()); if (undo.length > 80) undo.shift(); redo = []; change(); afterChange(); }
+  // a commit inside a commit (Hype edit switching the caption preset) joins the outer one: one undo step
+  let committing = false;
+  function commit(change) {
+    if (committing) { change(); return; }
+    undo.push(snap()); if (undo.length > 80) undo.shift(); redo = [];
+    committing = true; try { change(); } finally { committing = false; }
+    afterChange();
+  }
   function jump(stack, other) { if (!stack.length) return; other.push(snap()); st = JSON.parse(stack.pop()); vt = Math.min(vt, length()); afterChange(); }
   function afterChange() { drawPane(); drawTranscript(); drawTimeline(); updateButtons(); draftSave(); paint(); }
   // a drag is one undo step: snapshot at pointer-down, keep it only if something moved
@@ -125,7 +133,7 @@
       '<div class="ed-gloss-add"><input id="ed-gl-from" placeholder="Written as (pulis)" maxlength="60"><span>→</span><input id="ed-gl-to" placeholder="Should be (police)" maxlength="60"><button type="button" class="mini-btn" id="ed-gl-add">Add</button></div></div></div>' +
       '<video id="ed-src" preload="auto" playsinline style="display:none"></video>';
     $('library-view').after(sec);
-    $('ed-tabs').innerHTML = [['captions', 'Captions'], ['heading', 'Heading'], ['framing', 'Framing'], ['frame', 'Facecam frame'], ['audio', 'Audio'], ['effects', 'Effects']].map(([k, n]) => '<button type="button" data-tab="' + k + '">' + n + '</button>').join('');
+    $('ed-tabs').innerHTML = [['captions', 'Captions'], ['heading', 'Heading'], ['framing', 'Framing'], ['frame', 'Facecam frame'], ['audio', 'Audio'], ['effects', 'Effects'], ['hype', 'Hype']].map(([k, n]) => '<button type="button" data-tab="' + k + '">' + n + '</button>').join('');
     $('ed-tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; drawPane(); paint(); } };
     $('ed-sort').onclick = () => { sortBest = !sortBest; $('ed-sort').textContent = 'Sort: ' + (sortBest ? 'best first' : 'newest'); loadList(); };
     $('ed-undo').onclick = () => jump(undo, redo); $('ed-redo').onclick = () => jump(redo, undo);
@@ -203,6 +211,7 @@
     };
     if (window.FrameDraw) FrameDraw.load(st, s, info);
     if (window.HeadDraw) HeadDraw.load(st, s, info);
+    if (window.HypeDraw) HypeDraw.load(st, s, info);
     const seen = new Set();
     (s.words || []).forEach(w => { let off = 0; for (const p of st.pieces) { const l = p.end - p.start; if (w.start < off + l) { const a = p.start + (w.start - off), b = p.start + (Math.min(w.end, off + l) - off), k = a.toFixed(2) + w.text; if (!seen.has(k)) { seen.add(k); st.words.push({ a, b, text: w.text }); } break; } off += l; } });
     for (const word of s.context_words || []) {
@@ -261,6 +270,7 @@
   function paint() {
     const c = $('ed-canvas'); if (!c || !st) return; const v = $('ed-src'), ctx = c.getContext('2d'), W = c.width, H = c.height, full = { x: 0, y: 0, w: 1, h: 1 };
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    ctx.save(); if (window.HypeDraw) HypeDraw.transform(ctx, st, vt, W, H);
     if (v.readyState >= 2 && v.videoWidth && !(window.FrameDraw && FrameDraw.paint(ctx, st, v, vt, W, H, cover))) {
       const top = clamp(st.top, .2, .5) * H, L = st.layout, cam = st.cam, game = st.game, ar = (cam.h * v.videoHeight) / Math.max(1, cam.w * v.videoWidth);
       if (L === 'stack') { cover(ctx, v, cam, 0, 0, W, top); cover(ctx, v, game, 0, top, W, H - top); }
@@ -273,6 +283,7 @@
       else { cover(ctx, v, game, 0, 0, W, H); const w = W * .4, h = Math.min(H * .3, w * ar), m = 24, x = L.endsWith('r') ? W - w - m : m, y = L.startsWith('pip_t') ? m + 120 : H - h - m - 120; cover(ctx, v, cam, x, y, w, h); ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.strokeRect(x, y, w, h); }
     }
     if (window.HeadDraw) HeadDraw.paint(ctx, st, vt, W, H);
+    ctx.restore(); if (window.HypeDraw) HypeDraw.paint(ctx, st, vt, W, H, playing);
     drawCaption(); markPlayhead();
   }
   // ---------- captions on the preview. The look comes from the server (/captions/preview = the code that burns the captions in), so
@@ -295,7 +306,7 @@
   }
   function drawCaption() {
     const cap = $('ed-cap');
-    if (!st || !st.captions || tab === 'framing') { if (capKey !== 'off') { cap.innerHTML = ''; cap.style.display = 'none'; capKey = 'off'; } return; }
+    if (!st || !st.captions || tab === 'framing' || (window.HypeDraw && HypeDraw.hidesCaptions())) { if (capKey !== 'off') { cap.innerHTML = ''; cap.style.display = 'none'; capKey = 'off'; } return; }
     const rw = rel(st.pieces);
     const look = JSON.stringify([st.caption_style, CAPTION_BRAND_KEYS.map(k => st[k]), LOOK_KEYS.map(k => st[k])]);
     const want = JSON.stringify([look, st.caption_y, st.layout, st.top, rw.map(w => [w.start, w.end, w.text])]);
@@ -340,7 +351,20 @@
   }
   // One caption group as captions._fancy draws it at word `n`: lines, colours, highlight, backgrounds and the entrance motion.
   function captionHtml(sp, rw, g, n, k, since, frozen) {
-    const em = (sp.em || 80) * k, px = v => (v * k).toFixed(2) + 'px', cased = g.map(i => caseText(sp.case, rw[i].text));
+    const em = (sp.em || 80) * k, px = v => (v * k).toFixed(2) + 'px', cased = g.map(i => caseText(sp.case, (sp.starred && sp.starred[i]) || rw[i].text));
+    if (sp.hype) {
+      // captions._hype: 2 rows (one word: one row in the accent); row 1 white, the last row in the group's accent, each with a glow in
+      // its own colour; the words not said yet keep their place (hidden) and the newest word pops in
+      const gi = sp.groups.indexOf(g), all = cased.map((_, j) => j), hb = sp.lines === 2 ? breakAt(cased) : null;
+      const hrows = hb == null ? [all] : [all.slice(0, hb), all.slice(hb)], accents = sp.hype.accents || ['#B266FF'];
+      const accent = accents[(gi < 0 ? 0 : gi) % accents.length], hbord = st.caption_outline_w !== '' ? sp.outline_w * (sp.font_scale || 1) : sp.outline;
+      const hbox = ['font-family:\'' + String(sp.font).replace(/['"<>]/g, '') + '\',sans-serif', 'font-size:' + (sp.size * k).toFixed(1) + 'px', 'font-weight:' + (sp.bold ? 700 : 400), 'line-height:' + em.toFixed(2) + 'px',
+        '-webkit-text-stroke:' + (hbord ? px(hbord * 2) + ' ' + sp.outline_color : '0'), 'paint-order:stroke fill', 'transform:scale(' + fitScale(sp, gi, all) / 100 + ')'];
+      const hdelay = 'animation-delay:' + (-since).toFixed(3) + 's;animation-duration:.18s';
+      const hword = (j, colour) => '<span class="wd' + (j === n ? ' a-pop' : '') + '" style="color:' + colour + ';text-shadow:0 0 .35em ' + colour + (j === n ? ';' + hdelay : '') + (j > n ? ';visibility:hidden' : '') + '"><span class="t">' + esc(cased[j]) + '</span></span>';
+      return '<div class="cbx' + (frozen ? ' frozen' : '') + '" style="' + hbox.join(';') + '"><div class="cmv">' +
+        hrows.map((r, i) => { const colour = i === hrows.length - 1 ? accent : (sp.rest || '#FFFFFF'); return '<span class="ln">' + r.map(j => hword(j, colour)).join(' ') + '</span>'; }).join('') + '</div></div>';
+    }
     const full = !sp.highlight, lit = full ? -1 : n, inn = sp.anim_in, hl = sp.hl, spoken = sp.reveal === 'spoken', keep = st.caption_reveal === 'spoken';
     const lineLevel = full || n === 0, delay = 'animation-delay:' + (-since).toFixed(3) + 's';
     let shown = cased.map((_, j) => j);
@@ -547,7 +571,7 @@
     return {
       caption_lines: 1, caption_case: sp ? ({ upper: 'upper', lower: 'lower', mixed: 'normal' })[sp.case] : 'upper', caption_width: sp ? Math.round(sp.safe_width / 10.8) : 91,
       caption_outline_w: sp ? Math.round(sp.outline_w) : 5, caption_shadow: '', caption_shadow_d: 4, caption_bg: 'none', caption_bg_c: '#000000', caption_bg_a: sp && sp.bg_alpha != null ? sp.bg_alpha : BG_ALPHA_DEFAULT,
-      caption_hl: 'color', caption_in: '', caption_reveal: sp ? (sp.highlight ? sp.reveal : '') : 'line',
+      caption_hl: 'color', caption_in: '', caption_reveal: sp ? (sp.highlight ? sp.reveal : '') : 'line', caption_star: false,
     }[k];
   }
   const effSig = () => JSON.stringify([LOOK_KEYS.map(eff), capSpec && [capSpec.rest, capSpec.active, capSpec.outline_color]]);
@@ -557,11 +581,13 @@
   const presetOn = name => { const p = capPresets && capPresets[name]; return !!p && Object.entries(p).every(([k, v]) => sameVal(st[k], v)); };
   function applyPreset(name) {
     const p = capPresets && capPresets[name]; if (!p) return;
-    commit(() => { for (const [k, v] of Object.entries(p)) { st[k] = v; touch(k); } st.captions = true; });
+    // the look options the preset does not set go back to unset (the style's own look), as on Create clips: Karaoke after Hype has no stars
+    commit(() => { for (const k of LOOK_KEYS) if (!(k in p) && st[k] !== '') { st[k] = ''; touch(k); } for (const [k, v] of Object.entries(p)) { st[k] = v; touch(k); } st.captions = true; });
     const tile = document.querySelector('#ed-pane [data-cpreset="' + name + '"]');
     if (tile) { tile.classList.add('just'); setTimeout(() => tile.classList.remove('just'), 900); }
     note('✓ ' + ((CAPTION_PRESETS.find(x => x[0] === name) || [, name])[1]) + ' preset applied. Change any control below to adjust it.');
   }
+  window.EditorApi = { applyPreset, touch, length: () => length(), file: () => file, state: () => st, commit, seek: t => seekTo(t), paint: () => paint() };
   // a small sample of the preset: its font, colours, outline, shadow, background and how the spoken word shows
   function presetDemo(p) {
     const cs = t => caseText(p.caption_case === 'normal' ? 'mixed' : p.caption_case, t), ow = Number(p.caption_outline_w) || 0;
@@ -618,7 +644,8 @@
       Object.keys(captionProfiles).map(name => '<option value="' + esc(name) + '">' + esc(name) + '</option>').join('') + '</select></div>' +
       '<div class="ed-row"><input type="text" id="ed-brand-name" class="ed-text" maxlength="60" placeholder="Profile name" aria-label="Caption profile name"><button type="button" id="ed-brand-save" class="mini-btn">Save current look</button></div>';
     const out = '<div class="ed-capon"><label class="ed-chk"><input type="checkbox" data-key="captions"' + (st.captions ? ' checked' : '') + '> Captions on</label>' +
-      '<label class="ed-chk" title="Uses the facecam: lines said while the streamer lips are still (game cutscenes, NPCs) are left out. Applies when you press Apply."><input type="checkbox" data-key="streamer_only"' + (st.streamer_only ? ' checked' : '') + '> Streamer-only (lip check, experimental)</label></div>' +
+      '<label class="ed-chk" title="Uses the facecam: lines said while the streamer lips are still (game cutscenes, NPCs) are left out. Applies when you press Apply."><input type="checkbox" data-key="streamer_only"' + (st.streamer_only ? ' checked' : '') + '> Streamer-only (lip check, experimental)</label>' +
+      '<label class="ed-chk" title="Swear words get a star for a vowel in the captions, like SH*T. Hype turns this on."><input type="checkbox" data-cl="caption_star"' + (eff('caption_star') === true ? ' checked' : '') + '> Star out swear words (SH*T)</label></div>' +
       '<div class="ed-capctl' + (st.captions ? '' : ' dim') + '">' +
       grp('presets', 'Presets', matched ? matched[1] : 'Custom look', presets) +
       grp('style', 'Base style', esc((STYLES[st.caption_style] || ['?'])[0]), styleGrid) +
@@ -646,6 +673,7 @@
       drawFrame();
     } else if (tab === 'frame' && window.FrameDraw) { pane.innerHTML = FrameDraw.pane(st, info);
     } else if (tab === 'heading' && window.HeadDraw) { pane.innerHTML = HeadDraw.pane(st, info);
+    } else if (tab === 'hype' && window.HypeDraw) { pane.innerHTML = HypeDraw.pane(st, info);
     } else if (tab === 'audio') {
       pane.innerHTML = '<h4>Volume</h4><div class="ed-row">' + VOLUMES.map(([n, v]) => chip('data-vol="' + v + '"', (v === 0 ? '🔇 ' : '🔊 ') + n, st.voice_volume === v)).join('') + '</div>' +
         '<label class="ed-chk"><input type="checkbox" data-key="fade_inout"' + (st.fade_inout ? ' checked' : '') + '> Fade in and out</label>';
@@ -694,6 +722,7 @@
     if (!st) return;
     if (window.FrameDraw && FrameDraw.event(e, st, commit)) return;
     if (window.HeadDraw && HeadDraw.event(e, st, commit, paint)) return;
+    if (window.HypeDraw && HypeDraw.event(e, st, commit, paint)) return;
     const q = sel2 => e.target.closest(sel2); let b;
     if ((b = q('.ed-grp > summary'))) { const d = b.parentElement; if (d.open) openGroups.delete(d.dataset.grp); else openGroups.add(d.dataset.grp); saveGroups(); return; }
     if ((b = q('[data-cpreset]'))) applyPreset(b.dataset.cpreset);
@@ -737,6 +766,7 @@
     if (!st) return; const t = e.target;
     if (window.FrameDraw && FrameDraw.event(e, st, commit)) return;
     if (window.HeadDraw && HeadDraw.event(e, st, commit, paint)) return;
+    if (window.HypeDraw && HypeDraw.event(e, st, commit, paint)) return;
     if (t.id === 'ed-brand-profile') {
       const profile = Object.hasOwn(captionProfiles, t.value) ? captionProfiles[t.value] : null;
       if (profile) {
@@ -748,6 +778,10 @@
     if (t.matches('#ed-words [data-word]')) { const i = Number(t.dataset.word), text = t.value.trim(); if (!text) commit(() => { st.words.splice(i, 1); }); else if (text !== st.words[i].text) { const old = st.words[i].text; commit(() => { st.words[i].text = text; }); askAlways(old, text); } return; }
     // a slider or colour picker was live-previewed while it moved (onInput): its release is one undo step
     if ((t.dataset.range || t.type === 'color') && dragSnap !== null) { colourDrag = null; dragEnd(); return; }
+    if (t.type === 'checkbox' && t.dataset && t.dataset.cl) {      // caption look on/off (Star out swear words)
+      const on = t.checked; commit(() => setLook(t.dataset.cl, on));
+      note(on ? '✓ Swear words are starred in the captions (SH*T).' : '✓ Swear words show as they are said.'); return;
+    }
     const key = t.dataset && t.dataset.key; if (!key) return;
     const value = t.type === 'checkbox' ? t.checked : (t.type === 'color' ? t.value.toUpperCase() : t.value); if (st[key] === value) return; commit(() => { st[key] = value; touch(key); });
   }
@@ -871,6 +905,7 @@
     const opts = { cam_auto: false };
     if (window.FrameDraw) Object.assign(opts, FrameDraw.changes(st));
     if (window.HeadDraw) Object.assign(opts, HeadDraw.changes(st));
+    if (window.HypeDraw) Object.assign(opts, HypeDraw.styleChanges(st));
     STYLE_KEYS_FOR_CREATOR.forEach(k => { if (st[k] !== undefined && st[k] !== '') opts[k] = st[k]; });
     if (!opts.caption_shadow) opts.caption_shadow = 'off';      // creator styles saved from now on carry the no-shadow default
     await req('/creators/' + who.id + '/layout?only=1', opts);
@@ -903,6 +938,7 @@
     const anchor = file, label = (info && info.settings && info.settings.title) || 'clip';
     if (window.FrameDraw) Object.assign(changes, FrameDraw.changes(st));
     if (window.HeadDraw) Object.assign(changes, HeadDraw.changes(st));
+    if (window.HypeDraw) { const why = HypeDraw.scopeProblem(st, scope); if (why) { note(why); return; } Object.assign(changes, HypeDraw.changes(st, scope)); }
     exporting = true; updateButtons();
     try {
       const { job, clips: n } = await req('/clips/reedit', body);

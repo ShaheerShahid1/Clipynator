@@ -1,0 +1,440 @@
+"""hypedraw.js (Editor Hype tab + preview): its constants and effect maths mirror hype.py / hype_fx.py / captions.py (tested
+from node against Python), what it sends passes hype.settings, switching it on/off swaps the captions, the preview draws the
+effects at their times, cue sounds play as the playhead crosses them, and editor.js is hooked up."""
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import captions  # noqa: E402
+import hype  # noqa: E402
+import hype_fx  # noqa: E402
+import hype_sounds  # noqa: E402
+import layouts  # noqa: E402
+
+NODE = shutil.which('node') or 'C:/Program Files/nodejs/node.exe'
+# hypedraw.js alone, with a stub EditorApi (length 10 s) that records applyPreset / touch calls, a stub fetch and Audio
+PRELUDE = ("const fs=require('fs'),vm=require('vm');const presets=[],touched=[],fetched=[],audio=[],commits=[],L={};"
+           "const ctx={window:{},document:{addEventListener(t,f){(L[t]=L[t]||[]).push(f);}},console,setTimeout,clearTimeout,Promise,"
+           "fetch:async(url,o)=>{fetched.push([url,o&&o.body?JSON.parse(o.body):null]);return {ok:true,json:async()=>(globalThis.REPLY||{})};},"
+           "Audio:function(src){audio.push('new:'+src);this.src=src;this.play=()=>{audio.push('play:'+src);return Promise.resolve();};"
+           "this.pause=()=>audio.push('pause:'+src);}};"
+           "vm.createContext(ctx);vm.runInContext(fs.readFileSync(FILE,'utf8'),ctx);const D=ctx.window.HypeDraw;"
+           "let LEN=10,CUR=null;ctx.window.EditorApi={length:()=>LEN,file:()=>'clip1',state:()=>CUR,"
+           "applyPreset:n=>{presets.push(n);if(n==='hype'&&CUR){CUR.caption_style='hype';CUR.captions=true;}},touch:k=>touched.push(k),"
+           "commit:f=>{commits.push(1);f();}};")
+# a fake event: target with a dataset inside .hy-pane; closest('[data-x]') finds itself when it has data-x
+EVENT = ("function ev(attrs,type){const el={type:attrs.type||'',checked:attrs.checked,value:attrs.value,dataset:attrs.dataset||{},"
+         "closest(s){if(s.includes('hy-pane'))return {};const m=/\\[data-([a-z]+)\\]/.exec(s);"
+         "if(m&&this.dataset[m[1]]!==undefined)return this;return null;}};return {type,target:el};}"
+         "const commit=f=>f();const later=f=>new Promise(r=>setTimeout(()=>r(f()),30));")
+# a 2D context that records every method call [name, ...args] and every property set ['=name', value]
+REC_CTX = ("const calls=[];const rec=new Proxy({globalAlpha:1},{get(t,k){if(k in t)return t[k];"
+           "return (...a)=>{calls.push([k,...a.map(x=>typeof x==='number'||typeof x==='string'?x:null)]);return {width:10,addColorStop(){}};};},"
+           "set(t,k,v){calls.push(['='+String(k),typeof v==='object'?null:v]);t[k]=v;return true;}});"
+           "const texts=()=>calls.filter(c=>c[0]==='fillText').map(c=>c[1]);const named=n=>calls.filter(c=>c[0]===n);")
+CUES = [{'kind': 'zoom', 'at': 1.0, 'dur': .87, 'sound': 'basic/boom.wav', 'auto': True, 'focus': 'middle'},
+        {'kind': 'shake', 'at': 2.0, 'dur': .4, 'sound': 'basic/impact.wav', 'auto': True}]
+PLACED = {'hype_cues': [{'kind': 'zoom', 'at': 1.2, 'dur': .87, 'sound': 'basic/boom.wav', 'auto': True, 'focus': 'middle'},
+                        {'kind': 'emoji', 'at': 3.5, 'dur': .9, 'sound': 'basic/pop.wav', 'auto': True, 'emoji': '😂'},
+                        {'kind': 'flash', 'at': 6.0, 'dur': .15, 'sound': None, 'auto': True, 'color': '#FFFFFF'},
+                        {'kind': 'zoom', 'at': 11.5, 'dur': .87, 'sound': None, 'auto': True, 'focus': 'middle'}],
+          'hype_end': {'text': 'HE WAS NOT READY', 'emoji': '😂'}, 'hype_stage': [{'at': 8.0, 'dur': 1.5, 'text': 'STARTS RECORDING'}],
+          'hype_span': 10.0}
+
+
+def node(code):
+    out = subprocess.run([NODE, '-'], input='const FILE=' + json.dumps(str(ROOT / 'hypedraw.js')) + ';' + PRELUDE + code,
+                         capture_output=True, text=True, encoding='utf-8', timeout=120)
+    if out.returncode:
+        raise AssertionError(out.stderr)
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def py_hype_y(layout, top, caption_y):
+    """captions.hype_y at 1080x1920 (Task 7); the brief's formula until that lands here."""
+    if hasattr(captions, 'hype_y'):
+        return captions.hype_y(layout, top, caption_y, 1080, 1920)
+    if caption_y != 1450:
+        return None
+    if layout == 'stack':
+        return int(top * 1920) // 2 * 2
+    if layout == 'bottom':
+        return 1920 - int(top * 1920) // 2 * 2
+    return round(1920 / 2)
+
+
+@unittest.skipUnless(os.path.exists(NODE) or shutil.which('node'), 'node is not installed')
+class HypeDrawJs(unittest.TestCase):
+    def test_constants_mirror_python(self):
+        got = node('console.log(JSON.stringify({s:D.STYLE_KEYS,l:D.LEVELS,k:D.KINDS,e:D.EMOJI,d:D.DUR,c:D.END_CARD,a:D.ACCENTS,f:D.FLASH_COLOURS,'
+                   'm:D.MAX_CUES,g:D.MIN_GAP,b:D.BASICS,st:D.SOUND_TAGS,et:D.EMOJI_TAGS,cap:D.CAP_KEYS,fx:D.FX}));')
+        self.assertEqual(tuple(got['s']), hype.STYLE_KEYS)
+        self.assertEqual(tuple(got['l']), hype.LEVELS)
+        self.assertEqual(tuple(got['k']), hype.KINDS)
+        self.assertEqual(tuple(got['e']), hype.EMOJI)
+        self.assertEqual(got['d'], hype.DUR)
+        self.assertEqual(got['c'], hype.END_CARD)
+        self.assertEqual(tuple(got['a']), getattr(captions, 'HYPE_ACCENTS', ('#B266FF', '#FFE600', '#39FF14', '#FF3B3B')))
+        self.assertEqual(tuple(got['f']), hype.FLASH_COLOURS)
+        self.assertEqual(got['m'], hype.MAX_CUES)
+        self.assertEqual(got['g'], hype.MIN_GAP)
+        self.assertEqual(tuple(got['b']), tuple(hype_sounds.BASICS))
+        self.assertEqual({k: tuple(v) for k, v in got['st'].items()}, hype.SOUND_TAGS)
+        self.assertEqual({k: tuple(v) for k, v in got['et'].items()}, hype.EMOJI_TAGS)
+        self.assertNotIn('caption_y', got['cap'])               # where the captions sit is not part of their look
+        self.assertTrue(set(got['cap']) <= set(hype.CAPTION_KEYS) | {'caption_star'}, got['cap'])
+        self.assertTrue({'caption_style', 'caption_font', 'caption_active', *__import__('caption_look').KEYS} <= set(got['cap']))
+        fx = got['fx']
+        for name in ('ZOOM', 'SHAKE_ZOOM', 'SHAKE_AMP', 'FLASH_ALPHA', 'CARD_DIM', 'CARD_SAT', 'ACCENT', 'EMOJI_PAD', 'CARD_EMOJI', 'CARD_GAP',
+                     'SPEED_CORE', 'SPEED_CORE_ALPHA', 'STREAKS'):
+            self.assertEqual(fx[name], getattr(hype_fx, name), name)
+        self.assertEqual(fx['SPEED_RED'], '#%02X%02X%02X' % hype_fx.SPEED_RED)
+
+    def test_maths_match_python(self):
+        ts = [round(n * .01, 10) for n in range(301)]
+        other = [{'kind': 'zoom', 'at': .5, 'dur': .4}, {'kind': 'zoom', 'at': .7, 'dur': .87}, {'kind': 'shake', 'at': 1.0, 'dur': 2.0},
+                 {'kind': 'shake', 'at': 1.2, 'dur': .4}, {'kind': 'flash', 'at': 2.0, 'dur': .15}]
+        got = node('const ts=' + json.dumps(ts) + ',A=' + json.dumps(CUES) + ',B=' + json.dumps(other) + ';'
+                   'console.log(JSON.stringify(ts.map(t=>[D.zoomValue(A,t),D.shakeOffset(A,t,1080),D.popScale(t-1),D.emojiAlpha(t-1),'
+                   'D.zoomValue(B,t),D.shakeOffset(B,t,1080),D.popScale(t),D.emojiAlpha(t)])));')
+        for t, (z, sh, pop, alpha, z2, sh2, pop0, alpha0) in zip(ts, got):
+            self.assertAlmostEqual(z, hype_fx.zoom_value(CUES, t), delta=1e-6, msg=t)
+            self.assertAlmostEqual(z2, hype_fx.zoom_value(other, t), delta=1e-6, msg=t)
+            for js, py in ((sh, hype_fx.shake_offset(CUES, t, 1080)), (sh2, hype_fx.shake_offset(other, t, 1080))):
+                self.assertEqual(len(js), 2)
+                self.assertAlmostEqual(js[0], py[0], delta=1e-6, msg=t)
+                self.assertAlmostEqual(js[1], py[1], delta=1e-6, msg=t)
+            self.assertAlmostEqual(pop, hype_fx.pop_scale(t - 1), delta=1e-6, msg=t)
+            self.assertAlmostEqual(alpha, hype_fx.emoji_alpha(t - 1), delta=1e-6, msg=t)
+            self.assertAlmostEqual(pop0, hype_fx.pop_scale(t), delta=1e-6, msg=t)
+            self.assertAlmostEqual(alpha0, hype_fx.emoji_alpha(t), delta=1e-6, msg=t)
+        boxes = [(y, W, H, n) for y in (400, 614, 1450, 1750) for W, H in ((1080, 1920), (720, 1280), (1080, 1080), (1081, 1921)) for n in range(4)]
+        got = node('const B=' + json.dumps(boxes) + ';console.log(JSON.stringify(B.map(([y,W,H,n])=>[D.emojiBox(y,W,H,n),D.emojiPad(Math.floor(.2*W+.5))])));')
+        for (y, W, H, n), (box, pad) in zip(boxes, got):
+            self.assertEqual(tuple(box), hype_fx.emoji_box(y, W, H, n), (y, W, H, n))
+            self.assertEqual(pad, hype_fx.emoji_pad(hype_fx.emoji_box(y, W, H, n)[2]))
+        cases = [(name, top, y) for name, _, _ in layouts.CATALOG for top in (.2, .32, .5) for y in (400, 614, 1450, 1750)]
+        got = node('const C=' + json.dumps(cases) + ';console.log(JSON.stringify(C.map(([n,t,y])=>D.hypeY(n,t,y))));')
+        for (name, top, y), js in zip(cases, got):
+            self.assertEqual(js, py_hype_y(name, top, y), (name, top, y))
+
+    def test_speed_lines_match_python(self):
+        cases = [(W, H, v, i) for W, H in ((1080, 1920), (540, 960)) for v in range(3) for i in range(11)]
+        got = node('const C=' + json.dumps(cases) + ';console.log(JSON.stringify(C.map(([W,H,v,i])=>D.streaks(W,H,v,i))));')
+        for (W, H, v, i), js in zip(cases, got):
+            py = hype_fx.streaks(W, H, v, i)
+            self.assertEqual(len(js), len(py))
+            for a, b in zip(js, py):
+                for x, y in zip(a, b):
+                    self.assertAlmostEqual(x, y, delta=1e-6, msg=(W, H, v, i))
+
+    def test_changes(self):
+        got = node(EVENT + 'const a={caption_style:"karaoke",captions:true};D.load(a,{},{});const untouched=D.changes(a),untouchedStyle=D.styleChanges(a);'
+                   'globalThis.REPLY=' + json.dumps(PLACED) + ';'
+                   'const b={caption_style:"karaoke",captions:true,caption_font:"",caption_lines:""};CUR=b;D.load(b,{},{});'
+                   'D.event(ev({dataset:{hy:"on"},type:"checkbox",checked:true},"change"),b,commit,()=>{});'
+                   'later(()=>{const on=D.changes(b),style=D.styleChanges(b),place=fetched.slice();'
+                   'const c={caption_style:"hype",captions:true};CUR=c;D.load(c,{hype:true,hype_level:"max",hype_cues:' + json.dumps(CUES) + ',hype_span:10},{});'
+                   'D.event(ev({dataset:{hy:"on"},type:"checkbox",checked:false},"change"),c,commit,()=>{});const off=D.changes(c);'
+                   'const d={caption_style:"hype",captions:true};CUR=d;D.load(d,{hype:true,hype_cues:' + json.dumps(CUES) + ',hype_span:10},{});'
+                   'D.event(ev({dataset:{hynudge:"1:1"}},"click"),d,commit,()=>{});const moved=D.changes(d);'
+                   'console.log(JSON.stringify([untouched,untouchedStyle,on,style,place,off,moved,b.hype_cues.length]));});')
+        untouched, untouched_style, on, style, place, off, moved, n = got
+        self.assertEqual(untouched, {})
+        self.assertEqual(untouched_style, {})
+        self.assertEqual(place, [['/hype/place', {'file': 'clip1', 'hype_level': 'medium', 'hype_famous': False, 'keep': []}]])
+        self.assertEqual(n, 4)
+        self.assertEqual(set(on), {'hype', 'hype_level', 'hype_famous', 'hype_music', 'hype_caps', 'hype_cues', 'hype_end', 'hype_stage', 'hype_span'})
+        self.assertEqual(on['hype_span'], 10)
+        self.assertEqual([c['at'] for c in on['hype_cues']], [1.2, 3.5, 6.0])      # the cue past the clip's end is left out
+        self.assertEqual(on['hype_caps'], {'caption_style': 'karaoke', 'captions': True})
+        hs = hype.settings(on)
+        self.assertTrue(hs['hype'])
+        self.assertEqual(len(hs['hype_cues']), 3)
+        self.assertEqual(hs['hype_end'], {'text': 'HE WAS NOT READY', 'emoji': '😂'})
+        self.assertEqual(set(style), set(hype.STYLE_KEYS))
+        self.assertEqual(off, {'hype': False})
+        self.assertIsNone(hype.settings(off))
+        self.assertEqual(moved['hype_cues'][1]['at'], 2.1)
+        self.assertFalse(moved['hype_cues'][1]['auto'])
+        self.assertTrue(moved['hype_cues'][0]['auto'])
+        self.assertEqual(moved['hype_span'], 10)
+        hype.settings(moved)
+
+    def test_cue_edits(self):
+        lib = {'sounds': [{'file': 'basic/boom.wav', 'name': 'boom', 'tags': ['boom'], 'famous': False},
+                          {'file': 'basic/whoosh.wav', 'name': 'whoosh', 'tags': ['whoosh'], 'famous': False},
+                          {'file': 'meme/07-taco-bell.wav', 'name': 'Taco bell', 'tags': ['impact', 'hype'], 'famous': True}], 'music': []}
+        got = node(EVENT + 'const s={caption_style:"hype",captions:true};CUR=s;D.load(s,{hype:true,hype_cues:' + json.dumps(CUES) + ',hype_span:10},{});'
+                   'D.setLibrary(' + json.dumps(lib) + ');'
+                   'const r=[];D.paint({save(){},restore(){},scale(){},fillRect(){},fillText(){},strokeText(){},measureText(){return {width:10};},beginPath(){},moveTo(){},lineTo(){},closePath(){},fill(){},translate(){}},s,4.0,540,960,false);'
+                   'D.event(ev({dataset:{hyadd:"flash"}},"click"),s,commit,()=>{});r.push(JSON.parse(JSON.stringify(s.hype_cues)));'
+                   'D.event(ev({dataset:{hysound:"0"},type:"select-one",value:"basic/whoosh.wav"},"change"),s,commit,()=>{});r.push(JSON.parse(JSON.stringify(s.hype_cues)));'
+                   'D.event(ev({dataset:{hydel:"1"}},"click"),s,commit,()=>{});r.push(JSON.parse(JSON.stringify(s.hype_cues)));'
+                   'D.event(ev({dataset:{hynudge:"0:-1"}},"click"),s,commit,()=>{});r.push(JSON.parse(JSON.stringify(s.hype_cues)));'
+                   'const pane=D.pane(s,{});r.push(pane);'
+                   'console.log(JSON.stringify(r.concat([D.clampAt(9.97,.87,10),D.clampAt(-1,.4,10),D.clampAt(3.333,.4,10),D.clampAt(5,.87,10)])));')
+        added, swapped, deleted, nudged, pane, hi, lo, snap, mid = got
+        self.assertEqual([c['kind'] for c in added], ['zoom', 'shake', 'flash'])
+        self.assertEqual(added[2]['at'], 4.0)
+        self.assertFalse(added[2]['auto'])
+        self.assertEqual(added[2]['sound'], 'basic/whoosh.wav')
+        self.assertEqual(added[2]['color'], hype.FLASH_COLOURS[0])
+        self.assertEqual(swapped[0]['sound'], 'basic/whoosh.wav')
+        self.assertFalse(swapped[0]['auto'])
+        self.assertTrue(swapped[1]['auto'])
+        self.assertEqual([c['kind'] for c in deleted], ['zoom', 'flash'])
+        self.assertAlmostEqual(nudged[0]['at'], .9)
+        for cues in (added, swapped, deleted, nudged):
+            hype.settings({'hype': True, 'hype_cues': cues})
+        self.assertNotIn('Taco bell', pane)                    # famous sounds only when allowed
+        self.assertIn('basic/whoosh.wav', pane)
+        self.assertLess(hi, 10 - .87)
+        self.assertAlmostEqual(hi / .05, round(hi / .05))
+        self.assertEqual(lo, 0)
+        self.assertAlmostEqual(snap, 3.35)
+        self.assertEqual(mid, 5)
+
+    def test_switch_captions(self):
+        got = node(EVENT + 'const s={caption_style:"karaoke",captions:true,caption_font:"Anton",caption_lines:2,caption_case:"",caption_hl:"pill"};CUR=s;D.load(s,{},{});'
+                   'D.event(ev({dataset:{hy:"on"},type:"checkbox",checked:true},"change"),s,commit,()=>{});'
+                   'const caps=JSON.parse(JSON.stringify(s.hype_caps)),p1=presets.slice();s.caption_font="";s.caption_lines="";s.caption_hl="color";'
+                   'D.event(ev({dataset:{hy:"on"},type:"checkbox",checked:false},"change"),s,commit,()=>{});'
+                   'const back={style:s.caption_style,font:s.caption_font,lines:s.caption_lines,hl:s.caption_hl,caps:s.hype_caps,hype:s.hype};'
+                   'const t={caption_style:"hype",captions:true};CUR=t;D.load(t,{hype:true,hype_cues:[],hype_span:10},{});presets.length=0;'
+                   'D.event(ev({dataset:{hy:"on"},type:"checkbox",checked:false},"change"),t,commit,()=>{});'
+                   'console.log(JSON.stringify([caps,p1,back,presets,touched.includes("caption_lines"),touched.includes("caption_hl")]));')
+        caps, first, back, second, t_lines, t_hl = got
+        self.assertEqual(caps, {'caption_style': 'karaoke', 'caption_font': 'Anton', 'caption_lines': 2, 'caption_hl': 'pill', 'captions': True})
+        hype.settings({'hype_caps': caps})
+        self.assertEqual(first, ['hype'])
+        self.assertEqual(back, {'style': 'karaoke', 'font': 'Anton', 'lines': 2, 'hl': 'pill', 'caps': None, 'hype': False})
+        self.assertEqual(second, ['karaoke'])
+        self.assertTrue(t_lines and t_hl)
+
+    def test_level_change_replaces_keeping_manual(self):
+        manual = dict(CUES[1], auto=False)
+        got = node(EVENT + 'globalThis.REPLY=' + json.dumps(PLACED) + ';const s={caption_style:"hype",captions:true};CUR=s;'
+                   'D.load(s,{hype:true,hype_cues:' + json.dumps([CUES[0], manual]) + ',hype_span:10,hype_end:{text:"MINE",emoji:"🔥"}},{});'
+                   'D.event(ev({dataset:{hylevel:"max"}},"click"),s,commit,()=>{});'
+                   'later(()=>console.log(JSON.stringify([fetched,s.hype_level,s.hype_end,s.hype_cues.length])));')
+        fetched, level, end, n = got
+        self.assertEqual(level, 'max')
+        self.assertEqual(fetched[0][1]['hype_level'], 'max')
+        self.assertEqual(fetched[0][1]['keep'], [manual])
+        self.assertEqual(end, {'text': 'MINE', 'emoji': '🔥'})       # the owner's ending line stays
+        self.assertEqual(n, 4)
+
+    def test_pane(self):
+        got = node('const on={caption_style:"hype",captions:true};D.load(on,{hype:true,hype_cues:' + json.dumps(CUES) + ',hype_span:10,'
+                   'hype_caps:{caption_style:"karaoke"}},{});const off={caption_style:"karaoke"};D.load(off,{},{});'
+                   'const css=[];ctx.document.getElementById=()=>null;ctx.document.createElement=()=>({});ctx.document.head={appendChild:e=>css.push(e)};'
+                   'console.log(JSON.stringify([D.pane(on,{}),D.pane(off,{}),css.map(e=>e.id+" "+e.textContent).join("")]));')
+        on, off, css = got
+        for text in ('hy-pane', 'Hype edit', 'Light', 'Medium', 'Max', 'Allow famous meme sounds', 'Music', 'Ending', *hype.EMOJI, 'Zoom',
+                     'Shake', 'Flash', 'Speed lines', 'Emoji', 'Whoosh', 'Re-place automatically', 'Preview ending', 'data-hytl',
+                     'maxlength="30"', '0:01.0 · Zoom', '0:02.0 · Shake', 'Captions switched to Hype. Turn Hype edit off to get your previous captions back.',
+                     'every 3–4 s', 'Auto', 'None'):
+            self.assertIn(text, on)
+        self.assertIn('Hype edit', off)
+        self.assertIn('Adds zooms, shakes, flashes, emoji, sounds, music and an ending card, placed for you.', off)
+        self.assertNotIn('Re-place', off)
+        self.assertIn('hy-css', css)
+        self.assertIn('#ff6a3d', css)
+        self.assertIn('!important', css)
+        self.assertIn('#clip-editor-view', css)
+
+    def test_paint(self):
+        code = (REC_CTX + 'const run=(st,settings,vt,fn)=>{calls.length=0;CUR=st;D.load(st,settings,{});(fn||D.paint)(rec,st,vt,540,960,false);return calls.slice();};'
+                'const on=(cues,extra)=>Object.assign({hype:true,hype_cues:cues,hype_span:10,hype_end:{text:"",emoji:""}},extra||{});'
+                'const flash=[{kind:"flash",at:1.0,dur:.15,color:"#FFE600",auto:true,sound:null}];'
+                'const emo=[{kind:"emoji",at:2.0,dur:.9,emoji:"😂",auto:true,sound:null}];'
+                'const zoom=[{kind:"zoom",at:1.0,dur:.87,focus:"middle",auto:true,sound:null}];'
+                'const speed=[{kind:"speed",at:5.0,dur:.35,auto:true,sound:null}];'
+                'const base={caption_style:"hype",captions:true,caption_y:1450,layout:"stack",top:.32};'
+                'const f=[.5,1.05,1.2,2].map(t=>run(Object.assign({},base),on(flash),t).filter(c=>c[0]==="fillRect").length);'
+                'const e=[2.3,3.0].map(t=>run(Object.assign({},base),on(emo),t).filter(c=>c[0]==="fillText").map(c=>c[1]));'
+                'const stage=run(Object.assign({},base),on([],{hype_stage:[{at:4.0,dur:2,text:"STARTS RECORDING"}]}),4.5).filter(c=>c[0]==="fillText").map(c=>c[1]);'
+                'const nocap=run(Object.assign({},base,{captions:false}),on([],{hype_stage:[{at:4.0,dur:2,text:"STARTS RECORDING"}]}),4.5).filter(c=>c[0]==="fillText").length;'
+                'const end=run(Object.assign({},base),on([],{hype_end:{text:"HE WAS NOT READY",emoji:"😂"}}),10).filter(c=>c[0]==="fillText").map(c=>c[1]);'
+                'const early=run(Object.assign({},base),on([],{hype_end:{text:"HE WAS NOT READY",emoji:"😂"}}),5).filter(c=>c[0]==="fillText").length;'
+                'const loop=run(Object.assign({},base,{loop_end:true}),on([],{hype_end:{text:"HE WAS NOT READY",emoji:"😂"}}),10).filter(c=>c[0]==="fillText").length;'
+                'const z=run(Object.assign({},base),on(zoom),1.3,D.transform).filter(c=>c[0]==="scale");'
+                'const zf=run(Object.assign({},base),on(zoom),1.3,D.transform).filter(c=>c[0]==="=filter").map(c=>c[1]);'
+                'const sp=run(Object.assign({},base),on(speed),5.1).filter(c=>c[0]==="fill").length;'
+                'const offP=run(Object.assign({},base),{hype_cues:flash.concat(emo,zoom),hype_end:{text:"HE WAS NOT READY",emoji:"😂"}},1.05).length;'
+                'const offT=run(Object.assign({},base),{hype_cues:zoom},1.3,D.transform).length;'
+                'const offE=run(Object.assign({},base),{hype:false,hype_end:{text:"HE WAS NOT READY",emoji:"😂"}},10).length;'
+                'console.log(JSON.stringify({f,e,stage,nocap,end,early,loop,z,zf,sp,offP,offT,offE}));')
+        got = node(code)
+        self.assertEqual(got['f'], [0, 1, 0, 0])
+        self.assertEqual(got['e'][0][:1], ['😂'])
+        self.assertEqual(got['e'][1], [])
+        self.assertIn('*STARTS RECORDING*', got['stage'])
+        self.assertEqual(got['nocap'], 0)
+        joined = ' '.join(got['end'])
+        for word in ('HE', 'WAS', 'NOT', 'READY', '😂'):
+            self.assertIn(word, joined)
+        self.assertEqual(got['early'], 0)
+        self.assertEqual(got['loop'], 0)                         # a loop ending gets no card
+        self.assertTrue(got['z'])
+        self.assertAlmostEqual(got['z'][0][1], 1.18, delta=1e-9)
+        self.assertAlmostEqual(got['z'][0][2], 1.18, delta=1e-9)
+        self.assertEqual(got['zf'], ['saturate(1.15) contrast(1.06)'])
+        self.assertGreater(got['sp'], 0)
+        self.assertEqual((got['offP'], got['offT'], got['offE']), (0, 0, 0))
+
+    def test_sound_on_cross(self):
+        code = (REC_CTX + 'const st={hype:true,captions:false,hype_cues:[{kind:"zoom",at:2.0,dur:.87,sound:"basic/boom.wav",auto:true,focus:"middle"}],hype_span:10};'
+                'CUR=st;D.load(st,st,{});const p=(vt,playing)=>D.paint(rec,st,vt,540,960,playing);'
+                'p(1.9,false);p(2.1,false);const paused=audio.slice();D.load(st,st,{});'
+                'p(1.9,true);p(2.1,true);p(2.3,true);const once=audio.slice();'
+                'p(1.95,true);p(2.05,true);const again=audio.slice();'
+                'p(1.0,true);p(4.0,true);const jump=audio.slice();'
+                'console.log(JSON.stringify([paused,once,again,jump]));')
+        paused, once, again, jump = node(code)
+        self.assertEqual(paused, [])
+        self.assertEqual([a for a in once if a.startswith('play:')], ['play:/hype/sound/basic/boom.wav'])
+        self.assertEqual(once.count('new:/hype/sound/basic/boom.wav'), 1)
+        self.assertEqual([a for a in again if a.startswith('play:')], ['play:/hype/sound/basic/boom.wav'] * 2)   # a seek back: it plays again
+        self.assertEqual(again.count('new:/hype/sound/basic/boom.wav'), 1)                                     # the Audio is reused
+        self.assertEqual(len([a for a in jump if a.startswith('play:')]), 2)                                     # a jump ahead: no burst of sounds
+
+    # ---------- review fix round
+    DRAG = ("const canvas={getBoundingClientRect:()=>({left:0,top:0,width:1000,height:48}),setPointerCapture(){}};"
+            "const pe=x=>({clientX:x,clientY:20,pointerId:1,preventDefault(){},target:{closest:s=>s.includes('data-hytl')?canvas:null}});"
+            "const drag=(a,b)=>{L.pointerdown.forEach(f=>f(pe(a)));L.pointermove.forEach(f=>f(pe(b)));L.pointerup.forEach(f=>f(pe(b)));};")
+
+    def test_first_drag_commits_through_the_editor(self):
+        got = node(self.DRAG + 'const s={caption_style:"hype",captions:true};CUR=s;'
+                   'D.load(s,{hype:true,hype_cues:[{kind:"zoom",at:1.0,dur:.87,sound:null,auto:true,focus:"middle"}],hype_span:10},{});'
+                   'const before=[D.scopeProblem(s,"video"),commits.length];drag(105,305);'
+                   'console.log(JSON.stringify([before,commits.length,s.hype_cues[0],D.scopeProblem(s,"video"),D.scopeProblem(s,"one")]));')
+        before, commits, cue, video, one = got
+        self.assertEqual(before, ['', 0])                        # an untouched Hype clip exports to all clips fine
+        self.assertEqual(commits, 1)                              # no click in the pane before: still one editor commit
+        self.assertEqual((cue['at'], cue['auto']), (3.0, False))
+        self.assertIn('Only this clip', video)
+        self.assertEqual(one, '')
+
+    def test_multi_clip_scope_refuses_hand_edits(self):
+        manual = dict(CUES[1], auto=False)
+        got = node(EVENT + 'const run=(settings,fn)=>{const s={caption_style:"hype",captions:true};CUR=s;D.load(s,settings,{});if(fn)fn(s);'
+                   'return [D.scopeProblem(s,"video"),D.scopeProblem(s,"creator"),D.scopeProblem(s,"one"),Object.keys(D.changes(s,"video")).sort()];};'
+                   'const base={hype:true,hype_cues:' + json.dumps(CUES) + ',hype_span:10};'
+                   'console.log(JSON.stringify([run(base),'
+                   'run(base,s=>D.event(ev({dataset:{hydel:"0"}},"click"),s,commit,()=>{})),'
+                   'run(base,s=>D.event(ev({dataset:{hy:"endtext"},value:"MY LINE"},"change"),s,commit,()=>{})),'
+                   'run(base,s=>D.event(ev({dataset:{hysound:"1"},value:""},"change"),s,commit,()=>{})),'
+                   'run({hype:true,hype_cues:' + json.dumps([CUES[0], manual]) + ',hype_span:10}),'
+                   'run(base,s=>{s.hype_cues=[s.hype_cues[0],Object.assign({},s.hype_cues[1],{at:3,auto:false})];})]));')
+        untouched, deleted, ending, sound, saved_manual, draft = got
+        self.assertEqual(untouched[:3], ['', '', ''])
+        self.assertEqual(untouched[3], ['hype', 'hype_famous', 'hype_level', 'hype_music'])
+        for case in (deleted, ending, sound, draft):
+            self.assertIn('Only this clip', case[0])
+            self.assertIn('Only this clip', case[1])
+            self.assertEqual(case[2], '')
+        self.assertEqual(saved_manual[:3], ['', '', ''])          # owner cues saved before: kept in the clip's record anyway
+
+    def test_captions_on_off_restored(self):
+        got = node(EVENT + 'const s={caption_style:"karaoke",captions:false};CUR=s;D.load(s,{},{});'
+                   'D.event(ev({dataset:{hy:"on"},type:"checkbox",checked:true},"change"),s,commit,()=>{});const on=[s.captions,s.hype_caps.captions];'
+                   'D.event(ev({dataset:{hy:"on"},type:"checkbox",checked:false},"change"),s,commit,()=>{});'
+                   'console.log(JSON.stringify([on,s.captions,s.caption_style]));')
+        on, off, style = got
+        self.assertEqual(on, [True, False])
+        self.assertIs(off, False)
+        self.assertEqual(style, 'karaoke')
+        hype.settings({'hype_caps': {'caption_style': 'karaoke', 'captions': False}})
+
+    def test_default_sounds_are_real_basics(self):
+        got = node('const s={hype:true,hype_famous:false};const kinds=["zoom","shake","flash","speed","whoosh","end"];'
+                   'const a=kinds.map(k=>D.defaultSound(s,k)).concat(D.EMOJI.map(e=>D.defaultSound(s,"emoji",e)));'
+                   'D.setLibrary({sounds:[{file:"meme/Bruh (meme).wav",name:"Bruh",tags:["laugh"],famous:false}],music:[]});'
+                   'const b=kinds.map(k=>D.defaultSound(s,k)).concat(D.EMOJI.map(e=>D.defaultSound(s,"emoji",e)));'
+                   'console.log(JSON.stringify([a,b,D.defaultSound(s,"nope")]));')
+        unloaded, loaded, none = got
+        basics = {f'basic/{n}.wav' for n in hype_sounds.BASICS}
+        for f in unloaded:
+            self.assertIn(f, basics)
+        self.assertEqual(loaded[-6], 'meme/Bruh (meme).wav')       # 😂: laugh from the library first
+        for f in loaded[:6] + loaded[-5:]:
+            self.assertIn(f, basics | {'meme/Bruh (meme).wav'})
+        self.assertIsNone(none)
+
+    def test_placement_keeps_cues_edited_while_it_ran(self):
+        got = node(EVENT + 'globalThis.REPLY=' + json.dumps(PLACED) + ';const s={caption_style:"karaoke",captions:true};CUR=s;D.load(s,{},{});'
+                   'D.event(ev({dataset:{hy:"on"},type:"checkbox",checked:true},"change"),s,commit,()=>{});'
+                   'D.paint({save(){},restore(){},scale(){},fillRect(){},fillText(){},measureText(){return {width:10};}},s,3.6,540,960,false);'
+                   'D.event(ev({dataset:{hyadd:"shake"}},"click"),s,commit,()=>{});'
+                   'later(()=>console.log(JSON.stringify(s.hype_cues.map(c=>[c.kind,c.at,c.auto]))));')
+        self.assertEqual(got, [['zoom', 1.2, True], ['shake', 3.6, False], ['flash', 6.0, True], ['zoom', 11.5, True]])
+
+    def test_sounds_stop_on_pause_and_load(self):
+        got = node(REC_CTX + 'const st={hype:true,captions:false,hype_cues:[{kind:"zoom",at:2.0,dur:.87,sound:"basic/boom.wav",auto:true,focus:"middle"}],hype_span:10};'
+                   'CUR=st;D.load(st,st,{});const p=(vt,on)=>D.paint(rec,st,vt,540,960,on);p(1.9,true);p(2.1,true);const a=audio.length;'
+                   'p(2.2,false);const paused=audio.slice(a);p(2.3,false);const still=audio.length;D.load(st,st,{});'
+                   'console.log(JSON.stringify([paused,still-a,audio.slice(still)]));')
+        paused, n, loaded = got
+        self.assertEqual(paused, ['pause:/hype/sound/basic/boom.wav'])
+        self.assertEqual(n, 1)                                     # a paused preview does not pause again every frame
+        self.assertEqual(loaded, ['pause:/hype/sound/basic/boom.wav'])
+
+    def test_library_failure_backs_off(self):
+        got = node('let n=0;ctx.fetch=async u=>{n++;throw new Error("down");};const st={hype:true};D.load(st,st,{});'
+                   'D.pane(st,{});setTimeout(()=>{D.pane(st,{});D.pane(st,{});setTimeout(()=>console.log(JSON.stringify(n)),30);},30);')
+        self.assertEqual(got, 1)
+
+    def test_sound_names_agree_with_the_library(self):
+        import tempfile
+        for ok in ('meme/Bruh (meme).wav', 'basic/boom.wav', 'meme pack/vine-boom_2.mp3', "meme/Oh no! It's #1 & done.WAV"):
+            self.assertEqual(hype.cue({'kind': 'zoom', 'at': 1, 'sound': ok})['sound'], ok)
+        for bad in ('../x.wav', 'x.wav', 'a/b/c.wav', 'meme/.hidden.wav', '.meme/x.wav', 'meme/a..b.wav', 'meme/x.exe', 'C:/x.wav',
+                    '/meme/x.wav', 'meme\\x.wav', ' /x.wav', 'meme/x\n.wav', 'm:e/x.wav'):
+            with self.assertRaises(ValueError, msg=bad):
+                hype.cue({'kind': 'zoom', 'at': 1, 'sound': bad})
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'sounds' / 'meme'
+            folder.mkdir(parents=True)
+            names = ['Bruh (meme).wav', 'wait..what.wav', 'ok.wav']
+            for name in names:
+                (folder / name).write_bytes(b'RIFF')
+            (folder / 'sounds.json').write_text(json.dumps([{'file': n, 'name': n} for n in names]), encoding='utf-8')
+            files = [e['file'] for e in hype_sounds.library(tmp)]
+        self.assertEqual(files, ['meme/Bruh (meme).wav', 'meme/ok.wav'])
+        for f in files:
+            hype.settings({'hype': True, 'hype_cues': [{'kind': 'zoom', 'at': 1, 'sound': f}]})
+
+    def test_hooks_present(self):
+        editor = (ROOT / 'editor.js').read_text(encoding='utf-8')
+        for hook in ('HypeDraw.transform(', 'HypeDraw.scopeProblem(', 'HypeDraw.paint(', 'HypeDraw.pane(', 'HypeDraw.load(', 'HypeDraw.changes(', 'HypeDraw.styleChanges(',
+                     "['hype', 'Hype']", 'window.EditorApi'):
+            self.assertIn(hook, editor)
+        self.assertEqual(editor.count('HypeDraw.event('), 2)
+        tabs = next(l for l in editor.splitlines() if "$('ed-tabs').innerHTML" in l)      # the caption preset list also has a 'hype' entry
+        self.assertLess(tabs.index("['effects', 'Effects']"), tabs.index("['hype', 'Hype']"))
+        self.assertLess(editor.index('HeadDraw.load('), editor.index('HypeDraw.load('))
+        self.assertLess(editor.index('HypeDraw.transform('), editor.index('HeadDraw.paint('))
+        self.assertLess(editor.index('HeadDraw.paint('), editor.index('HypeDraw.paint('))
+        index = (ROOT / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('/assets/headdraw.js?v=20261129-hd3" defer></script><script src="/assets/hypedraw.js?v=20261130-hy1" defer></script>', index)
+        self.assertRegex(index, r'/assets/editor\.js\?v=20261130-hy\w+"')
+        app = (ROOT / 'app.py').read_text(encoding='utf-8')
+        allow = next(line for line in app.splitlines() if "'editor.js','editor.css'" in line)
+        self.assertIn("'hypedraw.js'", allow)
+        self.assertIn('!hypedraw.js', (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines())
+        for name in ('hypedraw.js', 'editor.js'):
+            out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

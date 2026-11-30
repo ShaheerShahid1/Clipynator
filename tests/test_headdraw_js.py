@@ -2,6 +2,7 @@
 what it sends passes headings.settings, and editor.js is hooked up."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -222,7 +223,7 @@ class HeadDrawJs(unittest.TestCase):
         self.assertNotIn('const HOOKS', editor)
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
         self.assertIn('<script src="/assets/framedraw.js?v=20261129-fr6" defer></script><script src="/assets/headdraw.js?v=20261129-hd3" defer></script>', index)
-        self.assertIn('/assets/editor.js?v=20261129-sz1', index)
+        self.assertRegex(index, r'/assets/editor\.js\?v=(20261129-sz1|20261130-hy[\w]+)"')      # or a later Hype bump
         app = (ROOT / 'app.py').read_text(encoding='utf-8')
         allow = next(line for line in app.splitlines() if "'editor.js','editor.css'" in line)
         self.assertIn("'headdraw.js'", allow)
@@ -364,8 +365,8 @@ class HeadDrawJs(unittest.TestCase):
         self.assertEqual(node('console.log(JSON.stringify(D.lookName("impact2")))'), 'Impact (better)')
         index = (ROOT / 'index.html').read_text(encoding='utf-8')
         for name in ('right-bar.js', 'app.js', 'creator-style.js', 'capdraw.js', 'composer.js'):
-            self.assertIn('/assets/' + name + '?v=20261129-hd1"', index)
-        self.assertIn('/assets/extras.js?v=20261129-hd2"', index)
+            self.assertRegex(index, '/assets/' + re.escape(name) + r'\?v=(20261129-hd1|20261130-hy\d+)"')      # or a later Hype bump
+        self.assertRegex(index, r'/assets/extras\.js\?v=(20261129-hd2|20261130-hy\d+)"')
         for name in ('headdraw.js', 'extras.js', 'right-bar.js', 'app.js', 'creator-style.js', 'capdraw.js'):
             out = subprocess.run([NODE, '--check', str(ROOT / name)], capture_output=True, text=True, timeout=60)
             self.assertEqual(out.returncode, 0, out.stderr)

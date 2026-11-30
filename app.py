@@ -82,7 +82,7 @@ def cover_image(id:str):
  return FileResponse(path,media_type='image/jpeg')
 @app.get('/assets/{name}')
 def assets(name:str):
- if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio-page.js','studio-page.css','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','framedraw.js','headdraw.js','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','creator-content.js','theme.css','upload.js','library-filters.js','tasks.js','creator-style.js','people.js','feedback.js','library-stats.js','feedback.css','publish-card.js'):raise HTTPException(404)
+ if name not in ('app.js','style.css','extras.js','transcripts.js','vision.js','report.js','studio-page.js','studio-page.css','composer.js','composer.css','sidebar.js','library.js','right-bar.js','right-bar.css','editor.js','editor.css','framedraw.js','headdraw.js','hypedraw.js','capdraw.js','modes.js','modes.css','campaigns.js','campaigns.css','youtube-feed.js','youtube-feed.css','creator-content.js','theme.css','upload.js','library-filters.js','tasks.js','creator-style.js','people.js','feedback.js','library-stats.js','feedback.css','publish-card.js'):raise HTTPException(404)
  return FileResponse(ROOT/name)
 @app.post('/captions/preview')
 def caption_preview(b:dict):
@@ -93,7 +93,8 @@ def caption_preview(b:dict):
   words=subtitles.validate_words(b.get('words') or [],float(b.get('duration') or 3600))
   top=float(b.get('top',.32));y=int(b.get('caption_y',1450))
   layout=b.get('layout','stack') if b.get('layout','stack') in {x[0] for x in CATALOG} else 'stack'
-  y=round(text_positions(layout,top if .2<=top<=.5 else .32,y if 400<=y<=1750 else 1450)['caption_y'])
+  raw_y=y;y=round(text_positions(layout,top if .2<=top<=.5 else .32,y if 400<=y<=1750 else 1450)['caption_y'])
+  if style=='hype':y=captions.hype_y(layout,top if .2<=top<=.5 else .32,raw_y,1080,1920) or y      # as start_export places them
   caption_look.validate(b)      # a bad look value is a 400 here, not silently ignored
   return captions.preview(words,style,b.get('caption_anim') or 'highlight',b,y)
  except (ValueError,KeyError,TypeError,OverflowError) as e:raise HTTPException(400,str(e)[:200])
@@ -220,6 +221,7 @@ def start_export(b,job=None):
     plan.hype_parts=hype.resolve(plan.hype,plan.hype_words,hype.read_loudness(src,start,end-start),end-start,cuts=hype.piece_cuts(b),cam=bool(camera_layer),seed=plan.hype_seed,data=DATA)
    dur=end-start;g2=graph
    placement=text_positions(layout,top,position,width,height);hook_y=placement['hook_y'];caption_pos=placement['caption_y'];hook_text=str(b.get('hook',''))
+   if style=='hype':caption_pos=captions.hype_y(layout,top,position,width,height) or caption_pos      # Hype lines sit on the cam/game seam
    fixes=glossary.entries()         # your words list (names, English words said in a Hindi accent): before and after Hinglish
    words=glossary.fix_words(words,fixes);hook_text=glossary.fix_text(hook_text,fixes)
    if b.get('language')!='hi':      # Hindi is always written in Roman letters (Hinglish) unless हिंदी was picked on purpose
@@ -251,7 +253,8 @@ def start_export(b,job=None):
     import lipsync
     state[job].update(message='Checking who is talking (lip check)')
     visible_words,lip=lipsync.streamer_only(visible_words,src,start,end,rects[0],DATA)
-   ass,srt=write_captions(visible_words,style,DATA,job,hook_text,caption_pos,hook_y,width,height,b.get('caption_anim') or 'highlight',b)
+   ass,srt=write_captions(visible_words,style,DATA,job,hook_text,caption_pos,hook_y,width,height,b.get('caption_anim') or 'highlight',
+                          {**b,'hype_stage':plan.hype_parts['hype_stage']} if plan and plan.hype_parts and visible_words else b)
    if visible_words:
     (DATA/(job+'.vtt')).write_text(subtitles.write_track(subtitles.parse_track((DATA/srt).read_text(encoding='utf-8'),allow_overlap=True),'vtt',allow_overlap=True),encoding='utf-8')
    if plan:styling.append_ass(DATA/ass,plan,dur)

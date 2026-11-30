@@ -22,10 +22,10 @@ class CaptionLookTests(unittest.TestCase):
         self.assertEqual(good['caption_lines'],2)
         self.assertNotIn('other',good)
         self.assertEqual(cl.validate({'caption_width':None,'caption_bg':''}),{})
-        self.assertEqual(len(cl.KEYS),12)
+        self.assertEqual(len(cl.KEYS),13)
 
     def test_presets_are_valid(self):
-        self.assertEqual(set(cl.PRESETS),{'karaoke','tiktok','pill','bold','boxed','clean','softneon','comic'})
+        self.assertEqual(set(cl.PRESETS),{'karaoke','tiktok','pill','bold','boxed','clean','softneon','comic','hype'})
         for name,preset in cl.PRESETS.items():
             with self.subTest(preset=name):
                 self.assertIn(preset['caption_style'],captions.STYLE_NAMES)

@@ -698,6 +698,22 @@ def start_make(b, previous=None):
     cam_checked=True
     checkpoint['framing']=previous['framing']
    persist()
+   overlapped=[]      # Smart pipeline: exports still running, oldest first
+   def settle(i,c,body,ej):
+    """Wait for an overlapped export, then record it exactly as the loop does after an export."""
+    while state.get(ej,{}).get('status')=='running':time.sleep(.7)
+    r=state[ej]
+    import automation      # 5H: words-to-avoid check and webhook
+    flags_=automation.check_clip([c.get('title'),c.get('hook'),c.get('description'),' '.join(str(w.get('text','')) for w in (body.get('words') or []))])
+    done.append({'flags':flags_,'caption_fixes':c.get('caption_fixes',0),'hashtags':c.get('hashtags') or [],'description':c.get('description',''),'punch_words':c.get('highlight_words') or [],'parts':c.get('parts') or {},'viral':min(99,c['score']),'axes':axes(c.get('features') or {}),'file':ej,'start':c['start'],'end':c['end'],'title':c.get('title') or 'Clip %d'%(i+1),'hook':c.get('hook',''),'score':c['score'],'reason':c.get('reason',''),'review_reason':c.get('review_reason',''),
+                 'error':r.get('error'),'srt':r.get('srt'),'visual_review':c.get('visual_review'),**({'story':c['story']['kind']} if c.get('story') else {})})
+    if r.get('status')=='done':
+     completed[str(i)]=done[-1]
+     persist()
+     automation.notify(DATA,done[-1])
+     import autopost      # good clips go to the Discord review channel; nothing reaches YouTube without a tap on Publish
+     autopost.offer(DATA,done[-1],{'streamer':uploader,'source_url':url or '','game':game_name or '','words':body.get('words')})
+    save(job,{'clips':list(done),'stage':f'Rendered {i+1}/{len(found)}','progress':.6+.4*(i+1)/len(found)})
    def finished(index):
     item=completed.get(str(index))
     return item and (DATA/(item['file']+'.mp4')).is_file() and (DATA/(item['file']+'.json')).is_file()
@@ -846,6 +862,10 @@ def start_make(b, previous=None):
     if r is None:
      save(job,{'stage':f'Exporting clip {i+1}/{len(found)}','phase':'render'})
      ej=start_export(body,ej)['job']
+     if flags.get('smart_pipeline') is True:      # Smart pipeline: prepare the next clip while this one exports (results kept in order)
+      overlapped.append((i,c,body,ej))
+      while len(overlapped)>1:settle(*overlapped.pop(0))
+      continue
      while state.get(ej,{}).get('status')=='running':time.sleep(.7)
      r=state[ej]
     import automation      # 5H: words-to-avoid check and webhook
@@ -859,6 +879,7 @@ def start_make(b, previous=None):
      import autopost      # good clips go to the Discord review channel; nothing reaches YouTube without a tap on Publish
      autopost.offer(DATA,done[-1],{'streamer':uploader,'source_url':url or '','game':game_name or '','words':body.get('words')})
     save(job,{'clips':list(done),'stage':f'Rendered {i+1}/{len(found)}','progress':.6+.4*(i+1)/len(found)})
+   while overlapped:settle(*overlapped.pop(0))
    if any(item.get('error') for item in done):
     raise RuntimeError('Some clips failed. Resume this batch to retry the missing clips.')
    checkpoint_path.unlink(missing_ok=True)

@@ -260,7 +260,7 @@ def snap(c,words,min_len,max_len,ext=None,source_end=None):
     duration=c['end']-c['start']
     words[:]=[dict(word,end=min(word['end'],duration)) for word in pool if 0<=word['start']<duration and word['end']>word['start']]
 
-def find(src,duration,count,length,report,language=None,data=None,min_len=None,motion=True,words=None,deep=False,weights=None,select=True,profile='balanced',brief='',includes=(),excludes=(),game=None,heat=None,chat=None,whole=False,rerank_on=True,fair=None,quality=None,window=None,who=None,hype=False):
+def find(src,duration,count,length,report,language=None,data=None,min_len=None,motion=True,words=None,deep=False,weights=None,select=True,profile='balanced',brief='',includes=(),excludes=(),game=None,heat=None,chat=None,whole=False,rerank_on=True,fair=None,quality=None,window=None,who=None,hype=False,batch=False):
     """Return up to `count` clips, best first. Always returns `count` when the source is long enough."""
     pool=(count*4+2) if deep else (count*2+1 if count<6 else count+4)
     if not words:pool=count+2 if not deep else min(pool,count*2+2)      # no free transcript: every candidate costs a speech-model pass, so read fewer
@@ -325,7 +325,8 @@ def find(src,duration,count,length,report,language=None,data=None,min_len=None,m
             events=excite.game_events(c['words'])
             if events:c['game_events']=events;c['reason']=(c.get('reason') or '')+' · game: '+', '.join(events)
             if len(text.split())<4:c['reason']='Mostly gameplay audio';c['llm']=2;c['features']['llm']=.2;continue
-            if model:
+            if model and batch:c['_ctx']=text
+            if model and not batch:
                 ctx=text
                 if deep and words:
                     from captions_yt import window
@@ -334,6 +335,25 @@ def find(src,duration,count,length,report,language=None,data=None,min_len=None,m
                 if hype:c.update({k:judged[k] for k in ('hype_ai','hype_end') if k in judged})
         except Exception as e:
             c['reason']+=f' (skipped reading: {str(e)[:60]})'
+    if model and batch:      # Smart pipeline: read the moments together (smartpass), the old one-by-one judge only as the fallback
+        import smartpass
+        todo=[c for c in clips if c.get('_ctx') and not c.get('excluded')]
+        texts=[]
+        for c in todo:
+            ctx=c['_ctx']
+            if deep and words:
+                from captions_yt import window
+                ctx='[before] '+' '.join(w['text'] for w in window(words,max(0,c['start']-15),c['start']))+' [CLIP] '+ctx+' [after] '+' '.join(w['text'] for w in window(words,c['end'],c['end']+15))
+            texts.append(ctx)
+        got=smartpass.judge_all(model,texts,brief,game,who,hype,single=lambda t:_judge(model,t,brief,game,who,hype=hype),
+                                report=lambda i,n:report(.3+.65*i/max(1,n),f'Reading moments {i+1}-{min(n,i+smartpass.CHUNK)} of {n} together'))
+        for c,judged in zip(todo,got):
+            if not judged:
+                c['reason']=(c.get('reason') or '')+' (skipped reading)'
+                continue
+            s=judged['score'];c.update(highlight_words=judged['highlight_words'],hashtags=judged['hashtags'],description=judged['description'],llm=s,title=judged['title'] or c['title'],hook=judged['hook'],kind=judged['kind'],hook_evidence=judged['evidence'],parts=judged['parts'],focus_match=judged['focus_match'],reason=f'AI {s:g}/10 · {model}');c['features']['llm']=s/10;engine='mixed transcript/activity+'+model+' (read together)'
+            if hype:c.update({k:judged[k] for k in ('hype_ai','hype_end') if k in judged})
+        for c in clips:c.pop('_ctx',None)
     clips=[c for c in clips if not c.get('excluded') and (not (includes or excludes) or (c.get('transcript') and curation.passes_filters(c['transcript'],includes,excludes)))]
     for c in clips:
         c.setdefault('features',{}).setdefault('words',None)

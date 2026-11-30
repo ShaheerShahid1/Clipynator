@@ -157,6 +157,33 @@ class UploadButton(unittest.TestCase):
         self.assertIn('already on YouTube', str(caught.exception))
         self.assertEqual(up.call_count, 1)
 
+    def test_a_video_deleted_on_youtube_can_be_uploaded_again(self):
+        with mock.patch.object(autopost, 'upload_youtube', return_value='vid00000001'), mock.patch('discord_bot.announce_upload'):
+            autopost.upload_now(self.d, self.clip, 'one', '', [], 'public')
+        with mock.patch.object(autopost, 'still_on_youtube', return_value={'vid00000001'}), mock.patch.object(autopost, 'upload_youtube') as up:
+            with self.assertRaises(ValueError):                         # still there: refused as before
+                autopost.upload_now(self.d, self.clip, 'again', '', [], 'public')
+            up.assert_not_called()
+        with mock.patch.object(autopost, 'still_on_youtube', side_effect=ValueError('offline')), mock.patch.object(autopost, 'upload_youtube') as up:
+            with self.assertRaises(ValueError):                         # YouTube could not be asked: the guard stays
+                autopost.upload_now(self.d, self.clip, 'again', '', [], 'public')
+            up.assert_not_called()
+        with mock.patch.object(autopost, 'still_on_youtube', return_value=set()),                 mock.patch.object(autopost, 'upload_youtube', return_value='vid00000002') as up, mock.patch('discord_bot.announce_upload'):
+            self.assertEqual(autopost.upload_now(self.d, self.clip, 'again', '', [], 'public'), 'vid00000002')   # deleted there: goes through
+            up.assert_called_once()
+        self.assertEqual([x['id'] for x in autopost.uploads_by_moment(self.d)[self.clip]], ['vid00000002'])     # the old one is forgotten
+
+    def test_still_on_youtube_asks_with_the_channels_own_sign_in(self):
+        class Resp:
+            def json(self): return {'items': [{'id': 'aaaaaaaaaaa'}]}
+        with mock.patch('social.call', return_value=Resp()) as call:
+            self.assertEqual(autopost.still_on_youtube(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'bad id'], 'UCx'), {'aaaaaaaaaaa', 'bad id'})   # an odd id cannot be asked about: kept
+        self.assertEqual(call.call_args[0][2], 'youtube:UCx')
+        self.assertEqual(call.call_args.kwargs['params'], {'part': 'id', 'id': 'aaaaaaaaaaa,bbbbbbbbbbb'})
+        with mock.patch('social.call') as call:
+            self.assertEqual(autopost.still_on_youtube(['bad id']), {'bad id'})
+        call.assert_not_called()
+
     def test_unknown_clip_and_empty_title_are_refused(self):
         with self.assertRaises(ValueError):
             autopost.upload_now(self.d, 'b' * 32, 'x', '', [], 'public')

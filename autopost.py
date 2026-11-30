@@ -816,6 +816,31 @@ def upload_now(data, clip_id, title, description, tags, privacy, progress=None, 
     return publish(data, rid, privacy, progress, channel)
 
 
+def still_on_youtube(ids, channel=None):
+    """The ones of these video ids that still exist on YouTube, asked with that channel's own sign-in (so its private videos
+    count too): a set. An id that is not a YouTube video id cannot be asked about and counts as still there. One API call
+    (1 quota unit). Raises when YouTube cannot be asked."""
+    import social
+    ids = list(dict.fromkeys(ids))
+    real = [i for i in ids if re.fullmatch(r'[\w-]{11}', str(i))][:50]
+    keep = {i for i in ids if i not in real}
+    if not real:
+        return keep
+    account = 'youtube:' + channel if channel else 'youtube'
+    items = social.call('GET', social.YT + '/videos', account, params={'part': 'id', 'id': ','.join(real)}).json().get('items', [])
+    return keep | {it.get('id') for it in items}
+
+
+def forget_deleted(data, ids):
+    """Videos the owner deleted on YouTube stop counting as uploads: their reviews leave 'published' (the "Uploaded to" badge
+    goes, and the clip can be uploaded again). The video id stays on the row as a note of what was there."""
+    if not ids:
+        return
+    with db(data) as con:
+        for vid in ids:
+            con.execute("update reviews set status='skipped', error='Deleted on YouTube.' where status='published' and youtube_id=?", (vid,))
+
+
 def publish(data, rid, privacy=None, progress=None, channel=None):
     """Upload the reviewed clip to YouTube. Returns the video id. Raises ValueError with a plain message on failure.
     `channel`: a connected channel id; None = the one picked for this review, else the default channel."""
@@ -830,6 +855,14 @@ def publish(data, rid, privacy=None, progress=None, channel=None):
         import youtube_channels
         cid, _ = youtube_channels.resolve(data, channel or r.get('channel'))      # a removed channel is refused here
         done = youtube_uploads(data, cid).get(learn.moment_id(data, r['clip']))  # this moment is already on that channel
+        if done:      # ... unless the owner deleted it there: ask YouTube (1 quota unit), forget what is gone, then upload again
+            try:
+                alive = still_on_youtube([u['id'] for u in done], cid or None)
+            except Exception:      # noqa: BLE001 - YouTube could not be asked (offline, quota, sign-in): keep the guard
+                alive = None
+            if alive is not None:
+                forget_deleted(data, [u['id'] for u in done if u['id'] not in alive])
+                done = [u for u in done if u['id'] in alive]
         if done:
             several = len(_channels(data)['channels']) > 1
             raise ValueError(f"This clip is already on YouTube{' (' + youtube_channels.name(data, cid) + ')' if several else ''}: {done[0]['url']}")

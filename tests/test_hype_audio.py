@@ -174,6 +174,19 @@ class AudioGraph(Base):
         self.assertIn('atrim=0:1.500,afade=t=out:st=1.350:d=0.15,volume=0.8,adelay=1000:all=1', g)   # next sound at 2.5
         self.assertIn('atrim=0:2.500,afade=t=out:st=2.350:d=0.15,volume=0.8,adelay=5000:all=1', g)   # 2.5 s at most
 
+    def test_last_sound_fades_before_the_output_ends(self):
+        long = self.d / 'sounds' / 'basic' / 'long.wav'
+        tone(long, 4.0)
+        rows = json.loads((self.d / 'sounds' / 'basic' / 'sounds.json').read_text(encoding='utf-8'))
+        rows.append({'file': 'long.wav', 'name': 'long', 'seconds': 4.0, 'tags': []})
+        (self.d / 'sounds' / 'basic' / 'sounds.json').write_text(json.dumps(rows), encoding='utf-8')
+        g, _ = self.graph(cues=[cue('zoom', 9.2, 'basic/long.wav')])          # 0.8 s left of a 10 s clip: cut and faded there
+        self.assertIn('atrim=0:0.800,afade=t=out:st=0.650:d=0.15,volume=0.8,adelay=9200:all=1', g)
+        g, _ = self.graph(cues=[cue('zoom', 9.2, 'basic/long.wav')], out_duration=11.2)      # the card runs on: 2.0 s left
+        self.assertIn('atrim=0:2.000,afade=t=out:st=1.850:d=0.15,volume=0.8,adelay=9200:all=1', g)
+        g, _ = self.graph(cues=[], out_duration=10.5, end_at=10.0, seed='s')   # the tail sting: only 0.5 s of card left
+        self.assertIn('atrim=0:0.500,afade=t=out:st=0.350:d=0.15,volume=0.8,adelay=10000:all=1', g)
+
     def test_no_source_audio_graph(self):
         g = hype_sounds.audio_graph([cue('zoom', 2.0, 'basic/boom.wav')], 6.0, '[0:a]', False, self.d, Recorder())
         self.assertTrue(g.startswith('anullsrc=r=48000:cl=stereo:d=6.000[hyv]'), g)

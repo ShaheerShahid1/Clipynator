@@ -84,6 +84,28 @@ class Library(Temp):
         after = {n: (hype_sounds.sounds_dir(self.d) / 'basic' / f'{n}.wav').stat().st_mtime_ns for n in before}
         self.assertEqual(before, after)
 
+    def test_basics_from_many_threads_at_once(self):
+        import threading
+        self.assertIn('os.getpid()}.{threading.get_ident()}', Path(hype_sounds.__file__).read_text(encoding='utf-8'))
+        got, errors = [], []
+
+        def run():
+            try:
+                got.append(sorted(p.name for p in hype_sounds.ensure_basics(self.d)))
+            except Exception as e:      # noqa: BLE001
+                errors.append(e)
+        threads = [threading.Thread(target=run) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(120)
+        self.assertEqual(errors, [])
+        self.assertEqual(got, [sorted(f'{n}.wav' for n in hype_sounds.BASICS)] * 4)
+        folder = hype_sounds.sounds_dir(self.d) / 'basic'
+        self.assertEqual([p.name for p in folder.iterdir() if '.tmp' in p.name], [])
+        for name in hype_sounds.BASICS:
+            self.assertTrue(hype_sounds.usable(folder / f'{name}.wav'), name)
+
     def test_unusable_basic_is_rewritten(self):
         hype_sounds.ensure_basics(self.d)
         bad = hype_sounds.sounds_dir(self.d) / 'basic' / 'pop.wav'

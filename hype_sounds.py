@@ -4,7 +4,9 @@ import hashlib
 import json
 import logging
 import math
+import os
 import subprocess
+import threading
 from pathlib import Path
 
 import hype
@@ -65,6 +67,7 @@ MEME = {
 }
 
 _usable_cache = {}
+_basics_lock = threading.Lock()     # one thread at a time checks and writes the basics
 
 
 def sounds_dir(data):
@@ -97,14 +100,19 @@ def usable(path):
 
 def _make_basic(name, target):
     source, filters = _RECIPES[name]
-    tmp = target.with_name(f'.{name}.tmp.wav')
+    tmp = target.with_name(f'.{name}.{os.getpid()}.{threading.get_ident()}.tmp.wav')     # unique per process and thread
     cmd = ['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', source, '-af', f'{filters},{_LIMIT}', '-ac', '2', '-ar', '48000',
            '-c:a', 'pcm_s16le', '-t', f'{BASICS[name]}', str(tmp)]
     try:
         run = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         if run.returncode != 0:
             raise RuntimeError(run.stderr.strip()[-300:])
-        tmp.replace(target)
+        try:
+            os.replace(tmp, target)
+        except OSError:     # Windows: another process wrote it first and has it open; use that one
+            if not (target.is_file() and usable(target)):
+                raise
+            tmp.unlink()
         return True
     except Exception as e:      # noqa: BLE001 - never raised: that cue is simply silent
         log.warning('hype basic sound %s could not be generated: %s', name, e)
@@ -119,19 +127,20 @@ def ensure_basics(data):
     """Write the missing or unusable basics (and basic/sounds.json). Existing good files are left alone."""
     folder = sounds_dir(data) / 'basic'
     folder.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for name in BASICS:
-        target = folder / f'{name}.wav'
-        if (target.exists() and usable(target)) or _make_basic(name, target):
-            paths.append(target)
-    rows = [{'file': f'{p.stem}.wav', 'name': p.stem, 'seconds': BASICS[p.stem], 'tags': [p.stem], 'famous': False} for p in paths]
-    text = json.dumps(rows, indent=1)
-    index = folder / 'sounds.json'
-    try:
-        if not index.exists() or index.read_text(encoding='utf-8') != text:
-            index.write_text(text, encoding='utf-8')
-    except OSError as e:
-        log.warning('hype basics index could not be written: %s', e)
+    with _basics_lock:
+        paths = []
+        for name in BASICS:
+            target = folder / f'{name}.wav'
+            if (target.exists() and usable(target)) or _make_basic(name, target):
+                paths.append(target)
+        rows = [{'file': f'{p.stem}.wav', 'name': p.stem, 'seconds': BASICS[p.stem], 'tags': [p.stem], 'famous': False} for p in paths]
+        text = json.dumps(rows, indent=1)
+        index = folder / 'sounds.json'
+        try:
+            if not index.exists() or index.read_text(encoding='utf-8') != text:
+                index.write_text(text, encoding='utf-8')
+        except OSError as e:
+            log.warning('hype basics index could not be written: %s', e)
     return paths
 
 
@@ -276,7 +285,8 @@ _STEREO = 'aresample=48000,aformat=channel_layouts=stereo'
 
 def audio_graph(cues, duration, source, has_audio, data, add_input, *, music=None, out_duration=None, end_at=None, seed=''):
     """filter_complex piece that mixes the cue sounds (and the music bed, ducked under the voice) over `source` into [hype_mix].
-    Each cue sound is cut where the next sounded cue starts (2.5 s at most) and faded out; `end_at` adds the ending card's
+    Each cue sound is cut where the next sounded cue starts or the output ends (2.5 s at most) and faded out inside that, so
+    nothing is chopped by -t; `end_at` adds the ending card's
     sting. A cue whose sound is missing or does not play stays silent. '' when there is nothing to add."""
     lib = library(data) if data is not None else []
     seconds = {e['file']: e['seconds'] for e in lib}
@@ -328,7 +338,7 @@ def audio_graph(cues, duration, source, has_audio, data, add_input, *, music=Non
         labels[file] = outs
     for n, (at, file, _) in enumerate(sounded):
         nxt = sounded[n + 1][0] if n + 1 < len(sounded) else math.inf
-        length = min(SOUND_MAX, seconds.get(file) or SOUND_MAX, nxt - at)
+        length = min(SOUND_MAX, seconds.get(file) or SOUND_MAX, nxt - at, out - at)      # the last one fades before the end
         length = max(.01, length)
         parts.append(f'{labels[file].pop(0)}atrim=0:{length:.3f},afade=t=out:st={max(0.0, length - SOUND_FADE):.3f}:d={SOUND_FADE},'
                      f'volume={SOUND_VOLUME},adelay={round(at * 1000)}:all=1[hyc{n}]')
